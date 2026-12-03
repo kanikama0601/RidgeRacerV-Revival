@@ -88,7 +88,7 @@
 
 ## Vita での遊び方
 
-1. 自作ソフトを起動できる Vita に、自分の本体から取り出した `libshacccg.suprx` を `ur0:data/` へ置く(`ux0:data/` や `ux0:data/RRV/` でも可。Vita3K も同じ)
+1. Henkaku導入済みの PSVita に、`libshacccg.suprx` を導入。未導入の方は[こちらのガイド](https://cimmerian.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx)から。 (Vita3Kでは `libshacccg.suprx` を `ur0:data/` へ置く ※`ux0:data/` や `ux0:data/RRV/` でも可。)
 2. `RidgeRacerV-Revival.vpk` をインストールする
 3. 自分のディスクから作ったイメージ(`.bin` の MODE2/2352 か `.iso`)を `ux0:data/RRV/` へ置く
 4. 起動する。失敗したときの内容は `ux0:data/RRV/log.txt` に残る
