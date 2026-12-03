@@ -16,7 +16,35 @@ constexpr int kCourseCount = int(sizeof kCourses / sizeof kCourses[0]);
 // models, which are not ordinary cars.
 constexpr int kCarCount = 22;
 constexpr int kLaps = 3;
+constexpr float kAfterFinish = 5;  // seconds to the replay
+// From the cars' being ready to the start: as long as the countdown's tune wants.
+constexpr float kCountdown = 239 / 60.f;
+
+// ---- Music: entries of R5.ALL, and loudness of 65536 ----
+// The groups the original sets its sounds' loudness by.
+constexpr float kEffects = 0xb17b / 65536.f, kMusic = 0xb53b / 65536.f;
+struct Tune { const char* name; int file, level; };
+const Tune kMenuTune{"", 3, 0xcb66}, kCountTune{"", 37, 0xffff};
+const Tune kSongs[] = {
+    {"FOGBOUND", 5, 0xb055}, {"DRFTDVL", 6, 0xd8ef}, {"DAREDEVIL", 7, 0xd2ff}, {"EUPHORIA", 8, 0xffff}, {"SAMURAI ROCKET", 9, 0xcb58},
+    {"RARE HERO 2000", 10, 0xb4c4}, {"PARIS", 11, 0xd03e}, {"TSUI TSUI", 12, 0xd34f}, {"BURNOUT", 13, 0xa4e4}, {"ELECTROGRIDE", 14, 0xffff},
+    {"NIGHTRIDE", 15, 0xee48}, {"POWER SLIDER", 16, 0xa5a8}, {"JUNX", 17, 0xffff}, {"MOTOR PAC CITY 5", 18, 0xee48},
+};
+constexpr int kSongCount = int(sizeof kSongs / sizeof kSongs[0]);
+const int kCourseSong[] = {4, 5, 8, 5, 2, 0, 0};  // the original's choice for driving alone
+
 constexpr float kRest = 1;  // seconds for a car to settle on its springs
+
+// Where the headlights flare, in 1/16 m on the car's axes (and mirrored), and how much
+// nearer something must be to hide them.
+struct FlareAt { float x, y, z, nearer; };
+const FlareAt kFlares[] = {
+    {7.936f, -3.955f, 54.197f, 2.4f}, {7.936f, -3.955f, 54.197f, 2.4f}, {10.56f, -4, 55.2f, 2.4f}, {10.72f, -3.92f, 55.2f, 2.4f},
+    {9.581f, -4.544f, 50.234f, 4}, {9.581f, -4.544f, 50.234f, 4}, {9.6f, -4.08f, 49.6f, 2.4f}, {9.6f, -4, 49.6f, 2.4f},
+    {8.16f, -4.08f, 55.2f, 3.2f}, {8.16f, -4.08f, 55.2f, 4}, {10.731f, -5.072f, 47.544f, 4.8f}, {10.731f, -5.072f, 48.024f, 4.8f},
+    {12.926f, -3.621f, 64.082f, 1.6f}, {11.2f, -3.04f, 53.6f, 7.2f}, {8.48f, -4.237f, 40.464f, 3.2f}, {12.48f, -3.76f, 49.6f, 5.6f},
+    {5.504f, -3.952f, 19.608f, 5.04f},
+};
 
 int modelOf(int car) { return car < 18 ? car / 3 * 2 + (car % 3 ? 1 : 0) : car - 6; }
 int specOf(int car) { return 216 + car; }
@@ -31,6 +59,8 @@ std::string clock(float t) {
 
 bool Game::open(const std::string& path) {
     if (!disc_.open(path)) { error_ = disc_.error(); return false; }
+    audio_.music.open(path);
+    audio_.voices.setLevel(kEffects);
     return select(0, 0);
 }
 
@@ -41,18 +71,22 @@ bool Game::select(int course, int car, int variant) {
     if (course != courseId_) {
         course_ = Course{};
         if (!disc_.load(kCourses[course].line, line_) || !road_.load(line_, course) || !ambience_.load(disc_, course, int(road_.points.size())) ||
-            !disc_.load(kCourses[course].geometry, buf) || !course_.load(buf)) {
+            !cameras_.load(disc_, course) || !disc_.load(kCourses[course].geometry, buf) || !course_.load(buf)) {
             error_ = std::string("cannot load ") + kCourses[course].name;
             return false;
         }
         std::vector<uint8_t>().swap(buf);
         r_.setCourse(course_);
         r_.setAmbience(ambience_);
+        Page smoke;
+        if (!Effects::loadSmoke(line_, smoke)) { error_ = "cannot load the smoke"; return false; }
+        r_.setSmoke(smoke);
         // The GPU has its own copies now.
         for (Page& p : course_.textures.pages) std::vector<uint32_t>().swap(p.px);
         std::vector<Vertex>().swap(course_.vertices);
         for (Page* p : {&ambience_.sky, &ambience_.scenery[0], &ambience_.scenery[1], &ambience_.scenery[2], &course_.mirrorTex}) std::vector<uint32_t>().swap(p->px);
         mark_.assign(course_.blocks.size(), 0);
+        sound_.loadCourse(disc_, course);
         courseId_ = course;
     }
     const int model = modelOf(car);
@@ -65,10 +99,11 @@ bool Game::select(int course, int car, int variant) {
     }
     if (car != carId_) {
         if (!disc_.load(specOf(car), buf) || !spec_.load(buf)) { error_ = "cannot load car data"; return false; }
+        // Without its sounds the game can still be played.
+        sound_.loadCar(disc_, car);
         carId_ = car;
     }
-    resetRace();
-    state_ = Menu;
+    toMenu();
     return true;
 }
 
@@ -81,9 +116,68 @@ void Game::resetRace() {
     follow();
     lap_ = 0;
     time_ = last_ = best_ = total_ = 0;
-    countdown_ = 3;
+    countdown_ = kCountdown;
     shift_ = 0;
     go_ = false;
+    std::fill(lamps_, lamps_ + kLamps, 0.f);
+    popup_ = 0;
+    effects_.clear();
+    cameras_.reset();
+    replay_ = false;
+    finished_ = 0;
+    replayAt_ = 0;
+    sound_.reset(audio_.voices);
+}
+
+void Game::toMenu() {
+    resetRace();
+    state_ = Menu;
+    if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusic);
+}
+
+void Game::startDrive() {
+    state_ = Countdown;
+    audio_.music.play(kCountTune.file, float(kCountTune.level) / 65536 * kEffects, false);
+}
+
+void Game::playSong() {
+    if (song_ > kSongCount) { audio_.music.play(-1, 0); return; }
+    const Tune& t = kSongs[song_ ? song_ - 1 : kCourseSong[courseId_]];
+    audio_.music.play(t.file, float(t.level) / 65536 * kMusic);
+}
+
+// One frame of sound, after the car's.
+void Game::hear() {
+    // All comes in at the countdown, and goes three seconds after the finish.
+    fade_ = state_ == Countdown ? std::min(1.f, (kCountdown - countdown_) * 4) : state_ == Finished && !replay_ ? clampf(1 - (finished_ * 60 - 180) / 50, 0, 1) : 1;
+    audio_.voices.setLevel(kEffects * fade_);
+    audio_.music.setFade(fade_);
+    CarSound::Ear ear;
+    const Camera c = camera();
+    ear.replay = replay_;
+    ear.inside = cam_ && !replay_;
+    ear.eye = toView(c.eye);
+    ear.look = norm(toView(c.at) - ear.eye);
+    if (replay_) {
+        const bool own = replayView_ < 2;
+        ear.cut = replayView_ != hearView_ || (own && cameras_.cut(replayView_));
+        hearView_ = replayView_;
+        const Vec3 d = v_.pos - ear.eye;
+        const float ahead = dot(d, ear.look), aside = std::sqrt(std::max(0.f, dot(d, d) - ahead * ahead));
+        ear.seesCar = ahead > 0 && aside < ahead * std::tan(c.fovY / 2) * float(r_.width()) / float(r_.height());
+    }
+    sound_.step(audio_.voices, v_, road_, courseId_, model_, ear);
+}
+
+void Game::startReplay() {
+    result_ = total_;
+    const int view = replayView_;
+    resetRace();
+    replayView_ = view;
+    replay_ = true;
+    hearView_ = -1;
+    state_ = Countdown;
+    playSong();
 }
 
 // The original's chase view: it turns after the car by a fixed share each frame, and
@@ -115,20 +209,48 @@ void Game::lamps() {
     toward(lamps_[kBrakeDisc], braking && v_.speed >= 33.3f ? kGlow[carId_ < 18 ? carId_ % 3 : 2] : 0, kHeat);
 }
 
-void Game::step(const Controls& c) {
+void Game::step(const Controls& given) {
     orbit_ += kStep * 0.4f;
     lamps();
+    const bool driving = state_ == Countdown || state_ == Race || state_ == Finished;
+    Controls c = given;
+    if (driving && replay_) {
+        if (replayAt_ >= record_.size()) { toMenu(); return; }
+        c = record_[replayAt_++];
+    } else if (driving) {
+        if (state_ == Countdown && !replayAt_) record_.clear();
+        if (state_ == Finished) c = v_.coast(road_);
+        record_.push_back(c);
+        ++replayAt_;
+    }
     if (state_ == Countdown) {
         v_.step(road_, c, Vehicle::Grid);
         countdown_ -= kStep;
-        if (countdown_ <= 0) { state_ = Race; go_ = true; }
+        if (countdown_ <= 0) {
+            state_ = Race;
+            go_ = true;
+            if (!replay_) playSong();
+        }
         follow();
+        if (replay_) cameras_.step(v_, road_, lap_);
+        hear();
         return;
     }
     if (state_ != Race && state_ != Finished) return;
-    v_.step(road_, state_ == Finished ? v_.coast(road_) : c, go_ ? Vehicle::Go : Vehicle::Racing);
+    v_.step(road_, c, go_ ? Vehicle::Go : Vehicle::Racing);
     go_ = false;
     follow();
+    const CarLight l = ambience_.light(road_, v_.point, v_.place);
+    Vec3 lit = l.ambient;
+    for (int k = 0; k < 3; ++k) lit = lit + l.colour[k] * std::max(l.to[k].y, 0.f);
+    effects_.step(v_, road_, model_, {std::min(lit.x / 2, 1.f), std::min(lit.y / 2, 1.f), std::min(lit.z / 2, 1.f)});
+    if (replay_) cameras_.step(v_, road_, lap_);
+    hear();
+    if (state_ == Finished && !replay_) {
+        finished_ += kStep;
+        if (finished_ >= kAfterFinish) startReplay();
+        return;
+    }
     if (state_ != Race) return;
     time_ += kStep;
     total_ += kStep;
@@ -145,18 +267,22 @@ void Game::step(const Controls& c) {
 
 void Game::update(const Input& in, float seconds) {
     if (seconds > 0) fps_ += (1 / seconds - fps_) * 0.05f;
-    if (in.camera) cam_ ^= 1;
-    if (state_ == Menu) {
+    if (in.camera && replay_) replayView_ = (replayView_ + 1) % 3;
+    else if (in.camera) cam_ ^= 1;
+    if (replay_ && state_ != Paused) {
+        if (in.accept || in.start) toMenu();
+    } else if (state_ == Menu) {
         int c = courseId_ + (in.right ? 1 : 0) - (in.left ? 1 : 0), k = carId_ + (in.down ? 1 : 0) - (in.up ? 1 : 0);
         const int v = in.next ? (variant_ + 1) % Car::kVariants : variant_;
         if (c != courseId_ || k != carId_ || v != variant_) select(c, k, v);
         if (in.gearbox) v_.engine.manual = manual_ = !manual_;
-        if (in.accept || in.start) state_ = Countdown;
+        if (in.song) song_ = (song_ + 1) % (kSongCount + 2);
+        if (in.accept || in.start) startDrive();
     } else if (state_ == Paused) {
         if (in.start) state_ = resume_;
-        else if (in.accept) { resetRace(); state_ = Menu; }
+        else if (in.accept) toMenu();
     } else if (state_ == Finished) {
-        if (in.accept || in.start) { resetRace(); state_ = Menu; }
+        if (in.accept || in.start) startReplay();
     } else if (in.start) {
         resume_ = state_;
         state_ = Paused;
@@ -169,8 +295,20 @@ void Game::update(const Input& in, float seconds) {
         c.shift = shift_;
         shift_ = 0;
         step(c);
+        if (state_ == Paused) { audio_.voices.setLevel(0); audio_.music.setFade(0); }
+        audio_.voices.commit();
         acc_ -= kStep;
     }
+}
+
+// The original projects 448 half-height lines, at 530 units while driving: 49 degrees.
+Camera Game::viewFrom(Vec3 eye, Vec3 at, Vec3 up, float zoom) const {
+    Camera c;
+    c.fovY = 2 * std::atan(112 / (zoom * 0.46f));
+    c.eye = toView(eye);
+    c.at = toView(at);
+    c.up = toView(up);
+    return c;
 }
 
 Camera Game::camera() const {
@@ -183,14 +321,29 @@ Camera Game::camera() const {
         c.fovY = 0.7f;
         return c;
     }
-    // The original projects 448 half-height lines at 530 units: 49 degrees.
-    c.fovY = 2 * std::atan(112 / (530 * 0.46f));
-    const Mat3 m = cam_ ? v_.toWorld : bodyToWorld(view_);
-    const Vec3 eye = v_.pos + (cam_ ? m * Vec3{0, 0, v_.nose - 1} + Vec3{0, -0.35f, 0} : m * Vec3{0, -1.2f, v_.tail - reach_});
-    c.eye = toView(eye);
-    c.at = toView(eye + m * ahead * 10);
-    c.up = toView(m * Vec3{0, -1, 0});
-    return c;
+    // Going the wrong way, the original's replay stays behind the car.
+    if (replay_ && replayView_ < 2 && !(v_.alongRoad && v_.speed > 5)) {
+        const View w = cameras_.view(replayView_, v_, road_);
+        if (w.zoom > 1) {
+            const Vec3 f = norm(w.at - w.eye), right = norm(cross({0, 1, 0}, f)), down = cross(f, right);
+            return viewFrom(w.eye, w.at, down * -std::cos(w.roll) + right * std::sin(w.roll), w.zoom);
+        }
+    }
+    const bool inside = cam_ && !replay_;
+    const Mat3 m = inside ? v_.toWorld : bodyToWorld(view_);
+    const Vec3 eye = v_.pos + (inside ? m * Vec3{0, 0, v_.nose - 1} + Vec3{0, -0.35f, 0} : m * Vec3{0, -1.2f, v_.tail - reach_});
+    return viewFrom(eye, eye + m * ahead * 10, m * Vec3{0, -1, 0}, 530);
+}
+
+// Seen from before the car, and more the straighter they point at the camera.
+void Game::drawHeadlights(const Camera& c) {
+    if (model_ >= int(sizeof kFlares / sizeof kFlares[0]) || lamps_[kHeadLamp] <= 0) return;
+    const float facing = -dot(norm(c.at - c.eye), toView(v_.toWorld.z));
+    if (facing < 0.5f) return;
+    const FlareAt& f = kFlares[model_];
+    const float flare = lamps_[kHeadLamp] * (facing - 0.5f) / (model_ == 16 ? 6 : 1), star = lamps_[kHeadLamp] * std::pow(facing, 16.f);
+    for (float side : {1.f, -1.f})
+        r_.drawHeadlight(toView(v_.pos + v_.toWorld * (Vec3{f.x * side, f.y, f.z} * (1 / 16.f) - v_.centre)), f.nearer / 16, flare, star);
 }
 
 // The disc stores what is visible from every 50 m of road in eight directions,
@@ -209,9 +362,10 @@ void Game::visibleBlocks() {
 
 void Game::draw() {
     visibleBlocks();
-    r_.begin(camera(), frame_);
+    const Camera view = camera();
+    r_.begin(view, frame_);
     r_.drawCourse(blocks_);
-    if (cam_ == 0 || state_ == Menu) {
+    if (cam_ == 0 || state_ == Menu || replay_) {
         CarPose p;
         const Mat3& m = v_.toWorld;
         p.world = basis(toView(m.x), toView(m.y) * -1, toView(m.z) * -1, toView(v_.pos - m * v_.centre));
@@ -233,7 +387,12 @@ void Game::draw() {
         p.light = ambience_.light(road_, v_.point, v_.place);
         p.reflection = ambience_.reflection(road_, v_.point, v_.place, v_.metres);
         r_.drawCar(p);
+        drawHeadlights(view);
     }
+    if (state_ != Menu) effects_.draw(r_, v_);
+    course_.watchGlares(view.eye, norm(view.at - view.eye), r_.glareReach(), blocks_);
+    r_.drawGlares(blocks_);
+    r_.endEffects();
     r_.beginHud();
     hud();
     r_.endHud();
@@ -250,6 +409,12 @@ void Game::hud() {
         r_.text(30 * s, H - 78 * s, 4 * s, b, amber);
         std::snprintf(b, sizeof b, "CAR %d/%d  GRADE %d  TYPE %d  %s", carId_ + 1, kCarCount, carId_ < 18 ? carId_ % 3 + 1 : 1, variant_ + 1, manual_ ? "MT" : "AT");
         r_.text(30 * s, H - 38 * s, 3 * s, b, white);
+        const std::string song = song_ > kSongCount ? "OFF" : song_ ? kSongs[song_ - 1].name : std::string("AUTO ") + kSongs[kCourseSong[courseId_]].name;
+        r_.text(W - 30 * s - float(song.size() + 5) * 12 * s, H - 78 * s, 2 * s, "SONG " + song, white);
+    } else if (replay_) {
+        if (frame_ / 30 % 2 == 0) r_.text(24 * s, 20 * s, 5 * s, "REPLAY", amber);
+        r_.text(W - 200 * s, 20 * s, 4 * s, clock(result_), white);
+        r_.text(24 * s, H - 30 * s, 2 * s, "TRIANGLE: CAMERA   X: END", white);
     } else {
         std::snprintf(b, sizeof b, "%3d", int(v_.kmh()));
         r_.text(W - 206 * s, H - 84 * s, 8 * s, b, white);
@@ -263,7 +428,7 @@ void Game::hud() {
         r_.text(W - 200 * s, 20 * s, 4 * s, clock(time_), white);
         if (best_ > 0) r_.text(W - 200 * s, 56 * s, 3 * s, clock(best_), amber);
         if (state_ == Countdown) {
-            std::snprintf(b, sizeof b, "%d", int(std::ceil(countdown_)));
+            std::snprintf(b, sizeof b, "%d", std::min(3, int(std::ceil(countdown_))));
             r_.text(W / 2 - 30 * s, H / 3, 12 * s, b, amber);
         } else if (state_ == Race && total_ < 1) {
             r_.text(W / 2 - 66 * s, H / 3, 12 * s, "GO!", white);

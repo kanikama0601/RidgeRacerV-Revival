@@ -22,6 +22,9 @@ public:
     int fileCount() const { return int(files_.size()); }
     // Entry `id` of R5.ALL, unpacked when the disc stores it packed.
     bool load(int id, std::vector<uint8_t>& out);
+    // Part of an entry as it is stored, for what is too long to keep.
+    size_t stored(int id) const { return id >= 0 && id < fileCount() ? files_[size_t(id)].stored : 0; }
+    bool read(int id, size_t from, size_t bytes, uint8_t* dst);
     // The car's number plates are put together from pictures in the executable: a digit
     // of 20 by 40 palette indices. Null on a release that keeps them elsewhere.
     static constexpr size_t kDigitBytes = 800;

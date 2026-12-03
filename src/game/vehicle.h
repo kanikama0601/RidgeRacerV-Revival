@@ -24,6 +24,7 @@ struct Vehicle {
         float radius = 0, reach = 0, spring = 0, damperIn = 0, damperOut = 0;
         // Moving
         bool down = false;       // on the ground
+        bool bottomed = false;   // and at the end of its suspension
         int surface = 0;
         Vec3 normal, force;
         float travel = 0, before = 0, rate = 0, jerk = 0, drop = 0, load = 0, push = 0, gap = 0, sink = 0;

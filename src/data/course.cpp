@@ -18,6 +18,7 @@ struct Packet {
     Unpacked at0, pos, uv, col;        // strips
     Unpacked inst, colTop, colBottom;  // billboards
     Unpacked phases;                   // of blinking strips
+    const uint8_t *glare = nullptr, *star = nullptr;  // a glare's colour, and how strong its star is
     uint64_t tex0 = 0, clamp = 0, alpha = 0, sharp = 0;
     TexturePool::Key texture() const { return {tex0, clamp | sharp}; }
     Vec3 origin, from;                 // from: see Course::Mirror
@@ -52,6 +53,8 @@ void walkVif(const uint8_t* p, size_t size, const std::function<void(int, const 
             if (addr == 0x39b && fmt == 8) k.origin = {f32(p + o), f32(p + o + 4), f32(p + o + 8)};
             else if (addr == 0x398) k.tex0 = u64(p + o);
             else if (addr == 0x0c && fmt == 8) k.from = {f32(p + o), f32(p + o + 4), f32(p + o + 8)};
+            else if (addr == 0x3b3) k.glare = p + o;
+            else if (addr == 0x3b8) k.star = p + o;
             else if (addr == 0) k.at0 = u;
             else if (fmt == 9 && (addr == 0x0c || addr == 0x08 || addr == 0x12 || addr == 0x13 || addr == 0x01)) k.pos = u;
             else if (fmt == 5 && (addr == 0x52 || addr == 0x25 || addr == 0x5b || addr == 0x05)) k.uv = u;
@@ -287,6 +290,8 @@ bool Course::load(const std::vector<uint8_t>& file) {
         v.r = uint8_t(phase); v.g = uint8_t(cycle); v.b = uint8_t(end); v.a = cycle ? 0 : 255;
         return v;
     };
+    uint32_t glareColour = 0;  // each glare keeps the last one's unless it brings its own
+    uint8_t glareStar = 0;
     struct Drawn { uint32_t first, count, vertex; };
     std::vector<Drawn> walls[2];  // the last packet of mirroring walls in each half
     std::vector<std::pair<uint32_t, Mirror>> seen;  // by vertex
@@ -295,7 +300,12 @@ bool Course::load(const std::vector<uint8_t>& file) {
         while (current < b) closeBlock(current++);
         int w, h;
         dims(k.tex0, w, h);
-        if (prog == kReflect) {
+        if (pass == 2 && k.glare) glareColour = u32(k.glare);
+        if (pass == 2 && k.star) glareStar = *k.star;
+        if (pass == 2 && prog == 0x0c && k.at0.fmt == 9) {
+            for (uint32_t i = 0; i < k.at0.num; ++i)
+                blocks[b].glares.push_back({toWorld(k.origin, k.at0.p + i * 6), uint8_t(glareColour), uint8_t(glareColour >> 8), uint8_t(glareColour >> 16), uint8_t(glareColour >> 24), glareStar, 0});
+        } else if (prog == kReflect) {
             if (!k.uv.p) return;
             for (const Drawn& s : walls[k.side])
                 for (uint32_t i = 0; i < s.count && s.first + i < k.uv.num; ++i) {
@@ -390,7 +400,97 @@ bool Course::load(const std::vector<uint8_t>& file) {
     for (const auto& m : seen)
         if (moved[m.first] < mirroring) mirrors[moved[m.first]] = m.second;
     vertices.swap(sorted);
+    if (std::any_of(blocks.begin(), blocks.end(), [](const Block& b) { return !b.glares.empty(); })) {
+        solid_.reserve(vertices.size());
+        for (const Vertex& v : vertices) solid_.push_back({v.x, v.y, v.z});
+        boxes_.assign(blocks.size(), {});
+        constexpr uint32_t kPiece = 64 * 3;
+        for (size_t b = 0; b < blocks.size(); ++b)
+            for (size_t r = 0; r < blocks[b].ranges.size(); ++r) {
+                const size_t layer = r % kLayers;
+                if (layer == kSoft || layer == kGlow) continue;
+                const Range& range = blocks[b].ranges[r];
+                for (uint32_t at = 0; at < range.count; at += kPiece) {
+                    Box box{range.first + at, std::min(kPiece, range.count - at), layer == kCutout, {1e9f, 1e9f, 1e9f}, {-1e9f, -1e9f, -1e9f}};
+                    for (uint32_t i = box.first; i < box.first + box.count; ++i) {
+                        const Vec3 v = solid_[indices[i]];
+                        box.lo = {std::min(box.lo.x, v.x), std::min(box.lo.y, v.y), std::min(box.lo.z, v.z)};
+                        box.hi = {std::max(box.hi.x, v.x), std::max(box.hi.y, v.y), std::max(box.hi.z, v.z)};
+                    }
+                    boxes_[b].push_back(box);
+                }
+            }
+    }
     return !vertices.empty();
+}
+
+float Course::clearView(Vec3 from, Vec3 to, const std::vector<uint16_t>& in) const {
+    const Vec3 d = to - from;
+    const float length2 = dot(d, d);
+    float clear = 1;
+    for (uint16_t b : in) {
+        const Block& bl = blocks[b];
+        if (bl.radius <= 0) continue;
+        const Vec3 c = bl.centre - from, off = c - d * clampf(dot(c, d) / length2, 0, 1);
+        if (dot(off, off) > bl.radius * bl.radius) continue;
+        for (const Box& box : boxes_[b]) {
+            float in0 = 0, in1 = 1;
+            auto slab = [&](float o, float k, float lo, float hi) {
+                const float r = 1 / (std::fabs(k) < 1e-6f ? 1e-6f : k), x = (lo - o) * r, y = (hi - o) * r;
+                in0 = std::max(in0, std::min(x, y));
+                in1 = std::min(in1, std::max(x, y));
+            };
+            slab(from.x, d.x, box.lo.x, box.hi.x);
+            slab(from.y, d.y, box.lo.y, box.hi.y);
+            slab(from.z, d.z, box.lo.z, box.hi.z);
+            if (in0 > in1) continue;
+            for (uint32_t i = box.first, end = i + box.count; i < end; i += 3) {
+                const Vec3 a = solid_[indices[i]], e = solid_[indices[i + 1]] - a, f = solid_[indices[i + 2]] - a;
+                const Vec3 p = cross(d, f);
+                const float det = dot(e, p);
+                if (std::fabs(det) < 1e-6f) continue;
+                const Vec3 t = from - a;
+                const float u = dot(t, p) / det;
+                if (u < 0 || u > 1) continue;
+                const Vec3 q = cross(t, e);
+                const float v = dot(d, q) / det, s = dot(f, q) / det;
+                if (v < 0 || u + v > 1 || s <= 0 || s >= 1) continue;
+                if (!box.holes) return 0;
+                clear *= 0.5f;  // through leaves or a fence
+            }
+        }
+        if (clear < 0.1f) return 0;
+    }
+    return clear;
+}
+
+void Course::watchGlares(Vec3 eye, Vec3 ahead, float reach, const std::vector<uint16_t>& seenBlocks) {
+    if (solid_.empty()) return;
+    const Vec3 moved = eye - watchedFrom_;
+    watchedFrom_ = eye;
+    if (dot(moved, moved) > 100) {  // to another camera
+        sinceCut_ = 0;
+        for (Block& b : blocks) for (Glare& g : b.glares) g.seen = 0;
+    }
+    // A few in turn, and more where there is a new view to fill.
+    constexpr int kFew = 3, kMany = 12, kNew = 5;
+    size_t near = 0;
+    for (int pass = 0, left = sinceCut_ < kNew ? kMany : kFew; pass < 2 && left > 0; ++pass) {
+        near = 0;
+        for (uint16_t b : seenBlocks)
+            for (Glare& g : blocks[b].glares) {
+                const Vec3 d = g.at - eye;
+                const float depth = dot(d, ahead), far = std::sqrt(dot(d, d));
+                if (depth < 0.6f * far || depth > reach || far < kGlareNearer + 1) { g.seen = 0; continue; }
+                const size_t i = near++;
+                if (left <= 0 || (pass ? i >= turn_ : i < turn_)) continue;
+                --left;
+                const float now = clearView(eye, g.at - d * (kGlareNearer / far), seenBlocks);
+                g.seen = sinceCut_ < kNew ? now : lerp(g.seen, now, 0.7f);
+            }
+    }
+    turn_ = near ? (turn_ + size_t(sinceCut_ < kNew ? kMany : kFew)) % near : 0;
+    ++sinceCut_;
 }
 
 }  // namespace rrv

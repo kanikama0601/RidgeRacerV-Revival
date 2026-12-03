@@ -1,4 +1,5 @@
 #include <psp2/apputil.h>
+#include <psp2/audioout.h>
 #include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/dirent.h>
@@ -107,11 +108,46 @@ Input readInput(unsigned& held, bool manual) {
     in.start = down & SCE_CTRL_START;
     in.camera = down & SCE_CTRL_TRIANGLE;
     in.next = down & SCE_CTRL_SQUARE;
+    in.song = down & SCE_CTRL_CIRCLE;
     in.left = down & SCE_CTRL_LEFT;
     in.right = down & SCE_CTRL_RIGHT;
     in.up = down & SCE_CTRL_UP;
     in.down = down & SCE_CTRL_DOWN;
     return in;
+}
+
+// ---- Sound: the main thread stays on the first core ----
+constexpr int kSoundFrames = 512;
+int soundPort = -1;
+volatile unsigned soundTime = 0, soundBlocks = 0;  // microseconds spent, for the self test
+
+int playSound(SceSize, void* arg) {
+    Audio& a = **static_cast<Audio**>(arg);
+    static int16_t block[2][kSoundFrames * 2];
+    for (int i = 0;; i ^= 1) {
+        const SceUInt64 from = sceKernelGetProcessTimeWide();
+        a.mix(block[i], kSoundFrames);
+        soundTime = soundTime + unsigned(sceKernelGetProcessTimeWide() - from);
+        soundBlocks = soundBlocks + 1;
+        sceAudioOutOutput(soundPort, block[i]);
+    }
+}
+
+int readMusic(SceSize, void* arg) {
+    Audio& a = **static_cast<Audio**>(arg);
+    for (;;)
+        if (!a.music.pump()) sceKernelDelayThread(20 * 1000);
+}
+
+void startSound(Audio& a) {
+    soundPort = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, kSoundFrames, 48000, SCE_AUDIO_OUT_MODE_STEREO);
+    if (soundPort < 0) { logf("no sound: 0x%08x", unsigned(soundPort)); return; }
+    Audio* p = &a;
+    const SceUID play = sceKernelCreateThread("sound", playSound, 64, 128 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+    const SceUID read = sceKernelCreateThread("music", readMusic, 100, 128 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr);
+    if (play < 0 || read < 0) { logf("no sound threads: 0x%08x 0x%08x", unsigned(play), unsigned(read)); return; }
+    sceKernelStartThread(read, sizeof p, &p);
+    sceKernelStartThread(play, sizeof p, &p);
 }
 
 #ifdef RRV_SELFTEST
@@ -124,9 +160,11 @@ void selfTest(const Game& game, const Renderer& r, float seconds, SceUInt64 upda
     update += updated;
     draw += drawn;
     if (seconds < last + 8) return;
-    logf("%.1f s: %.1f fps, update %.2f ms, draw %.2f ms, %.0f km/h, %d draws, %d triangles, gl error %x", double(seconds),
+    logf("%.1f s: %.1f fps, update %.2f ms, draw %.2f ms, %.0f km/h, %d draws, %d triangles, gl error %x, sound %.2f ms of %.2f", double(seconds),
          double(float(frames) / (seconds - last)), double(update) / frames * 1e-3, double(draw) / frames * 1e-3,
-         double(game.vehicle().kmh()), r.stats.draws, r.stats.triangles, unsigned(glGetError()));
+         double(game.vehicle().kmh()), r.stats.draws, r.stats.triangles, unsigned(glGetError()),
+         soundBlocks ? double(soundTime) / soundBlocks * 1e-3 : 0., kSoundFrames / 48.);
+    soundTime = soundBlocks = 0;
     last = seconds;
     frames = 0;
     update = draw = 0;
@@ -171,6 +209,7 @@ int main() {
     static Game game(renderer);
     if (!game.open(disc)) fail(disc + "\n" + game.error());
     logf("started from %s", disc.c_str());
+    startSound(game.audio());
 
     unsigned held = ~0u;
     SceUInt64 last = sceKernelGetProcessTimeWide();

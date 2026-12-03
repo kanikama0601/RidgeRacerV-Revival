@@ -9,8 +9,12 @@ namespace rrv {
 
 struct Course {
     struct Range { uint32_t first, count, vertex, vertexEnd; };  // of indices, and the vertices they span
+    // A street lamp's glare at night.
+    struct Glare { Vec3 at; uint8_t r, g, b, a, star; float seen; };
+    static constexpr float kGlareNearer = 4;  // metres: what is closer to a lamp does not hide it
     struct Block {
         std::vector<Range> ranges;  // page * kLayers + layer
+        std::vector<Glare> glares;
         Vec3 centre;
         float radius = 0;
     };
@@ -37,10 +41,22 @@ struct Course {
     // Baked visibility: the blocks seen from a section looking in one of 8 directions.
     std::vector<std::vector<uint16_t>> visible;  // section * 8 + octant
 
+    // Finds out which glares of these blocks can be seen, some of them each frame.
+    void watchGlares(Vec3 eye, Vec3 ahead, float reach, const std::vector<uint16_t>& seenBlocks);
+
     struct Stats { uint32_t strips = 0, instances = 0, skipped = 0, badUv = 0; } stats;
 
     bool load(const std::vector<uint8_t>& file);
     int pages() const { return int(textures.pages.size()); }
+
+private:
+    float clearView(Vec3 from, Vec3 to, const std::vector<uint16_t>& in) const;  // 0..1
+    std::vector<Vec3> solid_;  // the vertices' places, where there are glares to hide
+    struct Box { uint32_t first, count; bool holes; Vec3 lo, hi; };  // of indices
+    std::vector<std::vector<Box>> boxes_;  // by block, to find what a line may hit
+    Vec3 watchedFrom_;
+    int sinceCut_ = 0;
+    size_t turn_ = 0;
 };
 
 }  // namespace rrv
