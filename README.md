@@ -93,6 +93,18 @@ cmake -S . -B build && cmake --build build
 ./build/rrv_headless disc.bin out/shot 0 0 60 5   # コース 0〜6、車 0〜21、秒数、撮影間隔(RRV_MENU=1 で選択画面のまま)
 ```
 
+## リリース
+
+GitHub Actions([release.yml](.github/workflows/release.yml))が VPK をビルドします。
+
+| きっかけ | 結果 |
+|---|---|
+| `main` か `beta/…` へのプルリクエストを作成・更新 | ビルドのみ(VPK は Actions の成果物) |
+| 通常のブランチを `main` へマージ | 正式リリース `v0.10`、`v0.11`… |
+| `beta/` で始まるブランチ(例: `beta/features-sound`)をマージ、または `beta/…` へマージ | ベータ(プレリリース)`v0.10-beta.1`、`v0.10-beta.2`… |
+
+番号は既存のタグから自動で決まります。`main` への直接のプッシュや、マージせずに閉じたプルリクエストではリリースしません。
+
 ## 構成
 
 - `src/data` ディスク、圧縮、GS メモリ、コース、車、路面と壁の読み込み
