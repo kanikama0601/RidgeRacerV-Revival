@@ -12,7 +12,7 @@ endif()
 add_library(rrv STATIC
   src/data/ambience.cpp src/data/car.cpp src/data/course.cpp src/data/disc.cpp src/data/gsmem.cpp src/data/lzss.cpp
   src/data/mesh.cpp src/data/road.cpp
-  src/game/carspec.cpp src/game/game.cpp src/game/vehicle.cpp src/render/renderer.cpp)
+  src/game/carspec.cpp src/game/effects.cpp src/game/game.cpp src/game/replay.cpp src/game/vehicle.cpp src/render/renderer.cpp)
 target_include_directories(rrv PUBLIC src)
 target_compile_options(rrv PRIVATE -Wall -Wextra)
 

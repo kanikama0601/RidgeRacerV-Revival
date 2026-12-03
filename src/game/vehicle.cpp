@@ -479,6 +479,7 @@ void Vehicle::suspension(const Road& road) {
         w.before = w.travel;
         w.travel = clampf(w.travel + w.drop * kDt, 0, w.reach);
         w.down = w.gap < w.travel;
+        w.bottomed = w.down && w.gap < 0;
         if (w.down) { w.travel = w.gap; w.drop = 0; ++wheelsDown; }
         if (w.reach < w.travel) { w.travel = w.reach; w.drop = 0; }
         else if (w.travel < 0) { w.travel = 0; w.drop = 0; }

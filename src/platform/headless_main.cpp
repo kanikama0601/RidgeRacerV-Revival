@@ -43,6 +43,8 @@ int main(int argc, char** argv) {
     const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
     const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
 
+    const bool slide = std::getenv("RRV_SLIDE");
+
     std::vector<uint8_t> px(size_t(W) * H * 4);
     int shot = 0, maxTri = 0, maxDraws = 0, scrapes = 0, drifts = 0;
     float next = 0, topSpeed = 0;
@@ -55,6 +57,7 @@ int main(int argc, char** argv) {
         in.accept = f == 60 && !std::getenv("RRV_MENU");
         in.camera = f > 0 && f <= cam;
         in.drive = autopilot(g);
+        if (slide && (f / 60 % 8) == 7) in.drive = {f / 480 % 2 ? 127 : -127, f % 60 < 20 ? 0 : 7, 0, 0};  // throws the car sideways now and then
         g.update(in, Game::kStep);
         g.draw();
         const Camera view = g.camera();
@@ -91,6 +94,7 @@ int main(int argc, char** argv) {
         }
     }
     const GLenum err = glGetError();
+    std::printf("%d puffs %d sparks%s  ", g.effects().count.puffs, g.effects().count.sparks, g.replaying() ? "  replaying" : "");
     std::printf("shots %d  lap %d  last lap %.2f s  top %.0f km/h  scraping %d  drifting %d frames  max %d tri %d draws  gl error %x\n",
                 shot, g.lap(), double(g.lastLap()), double(topSpeed * 3.6f), scrapes, drifts, maxTri, maxDraws, err);
     if (shakeFrames) {

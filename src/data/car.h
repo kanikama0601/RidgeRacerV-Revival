@@ -24,7 +24,8 @@ enum Lamp { kHeadLamp, kTailLamp, kBrakeLamp, kNightLamp, kFlashLamp, kBrakeDisc
 // Car space: origin on the rear axle, -z ahead. Textures are premultiplied by alpha.
 struct Car {
     struct Range { uint32_t first = 0, count = 0; };
-    struct Part { std::vector<CarVertex> vertices; std::vector<uint16_t> indices; Range lamps[kLamps]; uint32_t solid = 0; };
+    // covers: those of the solid strips that let something through, such as a lamp's lens.
+    struct Part { std::vector<CarVertex> vertices; std::vector<uint16_t> indices; Range lamps[kLamps], covers; uint32_t solid = 0; };
     Part body, hub[4], wheel[4];
     Part inside;             // the driver and the seats, and the body's lamps
     Part glass;              // drawn twice: its frame first, the panes over everything

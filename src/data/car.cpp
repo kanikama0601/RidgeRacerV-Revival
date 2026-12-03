@@ -137,6 +137,34 @@ void emit(const Strips& strips, const TexturePool& pool, const Strips& lamps, co
     }
 }
 
+// Thin: lets more than half through, so that in the original it hides nothing drawn later.
+bool thin(const Page& page, const CarVertex* v, uint32_t n) {
+    float u0 = 1, v0 = 1, u1 = 0, v1 = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        u0 = std::min(u0, v[i].u); u1 = std::max(u1, v[i].u);
+        v0 = std::min(v0, v[i].v); v1 = std::max(v1, v[i].v);
+    }
+    const int x1 = std::min(int(u1 * page.w), page.w - 1), y1 = std::min(int(v1 * page.h), page.h - 1);
+    for (int y = std::max(int(v0 * page.h), 0); y <= y1; ++y)
+        for (int x = std::max(int(u0 * page.w), 0); x <= x1; ++x) {
+            const uint32_t a = page.px[size_t(y) * page.w + x] >> 24;
+            if (a >= 26 && a < 128) return true;
+        }
+    return false;
+}
+void emitCovers(const Strips& strips, const TexturePool& pool, const Page& page, Car::Part& part) {
+    Strips thins;
+    uint32_t at = 0;
+    for (const Strip& s : strips) {
+        if (at + s.n > part.vertices.size()) return;
+        if (thin(page, &part.vertices[at], s.n)) thins.push_back(s);
+        at += s.n;
+    }
+    part.covers.first = uint32_t(part.indices.size());
+    for (const Strip& s : thins) emitStrip(s, pool, part);
+    part.covers.count = uint32_t(part.indices.size()) - part.covers.first;
+}
+
 const uint8_t* section(const std::vector<uint8_t>& f, uint32_t index) {
     if (f.size() < 8 + size_t(index) * 4) return nullptr;
     const uint32_t o = u32(&f[4 + index * 4]);
@@ -312,6 +340,8 @@ bool Car::load(Disc& files, int model, int variant, const std::vector<uint8_t>& 
         emit(sMovingGlass[i], frame, none, detail, moving[i].glass);
     }
     layOver(painted.pages[0], decals.pages[0]);
+    emitCovers(sBody, painted, painted.pages[0], body);
+    for (int i = 0; i < 2; ++i) emitCovers(sMoving[i], painted, painted.pages[0], moving[i].part);
     for (Page* p : {&frame.pages[0], &panes.pages[0], &detail.pages[0], &wheels.pages[0]}) premultiply(*p);
     bodyTex = std::move(painted.pages[0]);
     detailTex = std::move(detail.pages[0]);

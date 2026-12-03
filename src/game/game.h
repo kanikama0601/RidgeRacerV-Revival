@@ -7,6 +7,8 @@
 #include "data/course.h"
 #include "data/disc.h"
 #include "data/road.h"
+#include "game/effects.h"
+#include "game/replay.h"
 #include "game/vehicle.h"
 #include "render/renderer.h"
 
@@ -34,6 +36,8 @@ public:
     int lap() const { return lap_; }
     float lastLap() const { return last_; }
     bool racing() const { return state_ == Race; }
+    bool replaying() const { return replay_; }
+    const Effects& effects() const { return effects_; }
     bool manual() const { return manual_; }
     bool showStats = false;
     static constexpr float kStep = Vehicle::kDt;
@@ -42,6 +46,9 @@ private:
     enum State { Menu, Countdown, Race, Finished, Paused };
     void step(const Controls& c);
     void resetRace();
+    void startReplay();
+    Camera viewFrom(Vec3 eye, Vec3 at, Vec3 up, float zoom) const;
+    void drawHeadlights(const Camera& c);
     void follow();
     void lamps();
     void visibleBlocks();
@@ -65,6 +72,15 @@ private:
     float acc_ = 0, time_ = 0, last_ = 0, best_ = 0, total_ = 0, countdown_ = 0, orbit_ = 0, fps_ = 60;
     Vec3 view_;       // the following camera's pitch and yaw, on the disc's axes
     float reach_ = 0; // how far it stays behind the car
+    Effects effects_;
+    ReplayCameras cameras_;
+    // The drive is repeated from what the driver did: the car's calculations always come
+    // out the same.
+    std::vector<Controls> record_;
+    size_t replayAt_ = 0;
+    bool replay_ = false;
+    int replayView_ = 0;                // 0, 1: the original's cameras, 2: behind the car
+    float finished_ = 0, result_ = 0;   // seconds since the finish; the race's time
     std::vector<uint16_t> blocks_;
     std::vector<uint8_t> mark_;
 };

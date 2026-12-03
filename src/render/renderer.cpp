@@ -61,6 +61,24 @@ attribute vec2 aPos; attribute vec4 aCol; uniform vec2 uScreen; varying vec4 vCo
 void main() { gl_Position = vec4(aPos.x * uScreen.x - 1.0, 1.0 - aPos.y * uScreen.y, 0.0, 1.0); vCol = aCol; })";
 const char* kHudFs = GLSL "varying vec4 vCol; void main() { gl_FragColor = vCol; }";
 
+const char* kPointVs = GLSL R"(
+attribute vec4 aPos; attribute vec4 aUv; attribute vec4 aCol; varying vec4 vPart; varying vec4 vCol;
+void main() { gl_Position = aPos; vPart = aUv; vCol = aCol; })";
+const char* kPointFs = GLSL R"(
+varying vec4 vPart; varying vec4 vCol;
+void main() { gl_FragColor = vec4(vCol.rgb * (vPart.x * vPart.y * vPart.z), 1.0); })";
+// A puff is its outline filled with two clouds that drift across each other.
+const char* kPuffVs = GLSL R"(
+attribute vec4 aPos; attribute vec2 aUv; attribute vec4 aCol; attribute vec4 aSide;
+varying vec2 vUv; varying vec2 vOne; varying vec2 vTwo; varying vec4 vCol;
+void main() { gl_Position = aPos; vUv = aUv; vOne = aUv + aSide.xy; vTwo = aUv + aSide.zw; vCol = aCol; })";
+const char* kPuffFs = GLSL R"(
+uniform sampler2D uTex; varying vec2 vUv; varying vec2 vOne; varying vec2 vTwo; varying vec4 vCol;
+void main() {
+    float cloud = texture2D(uTex, vOne).r + texture2D(uTex, vTwo).g;
+    gl_FragColor = vec4(vCol.rgb * (cloud * texture2D(uTex, vUv).a * vCol.a), 1.0);
+})";
+
 const char* kShadowVs = GLSL R"(
 attribute vec3 aPos; uniform vec4 uMvp[4];
 void main() { gl_Position = uMvp[0] * aPos.x + uMvp[1] * aPos.y + uMvp[2] * aPos.z + uMvp[3]; })";
@@ -97,11 +115,11 @@ void main() {
 })";
 const char* kCarFs = GLSL R"(
 uniform sampler2D uTex; uniform sampler2D uSky; uniform sampler2D uScenery;
-uniform float uCut; uniform float uStrength; uniform float uMirrorByAlpha; uniform float uGlow; uniform vec4 uRoad; uniform vec4 uBand;
+uniform vec2 uCut; uniform float uStrength; uniform float uMirrorByAlpha; uniform float uGlow; uniform vec4 uRoad; uniform vec4 uBand;
 varying vec2 vUv; varying vec3 vCol; varying vec3 vMirror;
 void main() {
     vec4 c = texture2D(uTex, vUv);
-    if (c.a < uCut) discard;
+    if (c.a < uCut.x || c.a > uCut.y) discard;
     vec2 q = vec2(dot(vMirror.xy, uRoad.xy), dot(vMirror.xy, uRoad.zw));
     float rim = sqrt(max(1.0 - q.y * q.y, 0.0001));
     vec2 turn = vec2(asin(clamp(q.x / rim, -1.0, 1.0)), asin(clamp(-q.y, -1.0, 1.0))) * 0.31831 + 0.5;
@@ -144,7 +162,7 @@ unsigned Renderer::compile(const char* vs, const char* fs) {
     } else if (vs != kShadowVs) {
         glBindAttribLocation(p, aUv, "aUv");
         glBindAttribLocation(p, aCol, "aCol");
-        glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
+        if (vs != kPointVs) glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
         if (vs == kMirrorVs) {
             glBindAttribLocation(p, aMirror, "aMirror");
             glBindAttribLocation(p, aFrom, "aFrom");
@@ -192,6 +210,11 @@ bool Renderer::init(int width, int height) {
     shadow_ = compile(kShadowVs, kShadowFs);
     if (!shadow_) return false;
     uShadowMvp_ = glGetUniformLocation(shadow_, "uMvp");
+    glow_ = compile(kPointVs, kPointFs);
+    puff_ = compile(kPuffVs, kPuffFs);
+    if (!glow_ || !puff_) return false;
+    glUseProgram(puff_);
+    glUniform1i(glGetUniformLocation(puff_, "uTex"), 0);
     glActiveTexture(GL_TEXTURE0);
     return true;
 }
@@ -257,6 +280,7 @@ void Renderer::upload(CarPart& out, const Car::Part& p) {
     if (p.indices.empty()) return;
     out.count = int(p.solid);
     std::copy(p.lamps, p.lamps + kLamps, out.lamps);
+    out.covers = p.covers;
     glGenBuffers(1, &out.vbo);
     glBindBuffer(GL_ARRAY_BUFFER, out.vbo);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(p.vertices.size() * sizeof(CarVertex)), p.vertices.data(), GL_STATIC_DRAW);
@@ -329,6 +353,7 @@ void Renderer::begin(const Camera& cam, int frame) {
     const float aspect = float(w_) / float(h_);
     proj_ = perspective(cam.fovY, aspect, kNear, kFar);
     vp_ = proj_ * view_;
+    zoom_ = proj_.m[5] * 112 / 0.46f;
     eye_ = cam.eye;
     right_ = {view_.m[0], 0, view_.m[8]};
     right_ = norm(right_);
@@ -469,32 +494,28 @@ void Renderer::placeCar(const Mat4& world) {
     glUniform3fv(car_.turn, 3, turn);
 }
 
-void Renderer::drawPart(const CarPart& p, const Mat4& world, unsigned tex) {
-    if (!p.count) return;
+void Renderer::drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex) {
+    if (!r.count) return;
     placeCar(world);
     bindCar(p.vbo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p.ibo);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glDrawElements(GL_TRIANGLES, p.count, GL_UNSIGNED_SHORT, nullptr);
+    glDrawElements(GL_TRIANGLES, GLsizei(r.count), GL_UNSIGNED_SHORT, offset(r.first * 2));
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     ++stats.draws;
-    stats.triangles += p.count / 3;
+    stats.triangles += int(r.count / 3);
+}
+
+void Renderer::drawPart(const CarPart& p, const Mat4& world, unsigned tex) {
+    drawRange(p, {0, uint32_t(p.count)}, world, tex);
 }
 
 void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, const CarPose& pose) {
     for (int k = 0; k < kLamps; ++k) {
-        const Car::Range& r = p.lamps[k];
-        if (!r.count || pose.lamps[k] <= 0) continue;
-        placeCar(world);
-        bindCar(p.vbo);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p.ibo);
-        glBindTexture(GL_TEXTURE_2D, tex);
+        if (!p.lamps[k].count || pose.lamps[k] <= 0) continue;
         const float on = pose.lamps[k] * 1.992f;
         glUniform3f(car_.tint, on, on, on);
-        glDrawElements(GL_TRIANGLES, GLsizei(r.count), GL_UNSIGNED_SHORT, offset(r.first * 2));
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-        ++stats.draws;
-        stats.triangles += int(r.count / 3);
+        drawRange(p, p.lamps[k], world, tex);
     }
 }
 
@@ -543,7 +564,7 @@ void Renderer::drawCar(const CarPose& pose) {
     }
     glUniform3f(car_.tint, 1, 1, 1);
     glUniform1f(car_.mirrorByAlpha, 0);
-    glUniform1f(car_.cut, 0.1f);
+    glUniform2f(car_.cut, 0.1f, 1);
     glUniform1f(car_.strength, 0);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -552,8 +573,10 @@ void Renderer::drawCar(const CarPose& pose) {
     for (int i = 0; i < 2; ++i) drawPart(moving_[i].glass, moved[i], carTex_[kFrame]);
     glDisable(GL_CULL_FACE);
     glUniform1f(car_.strength, mirror);
+    glUniform2f(car_.cut, 0.5f, 1);
     drawPart(body_, pose.world, carTex_[kBody]);
     for (int i = 0; i < 2; ++i) drawPart(moving_[i].part, moved[i], carTex_[kBody]);
+    glUniform2f(car_.cut, 0.1f, 1);
     drawPart(inside_, pose.world, carTex_[kDetail]);
     for (int i = 0; i < 4; ++i) drawPart(hub_[i], hub[i], carTex_[kDetail]);
     glUniform1f(car_.mirrorByAlpha, 1);
@@ -561,13 +584,19 @@ void Renderer::drawCar(const CarPose& pose) {
     glUniform1f(car_.mirrorByAlpha, 0);
 
     glDepthMask(GL_FALSE);
-    glUniform1f(car_.cut, 0);
+    glUniform2f(car_.cut, 0, 1);
     glBlendFunc(GL_ONE, GL_ONE);
     drawLamps(inside_, pose.world, carTex_[kDetail], pose);
     for (int i = 0; i < 2; ++i) drawLamps(moving_[i].part, moved[i], carTex_[kDetail], pose);
     for (int i = 0; i < 4; ++i) drawLamps(wheel_[i], wheel[i], carTex_[kWheels], pose);
     glUniform3f(car_.tint, 1, 1, 1);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    // As in the original, what lets more than half through hides nothing by its depth: the
+    // lamps shine through their lenses.
+    glUniform2f(car_.cut, 0.1f, 0.5f);
+    drawRange(body_, body_.covers, pose.world, carTex_[kBody]);
+    for (int i = 0; i < 2; ++i) drawRange(moving_[i].part, moving_[i].part.covers, moved[i], carTex_[kBody]);
+    glUniform2f(car_.cut, 0, 1);
     glEnable(GL_CULL_FACE);
     drawPart(glass_, pose.world, carTex_[kPanes]);
     for (int i = 0; i < 2; ++i) drawPart(moving_[i].glass, moved[i], carTex_[kPanes]);
@@ -606,6 +635,177 @@ void Renderer::drawShadow(const CarPose& pose) {
     glDisable(GL_STENCIL_TEST);
     stats.draws += 2;
     stats.triangles += shadowCount_ / 3 * 2;
+}
+
+void Renderer::setSmoke(const Page& p) {
+    if (smokeTex_) glDeleteTextures(1, &smokeTex_);
+    smokeTex_ = makeTexture(p, false);
+}
+
+namespace {
+void toClip(const Mat4& m, Vec3 p, float* out) {
+    for (int i = 0; i < 4; ++i) out[i] = m.m[i] * p.x + m.m[4 + i] * p.y + m.m[8 + i] * p.z + m.m[12 + i];
+}
+uint8_t toByte(float v) { return uint8_t(clampf(v, 0, 1) * 255 + 0.5f); }
+}  // namespace
+
+void Renderer::puff(Vec3 at, float radius, Vec3 colour, float alpha, const float scroll[4]) {
+    float c[4];
+    toClip(vp_, at, c);
+    if (c[3] < kNear + 0.1f) return;
+    const float x = radius * proj_.m[0], y = radius * proj_.m[5] * 0.5f / 0.46f;
+    if (std::fabs(c[0]) > c[3] + x || std::fabs(c[1]) > c[3] + y) return;
+    PuffVertex v[4];
+    for (int i = 0; i < 4; ++i) {
+        const float u = float(i & 1), w = float(i >> 1);
+        v[i] = {{c[0] + (u * 2 - 1) * x, c[1] - (w * 2 - 1) * y, c[2], c[3]}, {u, w}, {scroll[0], scroll[1], scroll[2], scroll[3]},
+                {toByte(colour.x), toByte(colour.y), toByte(colour.z), toByte(alpha)}};
+    }
+    for (int i : {0, 1, 2, 2, 1, 3}) puffs_.push_back(v[i]);
+}
+
+// Three lines of one of the original's pixels: a bright one at the head, and two dark red
+// ones beside it as long as the whole trail.
+void Renderer::spark(const Vec3 p[3], int b) {
+    float c[3][4];
+    for (int i = 0; i < 3; ++i) {
+        toClip(vp_, p[i], c[i]);
+        if (c[i][3] < 0.64f || std::fabs(c[i][0]) > c[i][3] * 1.1f || std::fabs(c[i][1]) > c[i][3] * 1.1f) return;
+    }
+    const int dim = c[0][3] > 6 * zoom_ / 530 ? 2 : 0;
+    const float px = 1 / 320.f * float(h_) / float(w_) * 4 / 3, py = 1 / 224.f;
+    auto line = [&](const float* a, float ay, const float* z, float zy, Vec3 from, float fromAlpha, Vec3 to) {
+        const float dx = (a[0] / a[3] - z[0] / z[3]) / px, dy = (a[1] / a[3] - z[1] / z[3]) / py;
+        const float l = std::sqrt(dx * dx + dy * dy), nx = l > 0 ? -dy / l * px * 0.5f : px * 0.5f, ny = l > 0 ? dx / l * py * 0.5f : 0;
+        GlowVertex v[4];
+        for (int i = 0; i < 4; ++i) {
+            const float* e = i < 2 ? a : z;
+            const float s = i & 1 ? 1.f : -1.f;
+            const Vec3 k = i < 2 ? from : to;
+            v[i] = {{e[0] + s * nx * e[3], e[1] + ((i < 2 ? ay : zy) * py + s * ny) * e[3], e[2], e[3]},
+                    {255, 255, toByte(i < 2 ? fromAlpha : 0), 0}, {toByte(k.x / 255), toByte(k.y / 255), toByte(k.z / 255), 255}};
+        }
+        for (int i : {0, 1, 2, 2, 1, 3}) glows_.push_back(v[i]);
+    };
+    const float f = float(b);
+    for (float s : {1.f, -1.f}) line(c[2], s, c[0], s * 0.5f, {98, f / 4, 0}, float(b >> (dim + 1)) / 128, {16, 0, 0});
+    line(c[2], 0, c[1], 0, {128, 128, 98}, float(b >> dim) / 128, {128, f, 0});
+}
+
+// A flare is hidden by what lies before a point somewhat nearer than its place.
+bool Renderer::placeFlare(Vec3 at, float nearer, float* c, float& distance) const {
+    toClip(vp_, at, c);
+    const float w = c[3] - nearer;
+    if (w < 1) return false;
+    distance = w * 16;
+    c[2] = (-proj_.m[10] * w + proj_.m[14]) / w * c[3];
+    return true;
+}
+
+void Renderer::flareTriangle(const Flare& f, const GlowPoint& a, const GlowPoint& b, const GlowPoint& c, Vec3 rim) {
+    for (const GlowPoint* p : {&a, &b, &c}) {
+        const Vec3 k = p->alpha > 0 || p->tex > 0 ? f.colour : Vec3{f.colour.x * rim.x, f.colour.y * rim.y, f.colour.z * rim.z};
+        glows_.push_back({{f.at[0] + p->x * f.scale * proj_.m[0] / zoom_ * f.at[3], f.at[1] + p->y * f.scale * proj_.m[5] / (zoom_ * 0.46f) * f.at[3], f.at[2], f.at[3]},
+                          {toByte(p->tex), toByte(p->colour), toByte(p->alpha), 0}, {toByte(k.x), toByte(k.y), toByte(k.z), 255}});
+    }
+}
+
+namespace {
+struct Corner { float x, y; };
+Corner corner(int i, float radius) {
+    const float a = float(i) * kPi / 6 - kPi;
+    return {std::cos(a) * radius, std::sin(a) * radius * 0.5f};
+}
+}  // namespace
+
+void Renderer::flareRing(const Flare& f, float radius, float alpha, Vec3 rim) {
+    for (int i = 0; i < 12; ++i) {
+        const Corner a = corner(i, radius), b = corner(i + 1, radius);
+        flareTriangle(f, {0, 0, 1, 1, alpha}, {a.x, a.y, 0, 1, 0}, {b.x, b.y, 0, 1, 0}, rim);
+    }
+}
+
+void Renderer::flareStar(const Flare& f, float shortArm, float arm, float longArm, float alpha) {
+    Corner s[13];
+    for (int i = 0; i < 13; ++i) s[i] = corner(i, i % 2 == 0 ? shortArm : i == 3 || i == 9 ? longArm : arm);
+    const Vec3 white{1, 1, 1};
+    for (int i = 0; i < 12; ++i) flareTriangle(f, {0, 0, 1, 1, alpha}, {s[i].x, s[i].y, 0, 0, 0}, {s[i + 1].x, s[i + 1].y, 0, 0, 0}, white);
+    for (int j = 0; j < 12; j += 2) {
+        const GlowPoint tip{s[j + 1].x, s[j + 1].y, 1, 0, 0}, mid{0, 0, 0, 1, alpha};
+        flareTriangle(f, tip, {s[j].x, s[j].y, 0, 1, 0}, mid, white);
+        flareTriangle(f, tip, mid, {s[j + 2].x, s[j + 2].y, 0, 1, 0}, white);
+    }
+}
+
+// Their brightness goes by how much of the small disc in their middle can be seen, as in
+// the original, which draws that disc on its own first.
+void Renderer::drawGlares(const std::vector<uint16_t>& blocks) {
+    glares_ = glows_.size();
+    for (uint16_t b : blocks)
+        for (const Course::Glare& g : course_->blocks[b].glares) {
+            float c[4], z;
+            if (g.seen < 0.02f || !placeFlare(g.at, Course::kGlareNearer, c, z)) continue;
+            const float s = zoom_ / z - 0.285714f, x = 70 * s * proj_.m[0] / zoom_, y = 63 * s * proj_.m[5] / zoom_;
+            if (s <= 0 || std::fabs(c[0]) > c[3] * (1 + x) || std::fabs(c[1]) > c[3] * (1 + y)) continue;
+            const float disc = 9.1f * s * proj_.m[0] / zoom_, edgeX = 1 - std::fabs(c[0]) / c[3], edgeY = 1 - std::fabs(c[1]) / c[3];
+            const float share = clampf((edgeX / disc + 1) / 2, 0, 1) * clampf((edgeY / disc + 1) / 2, 0, 1);
+            if (share <= 0) continue;
+            const float k = g.a / 128.f / 255 * g.seen * share;
+            const Flare f{c, s, {g.r * k, g.g * k, g.b * k}};
+            flareStar(f, 1.82f, 17.5f, 63, g.star / 128.f);
+            flareRing(f, 70, 85 / 128.f, {1, 1, 1});
+            flareRing(f, 35, 85 / 128.f, {1, 1, 1});
+        }
+}
+
+void Renderer::drawHeadlight(Vec3 at, float nearer, float flare, float star) {
+    float c[4], z;
+    if (!placeFlare(at, nearer, c, z)) return;
+    const Flare f{c, std::max(zoom_ / z, 1.5f), Vec3{1, 1, 1} * std::min(flare * 255 / 128, 1.f)};
+    flareStar(f, 1.3f, 5, 18, star * 255 / 8 / 128);
+    flareRing(f, 10, 1, {1, 1, 80 / 128.f});
+}
+
+void Renderer::endEffects() {
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glDepthMask(GL_FALSE);
+    glEnableVertexAttribArray(aPos);
+    glEnableVertexAttribArray(aUv);
+    glEnableVertexAttribArray(aCol);
+    if (!puffs_.empty() && smokeTex_) {
+        glUseProgram(puff_);
+        glBindTexture(GL_TEXTURE_2D, smokeTex_);
+        glEnableVertexAttribArray(aSide);
+        glVertexAttribPointer(aPos, 4, GL_FLOAT, GL_FALSE, sizeof(PuffVertex), puffs_[0].p);
+        glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(PuffVertex), puffs_[0].uv);
+        glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(PuffVertex), puffs_[0].c);
+        glVertexAttribPointer(aSide, 4, GL_FLOAT, GL_FALSE, sizeof(PuffVertex), puffs_[0].scroll);
+        glDrawArrays(GL_TRIANGLES, 0, GLsizei(puffs_.size()));
+        ++stats.draws;
+        stats.triangles += int(puffs_.size() / 3);
+    }
+    glDisableVertexAttribArray(aSide);
+    if (!glows_.empty()) {
+        glUseProgram(glow_);
+        glVertexAttribPointer(aPos, 4, GL_FLOAT, GL_FALSE, sizeof(GlowVertex), glows_[0].p);
+        glVertexAttribPointer(aUv, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GlowVertex), glows_[0].t);
+        glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GlowVertex), glows_[0].c);
+        glares_ = std::min(glares_, glows_.size());
+        if (glares_) { glDrawArrays(GL_TRIANGLES, 0, GLsizei(glares_)); ++stats.draws; }
+        if (glares_ < glows_.size()) {
+            glDisable(GL_DEPTH_TEST);
+            glDrawArrays(GL_TRIANGLES, GLint(glares_), GLsizei(glows_.size() - glares_));
+            glEnable(GL_DEPTH_TEST);
+            ++stats.draws;
+        }
+        stats.triangles += int(glows_.size() / 3);
+    }
+    puffs_.clear();
+    glows_.clear();
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
 }
 
 void Renderer::beginHud() { hudVerts_.clear(); }

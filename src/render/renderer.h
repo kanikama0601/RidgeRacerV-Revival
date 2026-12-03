@@ -37,6 +37,16 @@ public:
     void begin(const Camera& cam, int frame);
     void drawCourse(const std::vector<uint16_t>& blocks);
     void drawCar(const CarPose& pose);
+
+    // What is added to the picture after everything solid. Places are in the world.
+    void setSmoke(const Page& p);  // alpha: the puff's outline; red, green: two drifting clouds
+    void puff(Vec3 at, float radius, Vec3 colour, float alpha, const float scroll[4]);
+    void spark(const Vec3 p[3], int brightness);
+    float glareReach() const { return zoom_ / 0.285714f / 16 + Course::kGlareNearer; }  // metres
+    void drawGlares(const std::vector<uint16_t>& blocks);
+    void drawHeadlight(Vec3 at, float nearer, float flare, float star);
+    void endEffects();
+
     void beginHud();
     void rect(float x, float y, float w, float h, uint32_t rgba);
     void text(float x, float y, float px, const std::string& s, uint32_t rgba);
@@ -48,8 +58,11 @@ public:
     int height() const { return h_; }
 
 private:
-    struct CarPart { unsigned vbo = 0, ibo = 0; int count = 0; Car::Range lamps[kLamps]; };
+    struct CarPart { unsigned vbo = 0, ibo = 0; int count = 0; Car::Range lamps[kLamps], covers; };
     struct CarMoving { Car::Moving::Kind kind = Car::Moving::None; Vec3 pivot; float turn = 0, yaw = 0; CarPart part, glass; };
+    struct GlowVertex { float p[4]; uint8_t t[4], c[4]; };  // clip space; the product of t colours c
+    struct PuffVertex { float p[4], uv[2], scroll[4]; uint8_t c[4]; };
+    struct GlowPoint { float x, y, tex, colour, alpha; };
     struct HudVertex { float x, y; uint8_t c[4]; };
     unsigned compile(const char* vs, const char* fs);
     unsigned makeTexture(const Page& p, bool levels = true);
@@ -57,16 +70,23 @@ private:
     void bindCar(unsigned vbo);
     void upload(CarPart& out, const Car::Part& p);
     void drawPart(const CarPart& p, const Mat4& world, unsigned tex);
+    void drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex);
     void drawLamps(const CarPart& p, const Mat4& world, unsigned tex, const CarPose& pose);
     void placeCar(const Mat4& world);
     void drawShadow(const CarPose& pose);
+    // A lens flare as the original builds it: flat fans of twelve corners around a place.
+    struct Flare { const float* at; float scale; Vec3 colour; };
+    bool placeFlare(Vec3 at, float nearer, float* clip, float& distance) const;
+    void flareTriangle(const Flare& f, const GlowPoint& a, const GlowPoint& b, const GlowPoint& c, Vec3 rim);
+    void flareRing(const Flare& f, float radius, float alpha, Vec3 rim);
+    void flareStar(const Flare& f, float shortArm, float arm, float longArm, float alpha);
     enum Look { kSolidLook, kCutLook, kMirrorLook, kGlowLook, kLooks };
     void useWorld(Look look, const Mat4& world, Vec3 right, bool fog);
     void drawLayer(Layer layer, const std::vector<uint16_t>& blocks);
 
     int w_ = 0, h_ = 0;
     struct World { unsigned id = 0; int mvp = -1, right = -1, fog = -1, fogColor = -1, cut = -1, eye = -1, frame = -1; } world_[kLooks];
-    unsigned hud_ = 0;
+    unsigned hud_ = 0, glow_ = 0, puff_ = 0, smokeTex_ = 0;
     int uScreen_ = -1;
     unsigned shadow_ = 0, shadowVbo_ = 0;
     int uShadowMvp_ = -1, shadowCount_ = 0;
@@ -88,6 +108,10 @@ private:
     std::vector<uint32_t> scratch_;
     std::vector<uint16_t> seen_, far_;  // blocks in view, by number and from afar
     std::vector<HudVertex> hudVerts_;
+    std::vector<GlowVertex> glows_;
+    std::vector<PuffVertex> puffs_;
+    size_t glares_ = 0;  // where those begin in glows_: nothing hides parts of them
+    float zoom_ = 530;  // the projection's distance in the original's pixels
     std::string error_;
 };
 
