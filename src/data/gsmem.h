@@ -10,9 +10,9 @@ namespace rrv {
 class GsMem;
 
 // One TEX0 bound to its palette. Texels come out as R | G<<8 | B<<16 | A<<24
-// with alpha scaled to 0..255. Coordinates must lie inside w x h.
+// with alpha scaled to 0..255, or with `raw` as it is stored. Coordinates must lie inside w x h.
 struct Sampler {
-    Sampler(const GsMem& gs, uint64_t tex0);
+    Sampler(const GsMem& gs, uint64_t tex0, bool raw = false);
     uint32_t operator()(uint32_t x, uint32_t y) const;
     int w, h;
 
@@ -20,7 +20,7 @@ private:
     const GsMem& gs_;
     int psm_, bits_;
     uint32_t bp_, bw_, clut_[256];
-    bool tcc_;
+    bool tcc_, raw_;
 };
 
 class GsMem {

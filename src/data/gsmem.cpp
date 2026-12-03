@@ -199,15 +199,16 @@ int GsMem::upload(const uint8_t* data, size_t size, const uint8_t* palette, cons
     return transfers;
 }
 
-static uint32_t finish(uint32_t c, bool tcc) {
+static uint32_t finish(uint32_t c, bool tcc, bool raw) {
+    if (raw) return c;
     uint32_t a = tcc ? c >> 24 : 0x80;
     a = a >= 0x80 ? 255 : a * 2;
     return (c & 0xffffff) | a << 24;
 }
 
-Sampler::Sampler(const GsMem& gs, uint64_t t)
+Sampler::Sampler(const GsMem& gs, uint64_t t, bool raw)
     : w(1 << ((t >> 26) & 15)), h(1 << ((t >> 30) & 15)), gs_(gs), psm_((t >> 20) & 63), bits_(bitsOf(psm_)),
-      bp_(t & 0x3fff), bw_((t >> 14) & 63), tcc_((t >> 34) & 1) {
+      bp_(t & 0x3fff), bw_((t >> 14) & 63), tcc_((t >> 34) & 1), raw_(raw) {
     const uint32_t cbp = (t >> 37) & 0x3fff, cpsm = (t >> 51) & 15;
     const bool csm2 = (t >> 55) & 1;
     const int n = bits_ == 4 ? 16 : bits_ == 8 ? 256 : 0;
@@ -217,14 +218,14 @@ Sampler::Sampler(const GsMem& gs, uint64_t t)
         else if (bits_ == 4) { x = i & 7; y = i >> 3; }
         else { x = (i & 7) | ((i >> 1) & 8); y = ((i >> 4) & 14) | ((i >> 3) & 1); }
         const uint32_t v = gs.read(cpsm, cbp, 1, x, y);
-        clut_[i] = finish(cpsm == CT32 ? v : from16(v), tcc_);
+        clut_[i] = finish(cpsm == CT32 ? v : from16(v), tcc_, raw);
     }
 }
 
 uint32_t Sampler::operator()(uint32_t x, uint32_t y) const {
     const uint32_t v = gs_.read(psm_, bp_, bw_, x, y);
     if (bits_ <= 8) return clut_[v];
-    return finish(bits_ == 16 ? from16(v) : bits_ == 24 ? v | 0x80000000u : v, tcc_);
+    return finish(bits_ == 16 ? from16(v) : bits_ == 24 ? v | 0x80000000u : v, tcc_, raw_);
 }
 
 }  // namespace rrv

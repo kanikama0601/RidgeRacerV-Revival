@@ -66,20 +66,26 @@ bool Disc::findTable(const std::vector<uint8_t>& exe) {
     return false;
 }
 
+const uint8_t* Disc::at(const std::vector<uint8_t>& exe, uint32_t address, uint32_t bytes) {
+    if (exe.size() < 64 || u32(&exe[0]) != 0x464c457f) return nullptr;
+    for (size_t h = u32(&exe[28]), n = 0; n < u16(&exe[44]) && h + 32 <= exe.size(); ++n, h += 32) {
+        const uint32_t from = u32(&exe[h + 4]), to = u32(&exe[h + 8]), size = u32(&exe[h + 16]);
+        if (u32(&exe[h]) == 1 && address >= to && uint64_t(address) + bytes <= uint64_t(to) + size && from + uint64_t(size) <= exe.size()) return &exe[from + (address - to)];
+    }
+    return nullptr;
+}
+
 void Disc::findDigits(const std::vector<uint8_t>& exe) {
     // Three sizes lie one after another, followed by the addresses of each.
     constexpr uint32_t kTable = 0x2f7080, kLarge = 0x2f4420, kMiddle = kLarge + 10 * kDigitBytes;
     digits_.clear();
-    if (exe.size() < 64 || u32(&exe[0]) != 0x464c457f) return;
-    for (size_t h = u32(&exe[28]), n = 0; n < u16(&exe[44]) && h + 32 <= exe.size(); ++n, h += 32) {
-        const uint32_t from = u32(&exe[h + 4]), to = u32(&exe[h + 8]), size = u32(&exe[h + 16]);
-        if (u32(&exe[h]) != 1 || kLarge < to || kTable + 8 > to + size || from + uint64_t(size) > exe.size()) continue;
-        const uint8_t* table = &exe[from + (kTable - to)];
-        if (u32(table) != kLarge || u32(table + 4) != kMiddle) return;
-        const uint8_t* p = &exe[from + (kLarge - to)];
-        digits_.assign(p, p + 10 * kDigitBytes);
-        return;
-    }
+    const uint8_t *table = at(exe, kTable, 8), *p = at(exe, kLarge, 10 * kDigitBytes);
+    if (table && p && u32(table) == kLarge && u32(table + 4) == kMiddle) digits_.assign(p, p + 10 * kDigitBytes);
+    // The first picture of the race display tells whether the tables are there.
+    constexpr uint32_t kFirst = 0x3061f0;
+    tables_.clear();
+    const uint8_t *first = at(exe, kFirst, 24), *all = at(exe, kTables, kTablesEnd - kTables);
+    if (first && all && u32(first) == 0x65419ad0 && u32(first + 8) == (248u << 16 | 440) && u32(first + 16) == (200u << 16 | 200)) tables_.assign(all, all + (kTablesEnd - kTables));
 }
 
 bool Disc::open(const std::string& path) {

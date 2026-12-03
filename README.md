@@ -88,7 +88,7 @@
 
 ## Vita での遊び方
 
-1. 自作ソフトを起動できる Vita に、自分の本体から取り出した `libshacccg.suprx` を `ur0:data/` へ置く(`ux0:data/` や `ux0:data/RRV/` でも可。Vita3K も同じ)
+1. Henkaku導入済みの PSVita に、`libshacccg.suprx` を導入。未導入の方は[こちらのガイド](https://cimmerian.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx)から。 (Vita3Kでは `libshacccg.suprx` を `ur0:data/` へ置く ※`ux0:data/` や `ux0:data/RRV/` でも可。)
 2. `RidgeRacerV-Revival.vpk` をインストールする
 3. 自分のディスクから作ったイメージ(`.bin` の MODE2/2352 か `.iso`)を `ux0:data/RRV/` へ置く
 4. 起動する。失敗したときの内容は `ux0:data/RRV/log.txt` に残る
@@ -134,8 +134,8 @@ GitHub Actions([release.yml](.github/workflows/release.yml))が VPK をビルド
 | きっかけ | 結果 |
 |---|---|
 | `main` か `beta/…` へのプルリクエストを作成・更新 | ビルドのみ(VPK は Actions の成果物) |
-| 通常のブランチを `main` へマージ | 正式リリース `v0.10`、`v0.11`… |
-| `beta/` で始まるブランチ(例: `beta/features-sound`)をマージ、または `beta/…` へマージ | ベータ(プレリリース)`v0.10-beta.1`、`v0.10-beta.2`… |
+| 通常のブランチを `main` へマージ | 正式リリース。直前のベータと同じ番号(`v0.30-beta` の次なら `v0.30`)。その番号が正式リリース済みなら 0.10 上げる |
+| `beta/` で始まるブランチ(例: `beta/features-sound`)をマージ、または `beta/…` へマージ | ベータ(プレリリース)。0.10 ずつ上がる(`v0.20-beta`、`v0.30-beta`…) |
 
 番号は既存のタグから自動で決まります。`main` への直接のプッシュや、マージせずに閉じたプルリクエストではリリースしません。
 

@@ -47,6 +47,16 @@ public:
     void drawHeadlight(Vec3 at, float nearer, float flare, float star);
     void endEffects();
 
+    // The race display: pictures of premultiplied colour, and coloured by the original's
+    // scale (RRGGBBAA, 0x80 = 1.0). Places are in pixels of the screen.
+    enum HudPage { kArt, kMeter, kBar, kHudPages };
+    struct HudCorner { float x, y, u, v; uint32_t colour; };
+    void setHudPage(HudPage page, const Page& p);
+    void setHudWhite(float u, float v) { whiteU_ = u; whiteV_ = v; }  // a white place in kArt
+    void hudTriangles(HudPage page, const HudCorner* c, int count);
+    void hudFan(const Vec3* at, const uint32_t* colours, int count);  // plain colours, x and y
+    void hudBar(const HudCorner* quad, float most) { barMost_ = most; hudTriangles(kBar, quad, 6); }  // adds what has no more alpha
+
     void beginHud();
     void rect(float x, float y, float w, float h, uint32_t rgba);
     void text(float x, float y, float px, const std::string& s, uint32_t rgba);
@@ -63,7 +73,8 @@ private:
     struct GlowVertex { float p[4]; uint8_t t[4], c[4]; };  // clip space; the product of t colours c
     struct PuffVertex { float p[4], uv[2], scroll[4]; uint8_t c[4]; };
     struct GlowPoint { float x, y, tex, colour, alpha; };
-    struct HudVertex { float x, y; uint8_t c[4]; };
+    struct HudVertex { float x, y, u, v; uint8_t c[4]; };
+    struct HudRun { HudPage page; int from; };
     unsigned compile(const char* vs, const char* fs);
     unsigned makeTexture(const Page& p, bool levels = true);
     void bindVertices(unsigned vbo);
@@ -87,7 +98,10 @@ private:
     int w_ = 0, h_ = 0;
     struct World { unsigned id = 0; int mvp = -1, right = -1, fog = -1, fogColor = -1, cut = -1, eye = -1, frame = -1; } world_[kLooks];
     unsigned hud_ = 0, glow_ = 0, puff_ = 0, smokeTex_ = 0;
-    int uScreen_ = -1;
+    int uScreen_ = -1, uBarScreen_ = -1, uMost_ = -1;
+    unsigned bar_ = 0, hudTex_[kHudPages] = {};
+    float whiteU_ = 0, whiteV_ = 0, barMost_ = 0;
+    std::vector<HudRun> hudRuns_;
     unsigned shadow_ = 0, shadowVbo_ = 0;
     int uShadowMvp_ = -1, shadowCount_ = 0;
     unsigned courseVbo_ = 0, mirrorVbo_ = 0, mirrorTex_ = 0, skyVbo_ = 0;

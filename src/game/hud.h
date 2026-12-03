@@ -1,0 +1,62 @@
+// The original's race display, laid out for a wide screen: what stood at an edge of the
+// original's picture stands at the same edge here.
+#pragma once
+#include <string>
+
+#include "data/hudart.h"
+#include "render/renderer.h"
+
+namespace rrv {
+
+class Hud {
+public:
+    explicit Hud(Renderer& r) : r_(r) {}
+    // False: this disc's race display is not where it is expected.
+    bool loadCourse(Disc& disc, int course);
+    bool loadMeter(Disc& disc, int type);
+    bool ready() const { return course_ >= 0 && art_.ready(); }
+    const HudArt& art() const { return art_; }
+
+    struct Meter { float rpm = 0; int gear = 0, kmh = 0; bool manual = false, lit = false; };
+    struct Times {
+        int lap = 1, laps = 3;
+        int lapTime[3] = {-1, -1, -1}, total = -1, record = -1;  // milliseconds; negative: none
+    };
+    struct Sector { int number = 0, time = 0, fastest = 0; };
+    struct Place { Vec3 at; float yaw = 0; };  // on the disc's axes
+
+    void meter(const Meter& m);
+    void times(const Times& t);
+    void map(const Place& p);
+    void sector(const Sector& s, int frame);          // 0 to kSectorFrames
+    void wrongWay(int frame);                         // 0 to kWrongWayFrames
+    void pause(int frame, int chosen, int chosenFor, const std::string& note);
+    void replay(int frame, int lap, int laps, const char* camera);
+    void title(const std::string& s, float y, float scale, uint32_t colour);  // in the large letters
+    static constexpr int kSectorFrames = 360, kWrongWayFrames = 120;
+    enum { kCancel, kSound, kRestart, kExit, kPauseItems };
+
+private:
+    enum Side { Left, Centre, Right };
+    void side(Side s);
+    void quad(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float uw, float vh, uint32_t colour);
+    void sprite(int id, float dx, float dy, int i, int j, uint32_t colour);
+    void meterSprite(int which, float dx, float dy, int i, int j, uint32_t colour = 0x80808080);
+    void spot(int which, float x, float y, float w, float h, uint32_t colour);
+    void fan(const Vec3* at, const uint32_t* colours, int count);
+    void fan(const Vec3* at, uint32_t colour, int count);
+    void box(float x, float y, float w, float h, uint32_t colour);
+    void line(float x0, float x1, float y, uint32_t from, uint32_t to);
+    float text(int font, float x, float y, const std::string& s, uint32_t colour, bool draw = true);  // gives the width
+    void time(float x, float y, const int* offsets, int ms, const int* prefix, uint32_t prefixColour, uint32_t colour);
+    void plate(float y);
+    void shape(const HudArt::Shape& s, float x, float y, float sx, float sy, float angle, float pivotY, uint32_t colour, int shift = -1);
+
+    Renderer& r_;
+    HudArt art_;
+    int course_ = -1, type_ = -1;
+    bool night_ = false;
+    float scaleX_ = 1, scaleY_ = 1, x_ = 0, barMost_ = 0;
+};
+
+}  // namespace rrv
