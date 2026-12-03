@@ -127,4 +127,14 @@ bool Disc::load(int id, std::vector<uint8_t>& out) {
     return true;
 }
 
+bool Disc::read(int id, size_t from, size_t bytes, uint8_t* dst) {
+    if (from + bytes > stored(id) || !bytes) return false;
+    const size_t first = from / 2048, count = (from + bytes + 2047) / 2048 - first;
+    if (from % 2048 == 0 && bytes % 2048 == 0) return readSectors(allLba_ + files_[size_t(id)].sector + uint32_t(first), uint32_t(count), dst);
+    std::vector<uint8_t> raw(count * 2048);
+    if (!readSectors(allLba_ + files_[size_t(id)].sector + uint32_t(first), uint32_t(count), raw.data())) return false;
+    std::memcpy(dst, &raw[from % 2048], bytes);
+    return true;
+}
+
 }  // namespace rrv

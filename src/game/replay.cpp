@@ -89,7 +89,11 @@ void ReplayCameras::step(const Vehicle& v, const Road& road, int lap) {
     const int n = int(road.points.size());
     for (int c = 0; c < kChannels; ++c) {
         Channel& ch = channels_[c];
-        auto start = [&] { ch = {find(lists_[c == 1 ? 0 : 1 + (std::max(lap - 1, 0) & 1)], v.point), false, 0, 0}; };
+        ch.fresh = false;
+        auto start = [&] {
+            const Shot* s = find(lists_[c == 1 ? 0 : 1 + (std::max(lap - 1, 0) & 1)], v.point);
+            ch = {s, false, s != ch.shot || ch.fresh, 0, 0};
+        };
         if (!ch.shot) start();
         int at = v.point, from = ch.shot->from;
         if (from < ch.shot->to) {  // across the end of the numbers

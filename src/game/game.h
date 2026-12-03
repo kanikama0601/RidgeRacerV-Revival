@@ -2,11 +2,13 @@
 #include <string>
 #include <vector>
 
+#include "audio/audio.h"
 #include "data/ambience.h"
 #include "data/car.h"
 #include "data/course.h"
 #include "data/disc.h"
 #include "data/road.h"
+#include "game/carsound.h"
 #include "game/effects.h"
 #include "game/replay.h"
 #include "game/vehicle.h"
@@ -17,7 +19,7 @@ namespace rrv {
 struct Input {
     Controls drive;
     // Pressed this frame:
-    bool accept = false, start = false, camera = false, next = false, gearbox = false, left = false, right = false, up = false, down = false;
+    bool accept = false, start = false, camera = false, next = false, gearbox = false, song = false, left = false, right = false, up = false, down = false;
 };
 
 class Game {
@@ -39,6 +41,8 @@ public:
     bool replaying() const { return replay_; }
     const Effects& effects() const { return effects_; }
     bool manual() const { return manual_; }
+    // For the platform's two sound threads: one reads, one plays.
+    Audio& audio() { return audio_; }
     bool showStats = false;
     static constexpr float kStep = Vehicle::kDt;
 
@@ -47,6 +51,10 @@ private:
     void step(const Controls& c);
     void resetRace();
     void startReplay();
+    void startDrive();
+    void toMenu();
+    void playSong();
+    void hear();
     Camera viewFrom(Vec3 eye, Vec3 at, Vec3 up, float zoom) const;
     void drawHeadlights(const Camera& c);
     void follow();
@@ -56,6 +64,11 @@ private:
 
     Renderer& r_;
     Disc disc_;
+    Audio audio_;
+    CarSound sound_;
+    int song_ = 0;        // 0: the course's own, then the disc's fourteen, then none
+    float fade_ = 1;      // of everything, around the start and the finish
+    int hearView_ = -1;
     Course course_;
     Road road_;
     Ambience ambience_;

@@ -20,6 +20,7 @@ public:
     void reset() { for (Channel& c : channels_) c = {}; }
     // One frame. Channel 0 changes between two lists by lap; channel 1 follows closely.
     void step(const Vehicle& v, const Road& road, int lap);
+    bool cut(int channel) const { return channels_[channel].fresh; }  // a new shot began this frame
     View view(int channel, const Vehicle& v, const Road& road) const;
     static constexpr int kChannels = 2;
 
@@ -35,7 +36,7 @@ private:
         float zoomScale = 0, zoomMin = 0, zoomMax = 0;
         int shake = 0;
     };
-    struct Channel { const Shot* shot = nullptr; bool moving = false; int frames = 0; float part = 0; };
+    struct Channel { const Shot* shot = nullptr; bool moving = false, fresh = false; int frames = 0; float part = 0; };
     const Shot* find(const std::vector<Shot>& list, int point) const;
     static Vec3 place(const Point& p, const Vehicle& v, const Road& road);
 
