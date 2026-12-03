@@ -66,6 +66,22 @@ bool Disc::findTable(const std::vector<uint8_t>& exe) {
     return false;
 }
 
+void Disc::findDigits(const std::vector<uint8_t>& exe) {
+    // Three sizes lie one after another, followed by the addresses of each.
+    constexpr uint32_t kTable = 0x2f7080, kLarge = 0x2f4420, kMiddle = kLarge + 10 * kDigitBytes;
+    digits_.clear();
+    if (exe.size() < 64 || u32(&exe[0]) != 0x464c457f) return;
+    for (size_t h = u32(&exe[28]), n = 0; n < u16(&exe[44]) && h + 32 <= exe.size(); ++n, h += 32) {
+        const uint32_t from = u32(&exe[h + 4]), to = u32(&exe[h + 8]), size = u32(&exe[h + 16]);
+        if (u32(&exe[h]) != 1 || kLarge < to || kTable + 8 > to + size || from + uint64_t(size) > exe.size()) continue;
+        const uint8_t* table = &exe[from + (kTable - to)];
+        if (u32(table) != kLarge || u32(table + 4) != kMiddle) return;
+        const uint8_t* p = &exe[from + (kLarge - to)];
+        digits_.assign(p, p + 10 * kDigitBytes);
+        return;
+    }
+}
+
 bool Disc::open(const std::string& path) {
     if (f_) { std::fclose(f_); f_ = nullptr; }
     files_.clear();
@@ -95,6 +111,7 @@ bool Disc::open(const std::string& path) {
     if (!readSectors(lba, uint32_t(exe.size() / 2048), exe.data())) { error_ = "read error"; return false; }
     if (!findFile("R5.ALL", allLba_, size)) { error_ = "R5.ALL missing: not Ridge Racer V"; return false; }
     if (!findTable(exe)) { error_ = "file table not found in " + boot_; return false; }
+    findDigits(exe);
     return true;
 }
 

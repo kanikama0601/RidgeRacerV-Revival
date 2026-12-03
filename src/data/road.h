@@ -19,7 +19,7 @@ struct Road {
         float half[2], run[2];  // half widths: negative side, positive side
         uint32_t zone;
     };
-    enum Zone : uint32_t { kJump = 1u << 12, kJumpReverse = 1u << 13 };  // for the races' direction, and against it
+    enum Zone : uint32_t { kJump = 1u << 12, kJumpReverse = 1u << 13, kTunnel = 1u << 30 };  // for the races' direction, and against it
     struct Start { float x, z, heading; };
 
     std::vector<Point> points;

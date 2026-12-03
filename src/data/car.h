@@ -8,16 +8,42 @@ namespace rrv {
 
 class Disc;
 
+struct CarVertex {
+    float x, y, z;
+    float u, v;
+    uint8_t r, g, b, a;  // 0x80 is 1.0
+    int16_t nx, ny, nz;
+    int16_t mirror;      // share of the surroundings added, 32767 = 1; kGlows: not lit at all
+    static constexpr int16_t kGlows = -32767;
+};
+static_assert(sizeof(CarVertex) == 32, "vertex layout is shared with the GPU");
+
+// Lamps lie on top of the body and are added to it in the colour they shine with.
+enum Lamp { kHeadLamp, kTailLamp, kBrakeLamp, kNightLamp, kFlashLamp, kBrakeDisc, kLamps };
+
+// Car space: origin on the rear axle, -z ahead. Textures are premultiplied by alpha.
 struct Car {
-    struct Part { std::vector<Vertex> vertices; std::vector<uint16_t> indices; };
-    Part body, glass, wheel[4], disc[4];  // car space: origin on the rear axle, -z ahead; disc: glowing brakes
+    struct Range { uint32_t first = 0, count = 0; };
+    struct Part { std::vector<CarVertex> vertices; std::vector<uint16_t> indices; Range lamps[kLamps]; uint32_t solid = 0; };
+    Part body, hub[4], wheel[4];
+    Part inside;             // the driver and the seats, and the body's lamps
+    Part glass;              // drawn twice: its frame first, the panes over everything
+    // Pop-up lamps or a steering wheel, about its own pivot.
+    struct Moving {
+        enum Kind { None, Popup, Steering } kind = None;
+        Vec3 pivot;
+        float turn = 0, yaw = 0;  // radians: about x (when up), and then about y
+        Part part, glass;
+    } moving[2];
+    std::vector<Vec3> shadow;  // a prism over the car's outline, as triangles; y: 0 the top, 1 the foot
     Vec3 wheelPos[4];        // front left, front right, rear left, rear right
     std::vector<uint8_t> info;  // the model's measurements, for Vehicle::setup
-    Page bodyTex, glassTex, wheelTex;
+    Page bodyTex, detailTex, wheelTex, frameTex, paneTex;  // detail: hubs, lamps, inside
 
     static constexpr int kModels = 18;
     static constexpr int kVariants = 3;
-    bool load(Disc& disc, int model, int variant = 0);  // variant: livery, paint and rims
+    // variant: livery, paint and rims. `line` is a course's line bundle, which holds the paints.
+    bool load(Disc& disc, int model, int variant, const std::vector<uint8_t>& line);
 };
 
 }  // namespace rrv

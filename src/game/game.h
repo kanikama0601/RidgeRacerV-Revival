@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 
+#include "data/ambience.h"
 #include "data/car.h"
 #include "data/course.h"
 #include "data/disc.h"
@@ -42,6 +43,7 @@ private:
     void step(const Controls& c);
     void resetRace();
     void follow();
+    void lamps();
     void visibleBlocks();
     void hud();
 
@@ -49,7 +51,11 @@ private:
     Disc disc_;
     Course course_;
     Road road_;
+    Ambience ambience_;
     Car car_;
+    std::vector<uint8_t> line_;  // the course's line bundle
+    float lamps_[kLamps] = {}, popup_ = 0;
+    int frame_ = 0;
     CarSpec spec_;
     Vehicle v_;
     std::string error_;

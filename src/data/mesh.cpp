@@ -20,6 +20,15 @@ struct Wrap {
 };
 }  // namespace
 
+void TexturePool::Coverage::count(uint32_t texel) {
+    const uint32_t a = texel >> 24;
+    ++(a < 13 ? clear : a < 250 ? between : full);
+}
+// A few soft texels are only the edges of a cut-out.
+Layer TexturePool::Coverage::layer() const {
+    return clear + between == 0 ? kOpaque : between * 5 < between + full ? kCutout : kSoft;
+}
+
 TexturePool::Period TexturePool::period(Key k) {
     const Wrap w(k.second);
     const int tw = 1 << ((k.first >> 26) & 15), th = 1 << ((k.first >> 30) & 15);
@@ -70,14 +79,14 @@ void TexturePool::build(const GsMem& gs) {
     std::vector<Slot*> order;
     for (auto& kv : uses_) {
         if (kv.second.tiled) kv.second.slots.clear();  // the repeating page serves these too
-        for (auto& s : kv.second.slots) order.push_back(&s);
+        for (auto& s : kv.second.slots) { s.zoom = zoom(kv.first); order.push_back(&s); }
     }
-    std::stable_sort(order.begin(), order.end(), [](const Slot* a, const Slot* b) { return a->r.y1 - a->r.y0 > b->r.y1 - b->r.y0; });
+    std::stable_sort(order.begin(), order.end(), [](const Slot* a, const Slot* b) { return (a->r.y1 - a->r.y0) * a->zoom > (b->r.y1 - b->r.y0) * b->zoom; });
 
     int x = 8, y = 0, row = 8;  // the corner is kept for the white texels
     pages.push_back({kAtlas, 8, false, {}});
     for (Slot* s : order) {
-        const int w = s->r.x1 - s->r.x0 + 2 * kGutter, h = s->r.y1 - s->r.y0 + 2 * kGutter;
+        const int w = (s->r.x1 - s->r.x0) * s->zoom + 2 * kGutter, h = (s->r.y1 - s->r.y0) * s->zoom + 2 * kGutter;
         if (x + w > kAtlas) { x = 0; y += row; row = 0; }
         if (y + h > kAtlas) { pages.push_back({kAtlas, 0, false, {}}); x = y = row = 0; }
         s->page = int(pages.size()) - 1; s->x = x + kGutter; s->y = y + kGutter;
@@ -99,17 +108,18 @@ void TexturePool::build(const GsMem& gs) {
         auto fetch = [&](int px, int py) {
             return tex(uint32_t(Wrap::axis(px, tex.w, wrap.ms, wrap.minu, wrap.maxu)), uint32_t(Wrap::axis(py, tex.h, wrap.mt, wrap.minv, wrap.maxv)));
         };
+        const int z = zoom(kv.first);
         if (kv.second.tiled) {
             const Period p = period(kv.first);
-            Page pg{p.w ? p.w : tex.w, p.h ? p.h : tex.h, true, {}};
+            Page pg{(p.w ? p.w : tex.w) * z, (p.h ? p.h : tex.h) * z, true, {}};
             // GL wants powers of two at least 8 texels wide; repeat small tiles.
             while (pg.w < 8) pg.w *= 2;
             while (pg.h < 8) pg.h *= 2;
             pg.px.resize(size_t(pg.w) * pg.h);
             for (int j = 0; j < pg.h; ++j)
                 for (int i = 0; i < pg.w; ++i) {
-                    const uint32_t c = fetch(i, j);
-                    if ((c >> 24) < 128) kv.second.tile.alpha = true;
+                    const uint32_t c = fetch(i / z, j / z);
+                    kv.second.tile.seen.count(c);
                     pg.px[size_t(j) * pg.w + i] = c;
                 }
             kv.second.tile.page = int(pages.size());
@@ -118,11 +128,11 @@ void TexturePool::build(const GsMem& gs) {
         }
         for (Slot& s : kv.second.slots) {
             Page& pg = pages[s.page];
-            const int w = s.r.x1 - s.r.x0, h = s.r.y1 - s.r.y0;
+            const int w = (s.r.x1 - s.r.x0) * z, h = (s.r.y1 - s.r.y0) * z;
             for (int j = -kGutter; j < h + kGutter; ++j)
                 for (int i = -kGutter; i < w + kGutter; ++i) {
-                    const uint32_t c = fetch(s.r.x0 + std::min(std::max(i, 0), w - 1), s.r.y0 + std::min(std::max(j, 0), h - 1));
-                    if ((c >> 24) < 128) s.alpha = true;
+                    const uint32_t c = fetch(s.r.x0 + std::min(std::max(i, 0), w - 1) / z, s.r.y0 + std::min(std::max(j, 0), h - 1) / z);
+                    s.seen.count(c);
                     pg.px[size_t(s.y + j) * pg.w + s.x + i] = c;
                 }
         }
@@ -137,12 +147,12 @@ TexturePool::Place TexturePool::place(Key k, Bounds b) const {
     if (use.tiled) {
         const Page& p = pages[use.tile.page];
         out.page = use.tile.page;
-        out.sx = 1.f / p.w;
-        out.sy = 1.f / p.h;
+        out.sx = float(zoom(k)) / p.w;
+        out.sy = float(zoom(k)) / p.h;
         // Keep coordinates near zero: half the precision is lost by 4 k tiles.
         out.ox = -std::floor(b.x0 * out.sx);
         out.oy = -std::floor(b.y0 * out.sy);
-        out.alpha = use.tile.alpha;
+        out.layer = use.tile.seen.layer();
         return out;
     }
     Rect r;
@@ -152,11 +162,11 @@ TexturePool::Place TexturePool::place(Key k, Bounds b) const {
         if (r.x0 >= s.r.x0 && r.y0 >= s.r.y0 && r.x1 <= s.r.x1 && r.y1 <= s.r.y1) {
             const Page& p = pages[s.page];
             out.page = s.page;
-            out.sx = 1.f / p.w;
-            out.sy = 1.f / p.h;
-            out.ox = (dx - s.r.x0 + s.x) * out.sx;
-            out.oy = (dy - s.r.y0 + s.y) * out.sy;
-            out.alpha = s.alpha;
+            out.sx = float(s.zoom) / p.w;
+            out.sy = float(s.zoom) / p.h;
+            out.ox = (dx - s.r.x0) * out.sx + float(s.x) / p.w;
+            out.oy = (dy - s.r.y0) * out.sy + float(s.y) / p.h;
+            out.layer = s.seen.layer();
             break;
         }
     return out;

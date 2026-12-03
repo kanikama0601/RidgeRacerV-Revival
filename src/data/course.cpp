@@ -17,8 +17,12 @@ struct Unpacked { const uint8_t* p = nullptr; uint32_t num = 0; int fmt = 0; };
 struct Packet {
     Unpacked at0, pos, uv, col;        // strips
     Unpacked inst, colTop, colBottom;  // billboards
-    uint64_t tex0 = 0, clamp = 0;
-    Vec3 origin;
+    Unpacked phases;                   // of blinking strips
+    uint64_t tex0 = 0, clamp = 0, alpha = 0, sharp = 0;
+    TexturePool::Key texture() const { return {tex0, clamp | sharp}; }
+    Vec3 origin, from;                 // from: see Course::Mirror
+    int side = 0;                      // the half of VU1's memory in use
+    const uint8_t* low[2][8] = {};     // what was last put in each half's first places
 };
 
 size_t unpackSize(int fmt, uint32_t num) {
@@ -47,19 +51,25 @@ void walkVif(const uint8_t* p, size_t size, const std::function<void(int, const 
             const int addr = imm & 0x3ff;
             if (addr == 0x39b && fmt == 8) k.origin = {f32(p + o), f32(p + o + 4), f32(p + o + 8)};
             else if (addr == 0x398) k.tex0 = u64(p + o);
+            else if (addr == 0x0c && fmt == 8) k.from = {f32(p + o), f32(p + o + 4), f32(p + o + 8)};
             else if (addr == 0) k.at0 = u;
             else if (fmt == 9 && (addr == 0x0c || addr == 0x08 || addr == 0x12 || addr == 0x13 || addr == 0x01)) k.pos = u;
             else if (fmt == 5 && (addr == 0x52 || addr == 0x25 || addr == 0x5b || addr == 0x05)) k.uv = u;
             else if (fmt == 9 && addr == 0x09) k.inst = u;
+            else if (fmt == 1 && addr == 0xa3) k.phases = u;
             else if (fmt == 10 && addr == 0x24) k.colTop = u;
             else if (fmt == 10 && addr == 0x3f) k.colBottom = u;
             else if (fmt == 10) k.col = u;
+            if (addr < 8) k.low[k.side][addr] = p + o;
             o += n;
         } else if (cmd == 0x50 || cmd == 0x51) {
             const size_t n = size_t(imm ? imm : 65536) * 16;
             if (o + n > size) return;
-            for (size_t q = 16; q + 16 <= n; q += 16)  // one A+D tag, then registers
+            for (size_t q = 16; q + 16 <= n; q += 16) {  // one A+D tag, then registers
                 if (p[o + q + 8] == 8) k.clamp = u64(p + o + q);
+                if (p[o + q + 8] == 0x14) k.sharp = p[o + q] & 0x20 ? 0 : TexturePool::kSharp;
+                if (p[o + q + 8] == 0x42) k.alpha = u64(p + o + q);
+            }
             o += n;
         } else if (cmd == 0x4a) {
             o += size_t(num) * 8;
@@ -70,6 +80,7 @@ void walkVif(const uint8_t* p, size_t size, const std::function<void(int, const 
         } else if (cmd == 0x14 || cmd == 0x15) {
             fn(int(imm), k);
             k.col = k.inst = k.colTop = k.colBottom = k.pos = k.uv = Unpacked{};
+            k.side ^= 1;
         }
     }
 }
@@ -126,6 +137,14 @@ bool Course::load(const std::vector<uint8_t>& file) {
     auto isStrip = [](int prog, const Packet& k) {
         return (prog == 0x12 || prog == 0x0e || prog == 0x0c) && k.at0.fmt == 12 && k.pos.p && k.uv.p && k.pos.num == k.uv.num;
     };
+    // Windows that mirror are drawn as they are, and then once more with the reflection.
+    constexpr uint64_t kPlain = 0x2a, kReflection = 0x2004700621412300u;
+    constexpr int kReflect = 0x14;
+    // Lights that face the camera: two corners, their uv, when they blink, the place.
+    auto isLight = [](int pass, int prog, const Packet& k) {
+        const uint8_t* const* p = k.low[k.side];
+        return pass == 3 && prog == 0x0e && p[1] && p[3] && p[5] && p[6];
+    };
     auto isBoard = [](int prog, const Packet& k) {
         return prog == 0x18 && k.pos.p && k.pos.num == 4 && k.uv.p && k.uv.num == 4 && k.inst.p;
     };
@@ -143,22 +162,26 @@ bool Course::load(const std::vector<uint8_t>& file) {
     };
 
     size_t vertexCount = 0, indexCount = 0;
-    forEach([&](uint32_t, int, int prog, const Packet& k) {
+    forEach([&](uint32_t, int pass, int prog, const Packet& k) {
         int w, h;
         dims(k.tex0, w, h);
-        if (isStrip(prog, k)) {
+        if (isLight(pass, prog, k)) {
+            textures.add(k.texture(), uvBounds(k.low[k.side][3], 2, w, h));
+            vertexCount += 4;
+            indexCount += 6;
+        } else if (isStrip(prog, k)) {
             strips(k, [&](uint32_t f, uint32_t n) {
-                textures.add({k.tex0, k.clamp}, uvBounds(k.uv.p + f * 4, n, w, h));
+                textures.add(k.texture(), uvBounds(k.uv.p + f * 4, n, w, h));
                 vertexCount += n;
                 indexCount += n > 2 ? (n - 2) * 3 : 0;
             });
         } else if (isBoard(prog, k)) {
-            textures.add({k.tex0, k.clamp}, uvBounds(k.uv.p, 4, w, h));
+            textures.add(k.texture(), uvBounds(k.uv.p, 4, w, h));
             vertexCount += k.inst.num * 4;
             indexCount += k.inst.num * 6;
         }
     });
-    // Sky: model 0 is the clouds, 1 the gradient dome, 2 the sun's glow (not drawn).
+    // Sky: model 0 is the clouds, 1 the gradient dome, 2 the sun's glow.
     auto skyModel = [&](uint32_t i, const std::function<void(int, const Packet&)>& fn) {
         const uint8_t* s = d + sky;
         const size_t ssize = tex - sky;
@@ -173,6 +196,13 @@ bool Course::load(const std::vector<uint8_t>& file) {
         textures.add({k.tex0, 5}, uvBounds(k.uv.p, k.uv.num, float(w), float(h)));
     });
     textures.build(*gs);
+    {
+        const Sampler tex(*gs, kReflection);
+        mirrorTex = {tex.w, tex.h, true, {}};
+        mirrorTex.px.resize(size_t(tex.w) * tex.h);
+        for (int y = 0; y < tex.h; ++y)
+            for (int x = 0; x < tex.w; ++x) mirrorTex.px[size_t(y) * tex.w + x] = tex(uint32_t(x), uint32_t(y));
+    }
     gs.reset();
     // Exact sizes up front: growing these by doubling nearly exhausts the Vita's heap.
     vertices.reserve(vertexCount);
@@ -189,22 +219,18 @@ bool Course::load(const std::vector<uint8_t>& file) {
                 }
         });
     };
-    Vec3 sum;
-    int near = 0;
-    skyModel(1, [&](int prog, const Packet& k) {
+    auto plainSky = [&](int prog, const Packet& k) {
         if (prog != 4 || !k.pos.p || !k.col.p || k.at0.fmt != 12) return;
         skyStrips(k, [&](uint32_t i) {
             // Untextured colours are 0..255 for 1.0, so halve them into our 0x80 scale.
             const uint8_t* c = k.col.p + i * 3;
-            const int y = -s16(k.pos.p + i * 6 + 2);
-            if (y > -20 && y < 30) { sum = sum + Vec3{c[0] / 255.f, c[1] / 255.f, c[2] / 255.f}; ++near; }
             const Page& pg = textures.pages[0];
             return Vertex{0, 0, 0, TexturePool::kWhiteTexel / pg.w, TexturePool::kWhiteTexel / pg.h,
                           uint8_t(c[0] / 2), uint8_t(c[1] / 2), uint8_t(c[2] / 2), 0x80, 0};
         });
-    });
-    if (near) horizon = sum * (1.f / near);
-    skyGradient = uint32_t(this->sky.size());
+    };
+    skyModel(1, plainSky);
+    skyClouds = uint32_t(this->sky.size());
     skyModel(0, [&](int prog, const Packet& k) {
         if (prog != 6 || !k.pos.p || !k.uv.p || k.at0.fmt != 12) return;
         int w, h;
@@ -218,6 +244,9 @@ bool Course::load(const std::vector<uint8_t>& file) {
             return v;
         });
     });
+
+    skySun = uint32_t(this->sky.size());
+    skyModel(2, plainSky);
 
     blocks.assign(count, {});
     std::vector<std::vector<uint32_t>> bucket(size_t(pages()) * kLayers);
@@ -243,8 +272,8 @@ bool Course::load(const std::vector<uint8_t>& file) {
         }
         blockFirstVertex = uint32_t(vertices.size());
     };
-    auto addStrip = [&](int page, bool alpha, uint32_t base, uint32_t n) {
-        auto& out = bucket[size_t(page) * kLayers + (alpha ? kCutout : kOpaque)];
+    auto addStrip = [&](int page, Layer layer, uint32_t base, uint32_t n) {
+        auto& out = bucket[size_t(page) * kLayers + layer];
         for (uint32_t i = 2; i < n; ++i) {
             const uint32_t a = base + i - 2, b = base + i - 1, c = base + i;
             if (i & 1) out.insert(out.end(), {b, a, c});
@@ -252,13 +281,50 @@ bool Course::load(const std::vector<uint8_t>& file) {
         }
     };
 
-    forEach([&](uint32_t b, int, int prog, const Packet& k) {
+    // A light's brightness over time, in the glow shader's terms: it rises for 15 frames,
+    // and is gone again at frame `end` of every `cycle`.
+    auto blinking = [](Vertex v, int phase, int cycle, int end) {
+        v.r = uint8_t(phase); v.g = uint8_t(cycle); v.b = uint8_t(end); v.a = cycle ? 0 : 255;
+        return v;
+    };
+    struct Drawn { uint32_t first, count, vertex; };
+    std::vector<Drawn> walls[2];  // the last packet of mirroring walls in each half
+    std::vector<std::pair<uint32_t, Mirror>> seen;  // by vertex
+
+    forEach([&](uint32_t b, int pass, int prog, const Packet& k) {
         while (current < b) closeBlock(current++);
         int w, h;
         dims(k.tex0, w, h);
-        if (isStrip(prog, k)) {
+        if (prog == kReflect) {
+            if (!k.uv.p) return;
+            for (const Drawn& s : walls[k.side])
+                for (uint32_t i = 0; i < s.count && s.first + i < k.uv.num; ++i) {
+                    const uint8_t* q = k.uv.p + (s.first + i) * 4;
+                    seen.push_back({s.vertex + i, {s16(q) / 4096.f, s16(q + 2) / 4096.f, {k.from.x / 16, -k.from.y / 16, -k.from.z / 16}}});
+                }
+            walls[k.side].clear();
+        } else if (isLight(pass, prog, k)) {
+            const uint8_t* const* q = k.low[k.side];
+            const TexturePool::Bounds uv = uvBounds(q[3], 2, w, h);
+            const TexturePool::Place tp = textures.place(k.texture(), uv);
+            if (tp.page < 0) { ++stats.badUv; return; }
+            const Vec3 at = toWorld(k.origin, q[6]);
+            const int phase = s16(q[5]), mode = s16(q[5] + 2);
+            const uint32_t base = uint32_t(vertices.size());
+            for (int c = 0; c < 4; ++c) {
+                const uint8_t* corner = q[1] + (c & 1) * 6;
+                const float x = s16(corner) / 256.f, y = -s16(q[1] + (c >> 1) * 6 + 2) / 256.f;
+                const Vertex v{at.x, at.y + y, at.z, (c & 1 ? uv.x1 : uv.x0) * tp.sx + tp.ox, (c >> 1 ? uv.y1 : uv.y0) * tp.sy + tp.oy, 0, 0, 0, 0, x};
+                vertices.push_back(blinking(v, phase, mode < 0 ? 0 : mode ? 120 : 90, 90));
+            }
+            addStrip(tp.page, kGlow, base, 4);
+        } else if (isStrip(prog, k)) {
+            const bool wall = k.alpha == kPlain && prog == 0x12;
+            const uint8_t* phases = pass == 3 && prog == 0x0c ? k.phases.p : nullptr;
+            uint32_t strip = 0;
+            if (wall) walls[k.side].clear();
             strips(k, [&](uint32_t f, uint32_t n) {
-                const TexturePool::Place at = textures.place({k.tex0, k.clamp}, uvBounds(k.uv.p + f * 4, n, w, h));
+                const TexturePool::Place at = textures.place(k.texture(), uvBounds(k.uv.p + f * 4, n, w, h));
                 if (at.page < 0) { ++stats.badUv; return; }
                 const uint32_t base = uint32_t(vertices.size());
                 for (uint32_t i = f; i < f + n; ++i) {
@@ -266,13 +332,16 @@ bool Course::load(const std::vector<uint8_t>& file) {
                     const float u = s16(k.uv.p + i * 4) * w / 4096.f * at.sx + at.ox, t = s16(k.uv.p + i * 4 + 2) * h / 4096.f * at.sy + at.oy;
                     Vertex v{p.x, p.y, p.z, u, t, 0x80, 0x80, 0x80, 0x80, 0};
                     if (k.col.p && i < k.col.num) { v.r = k.col.p[i * 3]; v.g = k.col.p[i * 3 + 1]; v.b = k.col.p[i * 3 + 2]; }
+                    if (pass == 3) v = blinking(v, phases && strip < k.phases.num ? s16(phases + strip * 2) : 0, phases ? 60 : 0, 45);
                     vertices.push_back(v);
                 }
-                addStrip(at.page, at.alpha, base, n);
+                if (wall) walls[k.side].push_back({f, n, base});
+                addStrip(at.page, pass == 3 ? kGlow : wall ? kMirror : at.layer, base, n);
+                ++strip;
                 ++stats.strips;
             });
         } else if (isBoard(prog, k)) {
-            const TexturePool::Place tp = textures.place({k.tex0, k.clamp}, uvBounds(k.uv.p, 4, w, h));
+            const TexturePool::Place tp = textures.place(k.texture(), uvBounds(k.uv.p, 4, w, h));
             if (tp.page < 0) { ++stats.badUv; return; }
             for (uint32_t i = 0; i < k.inst.num; ++i) {
                 const Vec3 at = toWorld(k.origin, k.inst.p + i * 6);
@@ -285,7 +354,7 @@ bool Course::load(const std::vector<uint8_t>& file) {
                     if (col.p && i < col.num) { v.r = col.p[i * 3]; v.g = col.p[i * 3 + 1]; v.b = col.p[i * 3 + 2]; }
                     vertices.push_back(v);
                 }
-                addStrip(tp.page, true, base, 4);
+                addStrip(tp.page, tp.layer == kOpaque ? kCutout : tp.layer, base, 4);
                 ++stats.instances;
             }
         } else {
@@ -295,11 +364,15 @@ bool Course::load(const std::vector<uint8_t>& file) {
     while (current < count) closeBlock(current++);
 
     // Order the vertices by page and layer, then block, so that each draw call
-    // touches a small part of the buffer.
+    // touches a small part of the buffer. Those that mirror go first: they have more data.
     std::vector<Vertex> sorted;
     sorted.reserve(vertices.size());
     std::vector<uint32_t> moved(vertices.size(), ~0u);
-    for (size_t r = 0; r < size_t(pages()) * kLayers; ++r)
+    std::vector<size_t> order;
+    for (int l = 0; l < kLayers; ++l)
+        for (int p = 0; p < pages(); ++p) order.push_back(size_t(p) * kLayers + size_t(l));
+    uint32_t mirroring = 0;
+    for (size_t r : order) {
         for (Block& bl : blocks) {
             if (r >= bl.ranges.size()) continue;
             Range& range = bl.ranges[r];
@@ -311,6 +384,11 @@ bool Course::load(const std::vector<uint8_t>& file) {
             }
             range.vertexEnd = uint32_t(sorted.size());
         }
+        if (r % kLayers == kMirror) mirroring = uint32_t(sorted.size());
+    }
+    mirrors.assign(mirroring, {});
+    for (const auto& m : seen)
+        if (moved[m.first] < mirroring) mirrors[moved[m.first]] = m.second;
     vertices.swap(sorted);
     return !vertices.empty();
 }

@@ -29,8 +29,9 @@ public:
 
     // Runs a DMA chain (cnt/end tags) of GIF uploads starting at `data`.
     // Returns the number of image transfers performed.
-    // With `palette`, the chain may also refer to the 256-colour upload stored there.
-    int upload(const uint8_t* data, size_t size, const uint8_t* palette = nullptr);
+    // With `palette`, the chain may also refer to the 256-colour upload stored there, and
+    // to the units and tens of a number plate, 800 bytes each.
+    int upload(const uint8_t* data, size_t size, const uint8_t* palette = nullptr, const uint8_t* const* plate = nullptr);
 
     uint32_t read(int psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const;
     void write(int psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v);

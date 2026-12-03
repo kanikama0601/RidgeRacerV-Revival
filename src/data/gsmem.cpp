@@ -105,9 +105,10 @@ void GsMem::write(int psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uin
     }
 }
 
-int GsMem::upload(const uint8_t* data, size_t size, const uint8_t* palette) {
+int GsMem::upload(const uint8_t* data, size_t size, const uint8_t* palette, const uint8_t* const* plate) {
     // Gather the DMA chain into one GIF stream: uploads straddle tag boundaries.
     std::vector<uint8_t> gif;
+    size_t figures = 0;
     for (size_t o = 0; o + 16 <= size;) {
         const uint32_t tag = u32(data + o);
         const uint32_t id = (tag >> 28) & 7;
@@ -116,8 +117,11 @@ int GsMem::upload(const uint8_t* data, size_t size, const uint8_t* palette) {
             o += 16;
             continue;
         }
-        if (id == 3 && palette) {  // the door number, filled in at run time: leave it index 0
-            gif.insert(gif.end(), size_t(tag & 0xffff) * 16, uint8_t(0));
+        if (id == 3 && palette) {  // a figure of the number plate
+            const size_t n = size_t(tag & 0xffff) * 16;
+            const uint8_t* p = plate && n == 800 ? plate[figures++ & 1] : nullptr;
+            if (p) gif.insert(gif.end(), p, p + n);
+            else gif.insert(gif.end(), n, uint8_t(0));
             o += 16;
             continue;
         }

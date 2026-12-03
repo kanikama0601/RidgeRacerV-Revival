@@ -22,17 +22,23 @@ public:
     int fileCount() const { return int(files_.size()); }
     // Entry `id` of R5.ALL, unpacked when the disc stores it packed.
     bool load(int id, std::vector<uint8_t>& out);
+    // The car's number plates are put together from pictures in the executable: a digit
+    // of 20 by 40 palette indices. Null on a release that keeps them elsewhere.
+    static constexpr size_t kDigitBytes = 800;
+    const uint8_t* digit(int d) const { return digits_.empty() ? nullptr : &digits_[size_t(d) * kDigitBytes]; }
 
 private:
     struct Entry { uint32_t sector, sectors, stored, unpacked; };
     bool readSectors(uint32_t lba, uint32_t count, uint8_t* dst);
     bool findFile(const char* name, uint32_t& lba, uint32_t& size);
     bool findTable(const std::vector<uint8_t>& exe);
+    void findDigits(const std::vector<uint8_t>& exe);
 
     std::FILE* f_ = nullptr;
     uint32_t stride_ = 2048, skip_ = 0;
     uint32_t rootLba_ = 0, rootSize_ = 0, allLba_ = 0;
     std::vector<Entry> files_;
+    std::vector<uint8_t> digits_;
     std::string error_, boot_;
 };
 

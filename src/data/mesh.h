@@ -22,7 +22,9 @@ struct Vertex {
 };
 static_assert(sizeof(Vertex) == 28, "vertex layout is shared with the GPU");
 
-enum Layer : uint8_t { kOpaque, kCutout, kLayers };
+// kMirror: walls whose windows reflect the sky; kSoft: partly see-through; kGlow: added
+// to the picture.
+enum Layer : uint8_t { kMirror, kOpaque, kCutout, kSoft, kGlow, kLayers };
 
 struct Page {
     int w = 0, h = 0;
@@ -35,13 +37,15 @@ struct Page {
 // repeating page. Feed every strip to add(), call build(), then map().
 class TexturePool {
 public:
-    // The GS texture state a strip is drawn with: TEX0 and CLAMP.
+    // The GS texture state a strip is drawn with: TEX0 and CLAMP, and kSharp if its
+    // texels are not to be blended.
     using Key = std::pair<uint64_t, uint64_t>;
+    static constexpr uint64_t kSharp = 1ull << 63;
     struct Bounds { float x0, y0, x1, y1; };  // texels
     struct Place {
         int page = -1;
         float sx = 0, sy = 0, ox = 0, oy = 0;  // u = x * sx + ox
-        bool alpha = false;
+        Layer layer = kOpaque;  // or kCutout or kSoft, by its texels
     };
 
     void add(Key k, Bounds b);
@@ -54,12 +58,18 @@ public:
 private:
     static constexpr int kAtlas = 2048;
     struct Rect { int x0, y0, x1, y1; };
-    struct Slot { Rect r; int page = 0, x = 0, y = 0; bool alpha = false; };
-    struct Tile { int page = -1; bool alpha = false; };
+    struct Coverage {
+        int clear = 0, between = 0, full = 0;
+        void count(uint32_t texel);
+        Layer layer() const;
+    };
+    struct Slot { Rect r; int zoom = 1, page = 0, x = 0, y = 0; Coverage seen; };
+    struct Tile { int page = -1; Coverage seen; };
     struct Use { std::vector<Slot> slots; bool tiled = false; Tile tile; };
     struct Period { int w, h; };  // 0 = does not repeat on that axis
 
     static Period period(Key k);
+    static int zoom(Key k) { return k.second & kSharp ? 8 : 1; }  // the GPU blends them all, so sharp ones are kept enlarged
     static bool fit(Key k, Bounds b, Rect& r, float& dx, float& dy);  // false: tiles
     std::map<Key, Use> uses_;
 };

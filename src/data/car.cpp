@@ -18,14 +18,27 @@ Layout layoutOf(int type) {
         case 4: case 6: case 8: case 9: return {16, 6, 12};
         case 5: case 7: return {18, 6, 12};
         case 1: return {10, -1, -1};  // position and packed colour
-        default: return {10, -1, 6};  // 10..16: unlit, mostly lamps
+        default: return {10, -1, 6};  // 10..16: lamps
+    }
+}
+bool mirrors(int type) { return type >= 6 && type <= 9; }
+int lampOf(int type) {
+    switch (type) {
+        case 10: case 14: return kHeadLamp;
+        case 11: return kTailLamp;
+        case 12: return kBrakeLamp;
+        case 13: return kNightLamp;
+        case 15: return kBrakeDisc;
+        case 16: return kFlashLamp;
+        default: return -1;
     }
 }
 
-struct Strip { uint64_t tex0; int type; uint32_t n; const uint8_t* p; };
+struct Strip { uint64_t tex0; int type; uint32_t n; const uint8_t* p; float mirror; };
+using Strips = std::vector<Strip>;
 
 // Collects the strips of one part; `o` is its offset inside `f`.
-bool collect(const std::vector<uint8_t>& f, size_t o, std::vector<Strip>& out) {
+bool collect(const std::vector<uint8_t>& f, size_t o, float mirror, Strips& out) {
     uint64_t tex0 = 0;
     for (;;) {
         if (o + 16 > f.size()) return false;
@@ -44,13 +57,24 @@ bool collect(const std::vector<uint8_t>& f, size_t o, std::vector<Strip>& out) {
             } else {
                 const size_t bytes = size_t(layoutOf(type).stride) * n;
                 if (c + bytes > end) return false;
-                out.push_back({tex0, type, n, &f[c]});
+                out.push_back({tex0, type, n, &f[c], mirrors(type) ? mirror : 0});
                 c = (c + bytes + 15) & ~size_t(15);
             }
             if (tag & 0x8000) break;
         }
         o = end;
     }
+}
+
+bool partStrips(const std::vector<uint8_t>& f, size_t section, uint32_t index, Strips& out) {
+    if (section + 8 > f.size() || index >= u32(&f[section])) return false;
+    const size_t e = section + 4 + size_t(index) * 8;
+    return e + 8 <= f.size() && collect(f, section + u32(&f[e]), float(f[e + 7]) / 128, out);
+}
+
+// Divides a part's strips between the painted body and what is drawn over it.
+void sortOut(const Strips& in, Strips& painted, Strips& lamps) {
+    for (const Strip& s : in) (lampOf(s.type) >= 0 ? lamps : painted).push_back(s);
 }
 
 TexturePool::Bounds boundsOf(const Strip& s, const Layout& l) {
@@ -63,127 +87,237 @@ TexturePool::Bounds boundsOf(const Strip& s, const Layout& l) {
 }
 constexpr uint64_t kClampBoth = 5;
 
-constexpr int kBrakeGlow = 15;
-
-void emit(const std::vector<Strip>& strips, const TexturePool& pool, Car::Part& part, bool glow = false) {
-    // Fixed studio light baked per vertex: enough shape without per-frame work.
-    const Vec3 light = norm(Vec3{0.35f, 0.85f, 0.25f});
-    for (const Strip& s : strips) {
-        if ((s.type == kBrakeGlow) != glow) continue;
+void collectTextures(TexturePool& pool, const Strips& v) {
+    for (const Strip& s : v) {
         const Layout l = layoutOf(s.type);
-        TexturePool::Place at;
-        if (l.uv >= 0) at = pool.place({s.tex0, kClampBoth}, boundsOf(s, l));
-        const uint32_t base = uint32_t(part.vertices.size());
-        if (base + s.n > 65535) return;
-        for (uint32_t i = 0; i < s.n; ++i) {
-            const uint8_t* p = s.p + i * l.stride;
-            Vertex v{s16(p) / 256.f, -s16(p + 2) / 256.f, -s16(p + 4) / 256.f, 0, 0, 0x80, 0x80, 0x80, 0x80, 0};
-            if (at.page >= 0) {
-                v.u = s16(p + l.uv) / 8.f * at.sx + at.ox;
-                v.v = s16(p + l.uv + 2) / 8.f * at.sy + at.oy;
-            } else {
-                v.u = TexturePool::kWhiteTexel / pool.pages[0].w;
-                v.v = TexturePool::kWhiteTexel / pool.pages[0].h;
-                if (l.normal < 0) { v.r = p[6] / 2; v.g = p[7] / 2; v.b = p[8] / 2; v.a = p[9]; }
-            }
-            if (l.normal >= 0) {
-                const Vec3 n{s16(p + l.normal) / 4096.f, -s16(p + l.normal + 2) / 4096.f, -s16(p + l.normal + 4) / 4096.f};
-                const float k = 0.55f + 0.6f * std::max(0.f, dot(n, light));
-                v.r = v.g = v.b = uint8_t(clampf(k * 128, 0, 255));
-            }
-            part.vertices.push_back(v);
+        if (l.uv >= 0) pool.add({s.tex0, kClampBoth}, boundsOf(s, l));
+    }
+}
+
+void emitStrip(const Strip& s, const TexturePool& pool, Car::Part& part) {
+    const Layout l = layoutOf(s.type);
+    TexturePool::Place at;
+    if (l.uv >= 0) at = pool.place({s.tex0, kClampBoth}, boundsOf(s, l));
+    const uint32_t base = uint32_t(part.vertices.size());
+    if (base + s.n > 65535) return;
+    for (uint32_t i = 0; i < s.n; ++i) {
+        const uint8_t* p = s.p + i * l.stride;
+        CarVertex v{s16(p) / 256.f, -s16(p + 2) / 256.f, -s16(p + 4) / 256.f, 0, 0, 0x80, 0x80, 0x80, 0x80, 0, 0, 0, CarVertex::kGlows};
+        if (at.page >= 0) {
+            v.u = s16(p + l.uv) / 8.f * at.sx + at.ox;
+            v.v = s16(p + l.uv + 2) / 8.f * at.sy + at.oy;
+        } else {
+            v.u = TexturePool::kWhiteTexel / pool.pages[0].w;
+            v.v = TexturePool::kWhiteTexel / pool.pages[0].h;
         }
-        for (uint32_t i = 2; i < s.n; ++i) {
-            const uint16_t a = uint16_t(base + i - 2), b = uint16_t(base + i - 1), c = uint16_t(base + i);
-            if (i & 1) part.indices.insert(part.indices.end(), {b, a, c});
-            else part.indices.insert(part.indices.end(), {a, b, c});
+        // Untextured colours are 0..255 for 1.0, so halve them into our 0x80 scale.
+        if (s.type == 1) { v.r = p[6] / 2; v.g = p[7] / 2; v.b = p[8] / 2; }
+        if (l.normal >= 0) {
+            const Vec3 n = norm(Vec3{float(s16(p + l.normal)), -float(s16(p + l.normal + 2)), -float(s16(p + l.normal + 4))}) * 32767;
+            v.nx = int16_t(n.x); v.ny = int16_t(n.y); v.nz = int16_t(n.z);
+            v.mirror = int16_t(clampf(s.mirror, 0, 1) * 32767);
+        }
+        part.vertices.push_back(v);
+    }
+    for (uint32_t i = 2; i < s.n; ++i) {
+        const uint16_t a = uint16_t(base + i - 2), b = uint16_t(base + i - 1), c = uint16_t(base + i);
+        if (i & 1) part.indices.insert(part.indices.end(), {b, a, c});
+        else part.indices.insert(part.indices.end(), {a, b, c});
+    }
+}
+
+void emit(const Strips& strips, const TexturePool& pool, const Strips& lamps, const TexturePool& lampPool, Car::Part& part) {
+    for (const Strip& s : strips) emitStrip(s, pool, part);
+    part.solid = uint32_t(part.indices.size());
+    for (int kind = 0; kind < kLamps; ++kind) {
+        part.lamps[kind].first = uint32_t(part.indices.size());
+        for (const Strip& s : lamps)
+            if (lampOf(s.type) == kind) emitStrip(s, lampPool, part);
+        part.lamps[kind].count = uint32_t(part.indices.size()) - part.lamps[kind].first;
+    }
+}
+
+const uint8_t* section(const std::vector<uint8_t>& f, uint32_t index) {
+    if (f.size() < 8 + size_t(index) * 4) return nullptr;
+    const uint32_t o = u32(&f[4 + index * 4]);
+    return o && o < f.size() ? &f[o] : nullptr;
+}
+void uploadSection(GsMem& gs, const std::vector<uint8_t>& f, uint32_t index) {
+    if (const uint8_t* p = section(f, index)) gs.upload(p, size_t(f.data() + f.size() - p));
+}
+
+// A paint section is a palette and the chain that sends it to every slot the strips name.
+constexpr size_t kPalette = 0x40, kChain = 0x440;
+void uploadPaint(GsMem& gs, const std::vector<uint8_t>& f, uint32_t index, const uint8_t* const* plate = nullptr) {
+    const uint8_t* p = section(f, index);
+    if (p && size_t(f.data() + f.size() - p) > kChain) gs.upload(p + kChain, size_t(f.data() + f.size() - p) - kChain, p, plate);
+}
+
+// The original fills each paint palette with gradients between the car's four colours,
+// at five strengths over what lies below.
+void mixPaint(std::vector<uint8_t>& f, const uint8_t* colours) {
+    static const uint8_t kStart[5][6] = {
+        {0x00, 0x10, 0x08, 0x18, 0x20, 0x30}, {0x28, 0x38, 0x40, 0x50, 0x48, 0x58}, {0x60, 0x70, 0x68, 0x78, 0x80, 0x90},
+        {0x88, 0x98, 0xa0, 0xb0, 0xa8, 0xb8}, {0xc0, 0xd0, 0xc8, 0xd8, 0xe0, 0xf0}};
+    static const uint8_t kPair[6][2] = {{0, 2}, {2, 1}, {1, 3}, {3, 0}, {0, 1}, {2, 3}};
+    for (uint32_t s = 0; s < 6; ++s) {
+        uint8_t* p = const_cast<uint8_t*>(section(f, s));
+        if (!p || size_t(f.data() + f.size() - p) < kChain) continue;
+        for (int level = 0; level < 5; ++level)
+            for (int g = 0; g < 6; ++g)
+                for (int t = 0; t < 8; ++t) {
+                    uint8_t* q = p + kPalette + (size_t(kStart[level][g]) + t) * 4;
+                    for (int c = 0; c < 3; ++c) q[c] = uint8_t((colours[kPair[g][0] * 3 + c] * (8 - t) + colours[kPair[g][1] * 3 + c] * t) / 8);
+                    q[3] = uint8_t(128 - level * 32);
+                }
+    }
+}
+
+const uint8_t* paintRow(const std::vector<uint8_t>& line, int model, int variant) {
+    if (line.size() < 0x20) return nullptr;
+    const size_t table = u32(&line[0x1c]);
+    if (table + 252 * 12 > line.size()) return nullptr;
+    auto row = [&](int set) { return &line[table + size_t(model < 12 ? model * 18 + variant * 3 + set : (model - 12) * 6 + 216 + set) * 12]; };
+    const uint8_t* p = row(variant);
+    return std::any_of(p, p + 12, [](uint8_t c) { return c != 0; }) ? p : row(0);
+}
+
+uint32_t premultiplied(uint32_t c) {
+    const uint32_t a = c >> 24;
+    uint32_t out = a << 24;
+    for (int s = 0; s < 24; s += 8) out |= ((c >> s & 255) * a / 255) << s;
+    return out;
+}
+void premultiply(Page& p) {
+    for (uint32_t& c : p.px) c = premultiplied(c);
+}
+// Both pools saw the same strips, so their pages line up texel for texel.
+void layOver(Page& under, const Page& over) {
+    for (size_t i = 0; i < under.px.size() && i < over.px.size(); ++i) {
+        const uint32_t u = premultiplied(under.px[i]), o = premultiplied(over.px[i]), rest = 255 - (o >> 24);
+        uint32_t out = 0;
+        for (int s = 0; s < 32; s += 8) out |= std::min(255u, (o >> s & 255) + (u >> s & 255) * rest / 255) << s;
+        under.px[i] = out;
+    }
+}
+
+// The outline on the ground is made of convex pieces, whose corners run either way round.
+void readShadow(const std::vector<uint8_t>& f, size_t o, std::vector<Vec3>& out) {
+    for (uint32_t n; o + 4 <= f.size() && (n = f[o + 2]) != 0; o = (o + 4 + n * 6 + 15) & ~size_t(15)) {
+        if (o + 4 + n * 6 > f.size()) return;
+        std::vector<Vec3> c(n);
+        for (uint32_t i = 0; i < n; ++i) c[i] = {s16(&f[o + 4 + i * 6]) / 256.f, 0, -s16(&f[o + 8 + i * 6]) / 256.f};
+        float area = 0;
+        for (uint32_t i = 0; i < n; ++i) area += c[i].x * c[(i + 1) % n].z - c[(i + 1) % n].x * c[i].z;
+        if (area > 0) std::reverse(c.begin(), c.end());
+        for (uint32_t i = 2; i < n; ++i) out.insert(out.end(), {c[0], c[i - 1], c[i]});
+        for (uint32_t i = 0; i < n; ++i) {
+            const Vec3 a = c[i], b = c[(i + 1) % n], low{0, 1, 0};
+            out.insert(out.end(), {a, a + low, b, b, a + low, b + low});
         }
     }
 }
 
-bool partStrips(const std::vector<uint8_t>& f, size_t section, uint32_t index, std::vector<Strip>& out) {
-    if (section + 8 > f.size() || index >= u32(&f[section])) return false;
-    const size_t e = section + 4 + size_t(index) * 8;
-    return e + 8 <= f.size() && collect(f, section + u32(&f[e]), out);
-}
-
-void uploadSection(GsMem& gs, const std::vector<uint8_t>& f, uint32_t index) {
-    if (f.size() < 4 + size_t(index) * 4 + 4) return;
-    const uint32_t o = u32(&f[4 + index * 4]);
-    if (o < f.size()) gs.upload(&f[o], f.size() - o);
-}
+struct MovingPart { int model, slot; Car::Moving::Kind kind; int part, glass; Vec3 pivot; float turn, yaw; };  // 1/16 m, disc axes
+const MovingPart kMoving[] = {
+    {4, 0, Car::Moving::Popup, 15, -1, {-9.68f, -5.0336f, 46.888f}, 0.6109f, -0.192f},
+    {4, 1, Car::Moving::Popup, 16, -1, {9.68f, -5.0336f, 46.888f}, 0.6109f, 0.192f},
+    {5, 0, Car::Moving::Popup, 15, -1, {-9.68f, -4.5536f, 46.888f}, 0.6109f, -0.192f},
+    {5, 1, Car::Moving::Popup, 16, -1, {9.68f, -4.5536f, 46.888f}, 0.6109f, 0.192f},
+    {8, 0, Car::Moving::Popup, 15, -1, {0, -4.3104f, 51.4272f}, 0.5585f, 0},
+    {16, 0, Car::Moving::Steering, 14, -1, {0, -6.7504f, 11.7776f}, 1.2217f, 0},
+    {17, 0, Car::Moving::Steering, 14, 15, {0, -9.1392f, 18.0656f}, 0.2443f, 0},
+};
+constexpr int kNumber = 99;       // on the doors; a new player's in the original
+constexpr uint32_t kInside = 14;  // of the models that have one
 
 }  // namespace
 
-bool Car::load(Disc& files, int model, int variant) {
+bool Car::load(Disc& files, int model, int variant, const std::vector<uint8_t>& line) {
     if (model < 0 || model >= kModels || variant < 0 || variant >= kVariants) return false;
     const int base = 269 + model * 10;
     std::vector<uint8_t> geo, skin, paint, rims;
     if (!files.load(base, geo) || !files.load(base + 1 + variant, skin) || !files.load(base + 4 + variant, paint) || !files.load(base + 7 + variant, rims) || geo.size() < 32) return false;
     const size_t measures = u32(&geo[4]), bodySec = u32(&geo[8]), wheelSec = u32(&geo[20]);
     if (measures + 0x70 > geo.size()) return false;
+    readShadow(geo, u32(&geo[12]), shadow);
     info.assign(&geo[measures], &geo[measures] + 0x70);
     for (int i = 0; i < 4; ++i) {
         const uint8_t* p = &geo[measures + 0x20 + i * 16];
         wheelPos[i] = {f32(p), -f32(p + 4), -f32(p + 8)};
     }
 
-    std::vector<Strip> sBody, sGlass, sWheel[4];
-    if (!partStrips(geo, bodySec, 0, sBody)) return false;
+    Strips all, sBody, sBodyLamps, sGlass, sInside, sHub[4], sWheel[4], sDisc[4], sMoving[2], sMovingLamps[2], sMovingGlass[2];
+    if (!partStrips(geo, bodySec, 0, all)) return false;
+    sortOut(all, sBody, sBodyLamps);
     partStrips(geo, bodySec, 1, sGlass);
-    for (int i = 0; i < 4; ++i) partStrips(geo, wheelSec, uint32_t(i), sWheel[i]);
+    if (model < 16) partStrips(geo, bodySec, kInside, sInside);
+    for (uint32_t i = 0; i < 4; ++i) {
+        partStrips(geo, bodySec, 6 + i, sHub[i]);
+        all.clear();
+        partStrips(geo, wheelSec, i, all);
+        sortOut(all, sWheel[i], sDisc[i]);
+    }
+    for (const MovingPart& m : kMoving) {
+        if (m.model != model) continue;
+        Moving& out = moving[m.slot];
+        out.kind = m.kind;
+        out.pivot = Vec3{m.pivot.x, -m.pivot.y, -m.pivot.z} * (1 / 16.f);
+        out.turn = m.turn;
+        out.yaw = m.yaw;
+        all.clear();
+        partStrips(geo, bodySec, uint32_t(m.part), all);
+        sortOut(all, sMoving[m.slot], sMovingLamps[m.slot]);
+        if (m.glass >= 0) partStrips(geo, bodySec, uint32_t(m.glass), sMovingGlass[m.slot]);
+    }
 
-    auto addAll = [](TexturePool& a, const std::vector<Strip>& v) {
-        for (const Strip& s : v) { const Layout l = layoutOf(s.type); if (l.uv >= 0) a.add({s.tex0, kClampBoth}, boundsOf(s, l)); }
+    if (const uint8_t* colours = paintRow(line, model, variant)) mixPaint(paint, colours);
+    // The body is painted first and then covered with decals and baked shading; windows
+    // are left out of both. The glass has a frame, drawn with the body, and its panes.
+    TexturePool painted, decals, frame, panes, detail, wheels;
+    auto build = [](TexturePool& pool, std::initializer_list<const Strips*> users, const GsMem& gs) {
+        for (const Strips* s : users) collectTextures(pool, *s);
+        pool.build(gs);
+        return pool.pages.size() == 1;
     };
-    GsMem gsBody, gsWheel;
-    uploadSection(gsBody, skin, 4);
-    // Some race versions only carry a test palette (pure red first); they come in
-    // pairs with a road version, whose paint fits.
-    if (paint.size() > 0x460 && u32(&paint[0x60]) == 0x800000ffu && u32(&paint[0x64]) == 0x801f00e0u) {
-        std::vector<uint8_t> pair;
-        if (!files.load(269 + (model ^ 1) * 10 + 4 + variant, pair) || pair.size() < 0x460) return false;
-        std::copy(&pair[0x60], &pair[0x60] + 0x400, &paint[0x60]);
+    const std::initializer_list<const Strips*> bodyUsers{&sBody, &sMoving[0], &sMoving[1]}, glassUsers{&sGlass, &sMovingGlass[0], &sMovingGlass[1]};
+    bool ok = true;
+    const uint8_t* const plate[2] = {files.digit(kNumber % 10), files.digit(kNumber / 10)};
+    { GsMem gs; uploadSection(gs, skin, 0); uploadPaint(gs, paint, 0, plate); ok &= build(painted, bodyUsers, gs); }
+    {
+        GsMem gs;
+        uploadSection(gs, skin, 4);
+        ok &= build(decals, bodyUsers, gs);
+        ok &= build(detail, {&sBodyLamps, &sMovingLamps[0], &sMovingLamps[1], &sHub[0], &sHub[1], &sHub[2], &sHub[3], &sInside}, gs);
     }
-    // Under the decals lies the paint: its own index map and one palette, sent to
-    // every palette slot the strips name.
-    GsMem gsPaint;
-    uploadSection(gsPaint, skin, 0);
-    if (paint.size() > 8 && size_t(u32(&paint[4])) + 0x440 < paint.size()) {
-        const uint8_t* p = &paint[u32(&paint[4])];
-        gsPaint.upload(p + 0x440, size_t(paint.data() + paint.size() - p) - 0x440, p);
+    { GsMem gs; uploadSection(gs, skin, 8); uploadPaint(gs, paint, 4); ok &= build(frame, glassUsers, gs); }
+    { GsMem gs; uploadSection(gs, skin, 10); ok &= build(panes, glassUsers, gs); }
+    {
+        GsMem gs;
+        uploadSection(gs, rims, 0);
+        ok &= build(wheels, {&sWheel[0], &sWheel[1], &sWheel[2], &sWheel[3], &sDisc[0], &sDisc[1], &sDisc[2], &sDisc[3]}, gs);
     }
-    uploadSection(gsWheel, rims, 0);
-    TexturePool ab, ap, aw;
-    addAll(ab, sBody);
-    addAll(ab, sGlass);
-    addAll(ap, sBody);
-    addAll(ap, sGlass);
-    ab.build(gsBody);
-    ap.build(gsPaint);
-    for (auto& w : sWheel) addAll(aw, w);
-    aw.build(gsWheel);
-    if (ab.pages.size() != 1 || ap.pages.size() != 1 || aw.pages.size() != 1) return false;
+    if (!ok) return false;
 
-    glassTex = ab.pages[0];
-    // Lay the decals and baked shading over the paint, as the console's second pass does.
-    // Both pools saw the same strips, so their pages line up texel for texel.
-    for (size_t i = 0; i < ab.pages[0].px.size() && i < ap.pages[0].px.size(); ++i) {
-        uint32_t& over = ab.pages[0].px[i];
-        const uint32_t under = ap.pages[0].px[i];
-        if (!(under >> 24)) continue;  // unpainted: windows, lamps, wheel wells
-        const uint32_t a = over >> 24;
-        uint32_t out = 0xff000000u;
-        for (int c = 0; c < 24; c += 8)
-            out |= (((over >> c & 255) * a + (under >> c & 255) * (255 - a)) / 255) << c;
-        over = out;
+    const Strips none;
+    emit(sBody, painted, none, detail, body);
+    emit(sGlass, frame, none, detail, glass);
+    emit(sInside, detail, sBodyLamps, detail, inside);
+    for (int i = 0; i < 4; ++i) {
+        emit(sHub[i], detail, none, detail, hub[i]);
+        emit(sWheel[i], wheels, sDisc[i], wheels, wheel[i]);
     }
-
-    emit(sBody, ab, body);
-    emit(sGlass, ab, glass);
-    for (int i = 0; i < 4; ++i) { emit(sWheel[i], aw, wheel[i]); emit(sWheel[i], aw, disc[i], true); }
-    bodyTex = std::move(ab.pages[0]);
-    wheelTex = std::move(aw.pages[0]);
+    for (int i = 0; i < 2; ++i) {
+        emit(sMoving[i], painted, sMovingLamps[i], detail, moving[i].part);
+        emit(sMovingGlass[i], frame, none, detail, moving[i].glass);
+    }
+    layOver(painted.pages[0], decals.pages[0]);
+    for (Page* p : {&frame.pages[0], &panes.pages[0], &detail.pages[0], &wheels.pages[0]}) premultiply(*p);
+    bodyTex = std::move(painted.pages[0]);
+    detailTex = std::move(detail.pages[0]);
+    wheelTex = std::move(wheels.pages[0]);
+    frameTex = std::move(frame.pages[0]);
+    paneTex = std::move(panes.pages[0]);
     return !body.indices.empty();
 }
 

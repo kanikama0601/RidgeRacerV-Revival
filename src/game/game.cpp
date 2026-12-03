@@ -40,22 +40,25 @@ bool Game::select(int course, int car, int variant) {
     std::vector<uint8_t> buf;
     if (course != courseId_) {
         course_ = Course{};
-        if (!disc_.load(kCourses[course].line, buf) || !road_.load(buf, course) || !disc_.load(kCourses[course].geometry, buf) || !course_.load(buf)) {
+        if (!disc_.load(kCourses[course].line, line_) || !road_.load(line_, course) || !ambience_.load(disc_, course, int(road_.points.size())) ||
+            !disc_.load(kCourses[course].geometry, buf) || !course_.load(buf)) {
             error_ = std::string("cannot load ") + kCourses[course].name;
             return false;
         }
         std::vector<uint8_t>().swap(buf);
         r_.setCourse(course_);
+        r_.setAmbience(ambience_);
         // The GPU has its own copies now.
         for (Page& p : course_.textures.pages) std::vector<uint32_t>().swap(p.px);
         std::vector<Vertex>().swap(course_.vertices);
+        for (Page* p : {&ambience_.sky, &ambience_.scenery[0], &ambience_.scenery[1], &ambience_.scenery[2], &course_.mirrorTex}) std::vector<uint32_t>().swap(p->px);
         mark_.assign(course_.blocks.size(), 0);
         courseId_ = course;
     }
     const int model = modelOf(car);
     if (model != model_ || variant != variant_) {
         car_ = Car{};
-        if (!car_.load(disc_, model, variant)) { error_ = "cannot load car"; return false; }
+        if (!car_.load(disc_, model, variant, line_)) { error_ = "cannot load car"; return false; }
         r_.setCar(car_);
         model_ = model;
         variant_ = variant;
@@ -94,8 +97,27 @@ void Game::follow() {
     reach_ = w.hit ? w.depth * 1.4f + kBehind : kBehind;
 }
 
+// The original's lamps: lit at night and in tunnels, and by the brakes. Pop-up lamps
+// rise before they light, and go out before they fold away. Flashing ones belong to the
+// rival in a duel.
+void Game::lamps() {
+    const bool tunnel = road_.points[size_t(v_.point)].zone & Road::kTunnel, lit = ambience_.night || tunnel, braking = v_.engine.brake > 0.1f;
+    ++frame_;
+    auto toward = [](float& v, float target, float step) { v = v < target ? std::min(v + step, target) : std::max(v - step, target); };
+    constexpr float kFade = 32 / 255.f, kHeat = 16 / 255.f;
+    const bool folds = car_.moving[0].kind == Car::Moving::Popup;
+    if (folds && (lit || lamps_[kHeadLamp] <= 0)) toward(popup_, lit, 1 / 16.f);
+    if (!folds || !lit || popup_ >= 1) toward(lamps_[kHeadLamp], lit, kFade);
+    toward(lamps_[kTailLamp], braking ? 1 : lit ? 48 / 255.f : 0, kFade);
+    toward(lamps_[kBrakeLamp], braking, kFade);
+    toward(lamps_[kNightLamp], ambience_.night, kFade);
+    static const float kGlow[] = {128 / 255.f, 192 / 255.f, 1};
+    toward(lamps_[kBrakeDisc], braking && v_.speed >= 33.3f ? kGlow[carId_ < 18 ? carId_ % 3 : 2] : 0, kHeat);
+}
+
 void Game::step(const Controls& c) {
     orbit_ += kStep * 0.4f;
+    lamps();
     if (state_ == Countdown) {
         v_.step(road_, c, Vehicle::Grid);
         countdown_ -= kStep;
@@ -187,7 +209,7 @@ void Game::visibleBlocks() {
 
 void Game::draw() {
     visibleBlocks();
-    r_.begin(camera());
+    r_.begin(camera(), frame_);
     r_.drawCourse(blocks_);
     if (cam_ == 0 || state_ == Menu) {
         CarPose p;
@@ -198,7 +220,18 @@ void Game::draw() {
             p.spin[i] = v_.wheel[i].spin;
             p.lift[i] = v_.wheelLift(i);
         }
-        p.braking = v_.engine.brake > 0 && v_.speed > 5;
+        std::copy(lamps_, lamps_ + kLamps, p.lamps);
+        p.popup = popup_;
+        // Its shadow is cast straight down from a plane that leans with the wheels.
+        const Vehicle::Wheel* w = v_.wheel;
+        const float rise = model_ == 14 ? 0.08f : model_ >= 16 ? 0.16f : 0.03f;
+        const float left = (w[0].travel + w[2].travel) / 2, right = (w[1].travel + w[3].travel) / 2;
+        const float front = (w[0].travel + w[1].travel) / 2, rear = (w[2].travel + w[3].travel) / 2;
+        p.shadowPlane = basis({1, (left - right) / (w[1].arm.x - w[0].arm.x), 0}, {0, 1, 0}, {0, (front - rear) / (w[0].arm.z - w[2].arm.z), 1},
+                              {0, rise - rear - w[0].top.y, 0});
+        p.shadowDepth = road_.ground(v_.pos, {0, 1, 0}, v_.point).distance + 0.7f;
+        p.light = ambience_.light(road_, v_.point, v_.place);
+        p.reflection = ambience_.reflection(road_, v_.point, v_.place, v_.metres);
         r_.drawCar(p);
     }
     r_.beginHud();

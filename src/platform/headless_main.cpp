@@ -30,8 +30,9 @@ int main(int argc, char** argv) {
     glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, W, H);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb[0]);
     glBindRenderbuffer(GL_RENDERBUFFER, rb[1]);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, W, H);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, W, H);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb[1]);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, rb[1]);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { std::puts("no framebuffer"); return 1; }
 
     Renderer r;
@@ -51,7 +52,7 @@ int main(int argc, char** argv) {
     int shakeFrames = 0;
     for (int f = 0; f < int(seconds * 60); ++f) {
         Input in;
-        in.accept = f == 60;
+        in.accept = f == 60 && !std::getenv("RRV_MENU");
         in.camera = f > 0 && f <= cam;
         in.drive = autopilot(g);
         g.update(in, Game::kStep);
