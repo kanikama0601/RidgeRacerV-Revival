@@ -16,6 +16,8 @@ add_library(rrv STATIC
 target_include_directories(rrv PUBLIC src)
 target_compile_options(rrv PRIVATE -Wall -Wextra)
 
+set(RRV_VERSION 01.00 CACHE STRING "version shown on the Vita, as NN.NN")
+
 if(VITA)
   include("${VITASDK}/share/vita.cmake" REQUIRED)
   target_compile_options(rrv PUBLIC -O3 -mcpu=cortex-a9 -mfpu=neon -ffast-math -fno-rtti)
@@ -31,7 +33,7 @@ if(VITA)
   target_link_options(rrv_vita PRIVATE -Wl,--section-start=.init_array=0x81400000)
   vita_create_self(eboot.bin rrv_vita UNSAFE)
   vita_create_vpk(RidgeRacerV-Revival.vpk RRVR00001 eboot.bin
-    VERSION 01.00 NAME "Ridge Racer V Revival")
+    VERSION ${RRV_VERSION} NAME "Ridge Racer V Revival")
 elseif(APPLE)
   add_executable(rrv_headless src/platform/headless_main.cpp)
   target_link_libraries(rrv_headless rrv "-framework OpenGL")

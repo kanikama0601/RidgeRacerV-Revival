@@ -1,0 +1,91 @@
+# An open pull request is built; a merged one is released. The branch decides which
+# kind: beta/... makes a beta (pre-release), anything else a regular release.
+name: Build and release
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches: [main, 'beta/**']
+
+permissions:
+  contents: write
+
+# Releases wait for one another, as each takes the next number.
+concurrency:
+  group: ${{ github.event.pull_request.merged && 'release' || format('pr-{0}', github.event.number) }}
+  cancel-in-progress: ${{ !github.event.pull_request.merged }}
+
+jobs:
+  vita:
+    if: github.event.action != 'closed' || github.event.pull_request.merged
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MERGED: ${{ github.event.pull_request.merged }}
+      # VitaSDK 2026.08 without packages, as of 2026-12-03.
+      SDK: vitasdk/vitasdk@sha256:3dc65f3c55d43bb8c0e14771e3276bf447eb01c7c45cb6665c911452eb2a7421
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0  # the tags give the next version
+          persist-credentials: false
+
+      - name: Choose the version
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          kind=stable
+          if [[ $HEAD == beta/* || $BASE == beta/* ]]; then kind=beta; fi
+          tag=$(git tag --list | .github/next-version.sh "$kind")
+          number=${tag#v}; number=${number%%-*}
+          {
+            echo "KIND=$kind"
+            echo "TAG=$tag"
+            echo "VERSION=$(printf '%02d.%s' "$((10#${number%.*}))" "${number#*.}")"
+          } | tee -a "$GITHUB_ENV"
+
+      - name: Fetch the libraries
+        run: |
+          mkdir -p "$RUNNER_TEMP/libs" && cd "$RUNNER_TEMP/libs"
+          cat > SHA256SUMS <<'EOF'
+          752bd2974afbcaf471600acd5ca27e480522e3d9bd4f5628c76254ff2a8d8caa  vitaGL.tar.xz
+          a27601332424dd1e1ba595102a1be9095176b592213d30fec37af3c3510248c0  libmathneon.tar.xz
+          ded53f55e59a39b32cc1167d8a00f46b239e9844eb8a65870d3dba2f30fa88ba  SceShaccCgExt.tar.xz
+          afced213d9d308a665ef91809fd728614a92ec31b2fcf61cf1f6a3e98bec4014  taihen.tar.xz
+          EOF
+          while read -r _ name; do
+            curl -fsSL --retry 3 -O "https://github.com/vitasdk/packages/releases/download/master/$name"
+          done < SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Build
+        run: |
+          docker run --rm -e VERSION -v "$PWD:/src" -v "$RUNNER_TEMP/libs:/libs:ro" -w /src "$SDK" bash -euc '
+            for f in /libs/*.tar.xz; do tar -xf "$f" -C "$VITASDK/arm-vita-eabi"; done
+            cmake -G Ninja -S . -B build-vita -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DRRV_VERSION="$VERSION"
+            cmake --build build-vita'
+          test -s build-vita/RidgeRacerV-Revival.vpk
+          mkdir -p dist
+          cp build-vita/RidgeRacerV-Revival.vpk "dist/RidgeRacerV-Revival-$TAG.vpk"
+
+      - name: Keep the build of an open pull request
+        if: env.MERGED != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: RidgeRacerV-Revival-vpk
+          path: build-vita/RidgeRacerV-Revival.vpk
+          if-no-files-found: error
+
+      - name: Release
+        if: env.MERGED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          options=(--latest)
+          if [[ $KIND == beta ]]; then options=(--prerelease --latest=false); fi
+          gh release create "$TAG" "dist/RidgeRacerV-Revival-$TAG.vpk" \
+            --target "$COMMIT" --title "Ridge Racer V Revival $TAG" --generate-notes "${options[@]}"
