@@ -1,0 +1,8 @@
+/build*/
+# Nothing from the game disc belongs in this repository.
+*.bin
+*.iso
+*.cue
+*.ppm
+*.suprx
+.DS_Store

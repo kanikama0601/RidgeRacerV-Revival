@@ -1,0 +1,101 @@
+// macOS test driver: renders off screen and writes raw RGB frames. It drives the
+// same renderer and game code as the Vita build.
+//   rrv_headless <disc.bin|iso> <out prefix> <course> <car> <seconds> [frame every s] [camera] [variant]
+#include <OpenGL/OpenGL.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
+#include "game/game.h"
+#include "platform/autopilot.h"
+#include "render/gl.h"
+
+using namespace rrv;
+
+int main(int argc, char** argv) {
+    if (argc < 6) { std::puts("usage: rrv_headless disc out-prefix course car seconds [every] [camera] [variant]"); return 2; }
+    const int W = 960, H = 544;
+    CGLPixelFormatAttribute attr[] = {kCGLPFAColorSize, CGLPixelFormatAttribute(24), kCGLPFAAccelerated, CGLPixelFormatAttribute(0)};
+    CGLPixelFormatObj pf;
+    GLint n = 0;
+    CGLContextObj ctx;
+    if (CGLChoosePixelFormat(attr, &pf, &n) || !pf || CGLCreateContext(pf, nullptr, &ctx)) { std::puts("no GL"); return 1; }
+    CGLSetCurrentContext(ctx);
+    GLuint fb, rb[2];
+    glGenFramebuffers(1, &fb);
+    glBindFramebuffer(GL_FRAMEBUFFER, fb);
+    glGenRenderbuffers(2, rb);
+    glBindRenderbuffer(GL_RENDERBUFFER, rb[0]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, W, H);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb[0]);
+    glBindRenderbuffer(GL_RENDERBUFFER, rb[1]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, W, H);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb[1]);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { std::puts("no framebuffer"); return 1; }
+
+    Renderer r;
+    if (!r.init(W, H)) { std::puts(r.error().c_str()); return 1; }
+    Game g(r);
+    if (!g.open(argv[1]) || !g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
+    g.showStats = true;
+    const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
+    const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
+
+    std::vector<uint8_t> px(size_t(W) * H * 4);
+    int shot = 0, maxTri = 0, maxDraws = 0, scrapes = 0, drifts = 0;
+    float next = 0, topSpeed = 0;
+    // Shake: how much the camera's pitch and height change speed from frame to frame.
+    float pitch[3] = {}, height[3] = {}, pitchMax = 0, heightMax = 0;
+    double pitchSum = 0, heightSum = 0;
+    int shakeFrames = 0;
+    for (int f = 0; f < int(seconds * 60); ++f) {
+        Input in;
+        in.accept = f == 60;
+        in.camera = f > 0 && f <= cam;
+        in.drive = autopilot(g);
+        g.update(in, Game::kStep);
+        g.draw();
+        const Camera view = g.camera();
+        const Vec3 look = norm(view.at - view.eye);
+        pitch[f % 3] = std::asin(look.y);
+        height[f % 3] = view.eye.y;
+        if (f > 70) {
+            const float a = std::fabs(pitch[f % 3] - 2 * pitch[(f + 2) % 3] + pitch[(f + 1) % 3]);
+            const float b = std::fabs(height[f % 3] - 2 * height[(f + 2) % 3] + height[(f + 1) % 3]);
+            pitchMax = std::max(pitchMax, a);
+            heightMax = std::max(heightMax, b);
+            pitchSum += a * a;
+            heightSum += b * b;
+            ++shakeFrames;
+        }
+        maxTri = std::max(maxTri, r.stats.triangles);
+        maxDraws = std::max(maxDraws, r.stats.draws);
+        scrapes += g.vehicle().scraping;
+        drifts += g.vehicle().drifting;
+        topSpeed = std::max(topSpeed, g.vehicle().speed);
+        if (f / 60.f >= next) {
+            next += every;
+            glFinish();
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            char name[512];
+            std::snprintf(name, sizeof name, "%s%03d.ppm", argv[2], shot++);
+            std::FILE* o = std::fopen(name, "wb");
+            if (!o) { std::puts("cannot write"); return 1; }
+            std::fprintf(o, "P6\n%d %d\n255\n", W, H);
+            for (int y = H - 1; y >= 0; --y)
+                for (int x = 0; x < W; ++x) std::fwrite(&px[(size_t(y) * W + x) * 4], 1, 3, o);
+            std::fclose(o);
+        }
+    }
+    const GLenum err = glGetError();
+    std::printf("shots %d  lap %d  last lap %.2f s  top %.0f km/h  scraping %d  drifting %d frames  max %d tri %d draws  gl error %x\n",
+                shot, g.lap(), double(g.lastLap()), double(topSpeed * 3.6f), scrapes, drifts, maxTri, maxDraws, err);
+    if (shakeFrames) {
+        const double px = H / 0.85;  // pixels per radian, roughly
+        std::printf("shake: pitch rms %.2f px max %.1f px, height rms %.2f mm max %.1f mm\n", std::sqrt(pitchSum / shakeFrames) * px,
+                    double(pitchMax) * px, std::sqrt(heightSum / shakeFrames) * 1000, double(heightMax) * 1000);
+    }
+    return err != 0;
+}

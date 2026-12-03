@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.16)
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VITASDK} AND RRV_VITA)
+  set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain file")
+endif()
+project(RidgeRacerVRevival CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+add_library(rrv STATIC
+  src/data/car.cpp src/data/course.cpp src/data/disc.cpp src/data/gsmem.cpp src/data/lzss.cpp
+  src/data/mesh.cpp src/data/track.cpp
+  src/game/game.cpp src/game/vehicle.cpp src/render/renderer.cpp)
+target_include_directories(rrv PUBLIC src)
+target_compile_options(rrv PRIVATE -Wall -Wextra)
+
+if(VITA)
+  include("${VITASDK}/share/vita.cmake" REQUIRED)
+  target_compile_options(rrv PUBLIC -O3 -mcpu=cortex-a9 -mfpu=neon -ffast-math -fno-rtti)
+  target_include_directories(rrv PUBLIC src/platform/shark)
+  add_executable(rrv_vita src/platform/vita_main.cpp src/platform/shark/shark.cpp)
+  target_link_libraries(rrv_vita rrv vitaGL mathneon SceShaccCgExt taihen_stub
+    SceShaccCg_stub SceGxm_stub SceDisplay_stub SceCtrl_stub SceTouch_stub SceCommonDialog_stub SceAppMgr_stub SceAppUtil_stub
+    SceSysmodule_stub SceKernelDmacMgr_stub ScePower_stub SceAudio_stub m stdc++ c)
+  # vita-elf-create appends import tables to the code segment and fails if the data
+  # segment follows too closely, which otherwise depends on the code's size.
+  target_link_options(rrv_vita PRIVATE -Wl,--section-start=.init_array=0x81400000)
+  vita_create_self(eboot.bin rrv_vita UNSAFE)
+  vita_create_vpk(RidgeRacerV-Revival.vpk RRVR00001 eboot.bin
+    VERSION 01.00 NAME "Ridge Racer V Revival")
+elseif(APPLE)
+  add_executable(rrv_headless src/platform/headless_main.cpp)
+  target_link_libraries(rrv_headless rrv "-framework OpenGL")
+endif()
