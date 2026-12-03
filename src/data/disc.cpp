@@ -88,6 +88,15 @@ void Disc::findDigits(const std::vector<uint8_t>& exe) {
     if (first && all && u32(first) == 0x65419ad0 && u32(first + 8) == (248u << 16 | 440) && u32(first + 16) == (200u << 16 | 200)) tables_.assign(all, all + (kTablesEnd - kTables));
 }
 
+std::string Disc::text(uint32_t address) const {
+    const uint8_t* p = table(address);
+    if (!p) return {};
+    const uint8_t* end = tables_.data() + tables_.size();
+    std::string s;
+    for (; p < end && *p; ++p) s += char(*p >= 32 && *p < 127 ? *p : ' ');
+    return p < end ? s : std::string();
+}
+
 bool Disc::open(const std::string& path) {
     if (f_) { std::fclose(f_); f_ = nullptr; }
     files_.clear();

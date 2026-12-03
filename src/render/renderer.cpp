@@ -57,20 +57,22 @@ const char* kGlowVs = WORLD_VS("uniform float uFrame;", R"(
     vCol = vec4(on, on, on, 1.0);
 )");
 const char* kHudVs = GLSL R"(
-attribute vec2 aPos; attribute vec2 aUv; attribute vec4 aCol; uniform vec2 uScreen; varying vec2 vUv; varying vec4 vCol;
+attribute vec2 aPos; attribute vec2 aUv; attribute vec4 aCol; attribute vec4 aSide; uniform vec2 uScreen;
+varying vec2 vUv; varying vec4 vIn; varying vec4 vCol;
 void main() {
     gl_Position = vec4(aPos.x * uScreen.x - 1.0, 1.0 - aPos.y * uScreen.y, 0.0, 1.0);
     vUv = aUv;
+    vIn = aSide;
     vCol = aCol * 1.99203;
 })";
 const char* kHudFs = GLSL R"(
-uniform sampler2D uTex; varying vec2 vUv; varying vec4 vCol;
-void main() { gl_FragColor = texture2D(uTex, vUv) * vec4(vCol.rgb * vCol.a, vCol.a); })";
+uniform sampler2D uTex; varying vec2 vUv; varying vec4 vIn; varying vec4 vCol;
+void main() { gl_FragColor = texture2D(uTex, clamp(vUv, vIn.xy, vIn.zw)) * vec4(vCol.rgb * vCol.a, vCol.a); })";
 // A rev counter's bar: each place has the number from which it is lit as its alpha.
 const char* kBarFs = GLSL R"(
-uniform sampler2D uTex; uniform float uMost; varying vec2 vUv; varying vec4 vCol;
+uniform sampler2D uTex; uniform float uMost; varying vec2 vUv; varying vec4 vIn; varying vec4 vCol;
 void main() {
-    vec4 t = texture2D(uTex, vUv);
+    vec4 t = texture2D(uTex, clamp(vUv, vIn.xy, vIn.zw));
     if (t.a * 255.0 > uMost + 0.5) discard;
     gl_FragColor = vec4(t.rgb * vCol.rgb, 0.0);
 })";
@@ -174,7 +176,7 @@ unsigned Renderer::compile(const char* vs, const char* fs) {
     if (vs != kShadowVs) {
         glBindAttribLocation(p, aUv, "aUv");
         glBindAttribLocation(p, aCol, "aCol");
-        if (vs != kPointVs && vs != kHudVs) glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
+        if (vs != kPointVs) glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
         if (vs == kMirrorVs) {
             glBindAttribLocation(p, aMirror, "aMirror");
             glBindAttribLocation(p, aFrom, "aFrom");
@@ -844,14 +846,14 @@ void Renderer::beginHud() {
 void Renderer::hudTriangles(HudPage page, const HudCorner* c, int count) {
     if (hudRuns_.empty() || hudRuns_.back().page != page) hudRuns_.push_back({page, int(hudVerts_.size())});
     for (int i = 0; i < count; ++i, ++c)
-        hudVerts_.push_back({c->x, c->y, c->u, c->v, {uint8_t(c->colour >> 24), uint8_t(c->colour >> 16), uint8_t(c->colour >> 8), uint8_t(c->colour)}});
+        hudVerts_.push_back({c->x, c->y, c->u, c->v, {c->in[0], c->in[1], c->in[2], c->in[3]}, {uint8_t(c->colour >> 24), uint8_t(c->colour >> 16), uint8_t(c->colour >> 8), uint8_t(c->colour)}});
 }
 
 void Renderer::hudFan(const Vec3* at, const uint32_t* colours, int count) {
     for (int i = 2; i < count; ++i) {
         HudCorner c[3];
         int k = 0;
-        for (int j : {0, i - 1, i}) c[k++] = {at[j].x, at[j].y, whiteU_, whiteV_, colours[j]};
+        for (int j : {0, i - 1, i}) c[k++] = {at[j].x, at[j].y, whiteU_, whiteV_, colours[j], {whiteU_, whiteV_, whiteU_, whiteV_}};
         hudTriangles(kArt, c, 3);
     }
 }
@@ -887,10 +889,8 @@ void Renderer::endHud() {
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glDisableVertexAttribArray(aSide);
-    glEnableVertexAttribArray(aPos);
-    glEnableVertexAttribArray(aUv);
-    glEnableVertexAttribArray(aCol);
+    for (int a : {aPos, aUv, aCol, aSide}) glEnableVertexAttribArray(a);
+    glVertexAttribPointer(aSide, 4, GL_FLOAT, GL_FALSE, sizeof(HudVertex), hudVerts_[0].in);
     glVertexAttribPointer(aPos, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex), &hudVerts_[0].x);
     glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex), &hudVerts_[0].u);
     glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(HudVertex), hudVerts_[0].c);

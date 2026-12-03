@@ -25,7 +25,8 @@ public:
     // ---- The game's thread ----
     // pitch: semitones << 8 and 128ths; volume: 0..65535; pan: 0 right, 64 middle,
     // 127 left, and on to 255 behind, where the two sides oppose each other.
-    Voice play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, int volume, int pan);
+    // steady: a menu's sound, which neither the level nor silence() touches.
+    Voice play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, int volume, int pan, bool steady = false);
     void set(Voice v, int pitch, int volume);
     void pan(Voice v, int pan);
     void release(Voice& v);
@@ -33,6 +34,7 @@ public:
     bool held(Voice v) const;       // and not released
     void silence();
     void setLevel(float l) { level_ = l; }
+    void setSteadyLevel(float l) { steadyLevel_ = l; }  // once, before anything plays
     void setEcho(int core, int depth) { depth_[core] = depth; }  // 0..0x7fff
     void commit();                  // hands a frame's changes over
 
@@ -42,7 +44,7 @@ public:
 private:
     struct Slot {
         uint32_t serial = 0;
-        bool released = false;
+        bool released = false, steady = false;
         std::shared_ptr<const Bank> bank;
         int wave = 0;
         float step = 1, left = 0, right = 0;
@@ -72,7 +74,7 @@ private:
     Slot slots_[kVoices];
     Plan plans_[kVoices];
     uint32_t next_ = 1, seed_ = 1;
-    float level_ = 1;
+    float level_ = 1, steadyLevel_ = 1;
     int depth_[2] = {};
     std::atomic<uint32_t> over_[kVoices];
 

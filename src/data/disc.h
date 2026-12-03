@@ -30,12 +30,14 @@ public:
     static constexpr size_t kDigitBytes = 800;
     const uint8_t* digit(int d) const { return digits_.empty() ? nullptr : &digits_[size_t(d) * kDigitBytes]; }
 
-    // Some of the executable's tables, by their address there, for the race display. Null
-    // on a release that keeps them elsewhere.
-    const uint8_t* table(uint32_t address) const { return tables_.empty() ? nullptr : &tables_[address - kTables]; }
+    // Some of the executable's tables, by their address there, for the race display and the
+    // menus. Null on a release that keeps them elsewhere.
+    const uint8_t* table(uint32_t address) const { return tables_.empty() || address < kTables || address >= kTablesEnd ? nullptr : &tables_[address - kTables]; }
+    // Words of the menus there; empty if there are none.
+    std::string text(uint32_t address) const;
 
 private:
-    static constexpr uint32_t kTables = 0x305a20, kTablesEnd = 0x30aa00;
+    static constexpr uint32_t kTables = 0x3044f8, kTablesEnd = 0x330000;
     struct Entry { uint32_t sector, sectors, stored, unpacked; };
     bool readSectors(uint32_t lba, uint32_t count, uint8_t* dst);
     bool findFile(const char* name, uint32_t& lba, uint32_t& size);

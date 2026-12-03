@@ -49,8 +49,9 @@ public:
 
     // The race display: pictures of premultiplied colour, and coloured by the original's
     // scale (RRGGBBAA, 0x80 = 1.0). Places are in pixels of the screen.
-    enum HudPage { kArt, kMeter, kBar, kHudPages };
-    struct HudCorner { float x, y, u, v; uint32_t colour; };
+    enum HudPage { kArt, kMeter, kBar, kMenu, kHudPages };
+    // `in`: what of the page may show, so that the picture next to it does not.
+    struct HudCorner { float x, y, u, v; uint32_t colour; float in[4]; };
     void setHudPage(HudPage page, const Page& p);
     void setHudWhite(float u, float v) { whiteU_ = u; whiteV_ = v; }  // a white place in kArt
     void hudTriangles(HudPage page, const HudCorner* c, int count);
@@ -73,7 +74,7 @@ private:
     struct GlowVertex { float p[4]; uint8_t t[4], c[4]; };  // clip space; the product of t colours c
     struct PuffVertex { float p[4], uv[2], scroll[4]; uint8_t c[4]; };
     struct GlowPoint { float x, y, tex, colour, alpha; };
-    struct HudVertex { float x, y, u, v; uint8_t c[4]; };
+    struct HudVertex { float x, y, u, v, in[4]; uint8_t c[4]; };
     struct HudRun { HudPage page; int from; };
     unsigned compile(const char* vs, const char* fs);
     unsigned makeTexture(const Page& p, bool levels = true);

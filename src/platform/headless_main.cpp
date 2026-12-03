@@ -38,8 +38,10 @@ int main(int argc, char** argv) {
     Renderer r;
     if (!r.init(W, H)) { std::puts(r.error().c_str()); return 1; }
     Game g(r);
-    if (!g.open(argv[1]) || !g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
+    const char* savePath = std::getenv("RRV_SAVE");  // a save file to read and write, if any
+    if (!g.open(argv[1], savePath ? savePath : "") || !g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
     g.showStats = true;
+    if (!std::getenv("RRV_MENU")) g.skipMenus();
     const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
     const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
 
@@ -49,6 +51,7 @@ int main(int argc, char** argv) {
     std::FILE* pcm = pcmName ? std::fopen(pcmName, "wb") : nullptr;
     int16_t sound[1600];
     const int songs = std::getenv("RRV_SONG") ? std::atoi(std::getenv("RRV_SONG")) : 0;  // 15: none
+    if (songs) g.setSong(songs);
 
     std::vector<uint8_t> px(size_t(W) * H * 4);
     int shot = 0, maxTri = 0, maxDraws = 0, scrapes = 0, drifts = 0;
@@ -61,9 +64,26 @@ int main(int argc, char** argv) {
         Input in;
         in.accept = f == 60 && !std::getenv("RRV_MENU");
         in.camera = f > 0 && f <= cam;
-        in.song = f > 0 && f <= songs;
         in.drive = autopilot(g);
         if (slide && (f / 60 % 8) == 7) in.drive = {f / 480 % 2 ? 127 : -127, f % 60 < 20 ? 0 : 7, 0, 0};  // throws the car sideways now and then
+        // Keys at given frames: RRV_KEYS="600s,640d,700a"
+        for (const char* k = std::getenv("RRV_KEYS"); k && *k;) {
+            char* end;
+            const bool now = std::strtol(k, &end, 10) == f;
+            switch (now ? *end : 0) {
+                case 's': in.start = true; break;
+                case 'a': in.accept = true; break;
+                case 'b': in.back = true; break;
+                case 'c': in.camera = true; break;
+                case 'u': in.up = true; break;
+                case 'd': in.down = true; break;
+                case 'l': in.left = true; break;
+                case 'r': in.right = true; break;
+                default: break;
+            }
+            k = *end ? end + 1 : end;
+            while (*k == ',') ++k;
+        }
         g.update(in, Game::kStep);
         if (pcm) {
             while (g.audio().music.pump()) {}

@@ -105,10 +105,10 @@ Input readInput(unsigned& held, bool manual) {
     in.drive.shift = (down & SCE_CTRL_RTRIGGER ? 1 : 0) - (down & SCE_CTRL_LTRIGGER ? 1 : 0);
     in.gearbox = down & SCE_CTRL_RTRIGGER;
     in.accept = down & SCE_CTRL_CROSS;
+    in.back = down & SCE_CTRL_CIRCLE;
     in.start = down & SCE_CTRL_START;
     in.camera = down & SCE_CTRL_TRIANGLE;
     in.next = down & SCE_CTRL_SQUARE;
-    in.song = down & SCE_CTRL_CIRCLE;
     in.left = down & SCE_CTRL_LEFT;
     in.right = down & SCE_CTRL_RIGHT;
     in.up = down & SCE_CTRL_UP;
@@ -207,8 +207,11 @@ int main() {
     const std::string disc = findDisc();
     if (disc.empty()) fail("No disc image found.\nCopy your own disc image (.bin or .iso) to " DATA_DIR "/");
     static Game game(renderer);
-    if (!game.open(disc)) fail(disc + "\n" + game.error());
+    if (!game.open(disc, DATA_DIR "/save.dat")) fail(disc + "\n" + game.error());
     logf("started from %s", disc.c_str());
+#ifdef RRV_SELFTEST
+    game.skipMenus();
+#endif
     startSound(game.audio());
 
     unsigned held = ~0u;
@@ -221,6 +224,8 @@ int main() {
         in.right = frame <= 14 * 20 && frame % 20 == 0;
         in.down = in.right;
         in.accept = frame == 15 * 20;
+        in.start = frame == 2400 || frame == 3300;  // the pause menu, for 15 seconds
+        in.down |= frame == 2500;
         in.drive = autopilot(game);
         game.showStats = true;
 #endif
