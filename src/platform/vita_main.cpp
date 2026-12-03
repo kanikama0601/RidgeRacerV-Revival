@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -81,14 +82,13 @@ std::string findDisc() {
     return found;
 }
 
-float stick(uint8_t v) {
-    const float x = (float(v) - 127.5f) / 127.5f, a = std::fabs(x);
-    if (a < 0.18f) return 0;
-    const float k = std::min(1.f, (a - 0.18f) / 0.78f);
-    return (x < 0 ? -1 : 1) * k * (0.4f + 0.6f * k);  // finer around the centre
+// As the original reads its pad: nothing within 32 steps of the centre, then even.
+int stick(uint8_t v) {
+    const int x = int(v) - 128, a = std::min(std::abs(x), 127) - 32;
+    return a <= 0 ? 0 : (x < 0 ? -1 : 1) * a * 127 / 95;
 }
 
-Input readInput(unsigned& held) {
+Input readInput(unsigned& held, bool manual) {
     SceCtrlData p;
     std::memset(&p, 0, sizeof p);
     sceCtrlPeekBufferPositive(0, &p, 1);
@@ -96,10 +96,13 @@ Input readInput(unsigned& held) {
     held = now;
     Input in;
     in.drive.steer = stick(p.lx);
-    if (now & SCE_CTRL_LEFT) in.drive.steer = -1;
-    if (now & SCE_CTRL_RIGHT) in.drive.steer = 1;
-    in.drive.throttle = now & (SCE_CTRL_CROSS | SCE_CTRL_RTRIGGER) ? 1.f : 0.f;
-    in.drive.brake = now & (SCE_CTRL_SQUARE | SCE_CTRL_LTRIGGER) ? 1.f : 0.f;
+    if (now & SCE_CTRL_LEFT) in.drive.steer = -127;
+    if (now & SCE_CTRL_RIGHT) in.drive.steer = 127;
+    // With the manual gearbox the shoulder buttons shift instead.
+    in.drive.throttle = now & (manual ? SCE_CTRL_CROSS : SCE_CTRL_CROSS | SCE_CTRL_RTRIGGER) ? 7 : 0;
+    in.drive.brake = now & (manual ? SCE_CTRL_SQUARE : SCE_CTRL_SQUARE | SCE_CTRL_LTRIGGER) ? 7 : 0;
+    in.drive.shift = (down & SCE_CTRL_RTRIGGER ? 1 : 0) - (down & SCE_CTRL_LTRIGGER ? 1 : 0);
+    in.gearbox = down & SCE_CTRL_RTRIGGER;
     in.accept = down & SCE_CTRL_CROSS;
     in.start = down & SCE_CTRL_START;
     in.camera = down & SCE_CTRL_TRIANGLE;
@@ -112,16 +115,21 @@ Input readInput(unsigned& held) {
 }
 
 #ifdef RRV_SELFTEST
-// Logs the frame rate every 8 seconds of a drive without a driver.
-void selfTest(const Game& game, const Renderer& r, float seconds) {
+// Logs the frame rate and the processor time of a drive without a driver every 8 seconds.
+void selfTest(const Game& game, const Renderer& r, float seconds, SceUInt64 updated, SceUInt64 drawn) {
     static float last = 0;
     static int frames = 0;
+    static SceUInt64 update = 0, draw = 0;
     ++frames;
+    update += updated;
+    draw += drawn;
     if (seconds < last + 8) return;
-    logf("%.1f s: %.1f fps, %.0f km/h, %d draws, %d triangles, gl error %x", double(seconds), double(float(frames) / (seconds - last)),
-         double(game.vehicle().speed * 3.6f), r.stats.draws, r.stats.triangles, unsigned(glGetError()));
+    logf("%.1f s: %.1f fps, update %.2f ms, draw %.2f ms, %.0f km/h, %d draws, %d triangles, gl error %x", double(seconds),
+         double(float(frames) / (seconds - last)), double(update) / frames * 1e-3, double(draw) / frames * 1e-3,
+         double(game.vehicle().kmh()), r.stats.draws, r.stats.triangles, unsigned(glGetError()));
     last = seconds;
     frames = 0;
+    update = draw = 0;
 }
 #endif
 
@@ -167,7 +175,7 @@ int main() {
     unsigned held = ~0u;
     SceUInt64 last = sceKernelGetProcessTimeWide();
     for (;;) {
-        Input in = readInput(held);
+        Input in = readInput(held, game.manual());
 #ifdef RRV_SELFTEST
         static int frame = 0;
         ++frame;  // twice through the courses, and through the cars, then race
@@ -182,9 +190,12 @@ int main() {
         const SceUInt64 now = sceKernelGetProcessTimeWide();
         game.update(in, float(now - last) * 1e-6f);
         last = now;
+#ifdef RRV_SELFTEST
+        const SceUInt64 updated = sceKernelGetProcessTimeWide();
+#endif
         game.draw();
 #ifdef RRV_SELFTEST
-        selfTest(game, renderer, float(now) * 1e-6f);
+        selfTest(game, renderer, float(now) * 1e-6f, updated - now, sceKernelGetProcessTimeWide() - updated);
 #endif
         vglSwapBuffers(GL_FALSE);
     }

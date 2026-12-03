@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
         }
         maxTri = std::max(maxTri, r.stats.triangles);
         maxDraws = std::max(maxDraws, r.stats.draws);
-        scrapes += g.vehicle().scraping;
+        scrapes += g.vehicle().wallHit;
         drifts += g.vehicle().drifting;
         topSpeed = std::max(topSpeed, g.vehicle().speed);
         if (f / 60.f >= next) {

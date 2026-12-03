@@ -120,10 +120,11 @@ bool Car::load(Disc& files, int model, int variant) {
     const int base = 269 + model * 10;
     std::vector<uint8_t> geo, skin, paint, rims;
     if (!files.load(base, geo) || !files.load(base + 1 + variant, skin) || !files.load(base + 4 + variant, paint) || !files.load(base + 7 + variant, rims) || geo.size() < 32) return false;
-    const size_t info = u32(&geo[4]), bodySec = u32(&geo[8]), wheelSec = u32(&geo[20]);
-    if (info + 0x70 > geo.size()) return false;
+    const size_t measures = u32(&geo[4]), bodySec = u32(&geo[8]), wheelSec = u32(&geo[20]);
+    if (measures + 0x70 > geo.size()) return false;
+    info.assign(&geo[measures], &geo[measures] + 0x70);
     for (int i = 0; i < 4; ++i) {
-        const uint8_t* p = &geo[info + 0x20 + i * 16];
+        const uint8_t* p = &geo[measures + 0x20 + i * 16];
         wheelPos[i] = {f32(p), -f32(p + 4), -f32(p + 8)};
     }
 

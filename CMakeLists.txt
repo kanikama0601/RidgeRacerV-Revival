@@ -11,14 +11,16 @@ endif()
 
 add_library(rrv STATIC
   src/data/car.cpp src/data/course.cpp src/data/disc.cpp src/data/gsmem.cpp src/data/lzss.cpp
-  src/data/mesh.cpp src/data/track.cpp
-  src/game/game.cpp src/game/vehicle.cpp src/render/renderer.cpp)
+  src/data/mesh.cpp src/data/road.cpp
+  src/game/carspec.cpp src/game/game.cpp src/game/vehicle.cpp src/render/renderer.cpp)
 target_include_directories(rrv PUBLIC src)
 target_compile_options(rrv PRIVATE -Wall -Wextra)
 
 if(VITA)
   include("${VITASDK}/share/vita.cmake" REQUIRED)
   target_compile_options(rrv PUBLIC -O3 -mcpu=cortex-a9 -mfpu=neon -ffast-math -fno-rtti)
+  # The car's calculations follow the original's order, which fast math would change.
+  set_source_files_properties(src/game/vehicle.cpp src/data/road.cpp PROPERTIES COMPILE_OPTIONS -fno-fast-math)
   target_include_directories(rrv PUBLIC src/platform/shark)
   add_executable(rrv_vita src/platform/vita_main.cpp src/platform/shark/shark.cpp)
   target_link_libraries(rrv_vita rrv vitaGL mathneon SceShaccCgExt taihen_stub

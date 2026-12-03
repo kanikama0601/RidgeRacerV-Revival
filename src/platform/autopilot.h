@@ -1,23 +1,24 @@
 #pragma once
+#include <algorithm>
+
 #include "game/game.h"
 
 namespace rrv {
 
-// Follows the driving line: aims at a point ahead, lifts for corners.
+// Drives without a driver, for tests: aims ahead along the centre line and slows for bends.
 inline Controls autopilot(const Game& g) {
     const Vehicle& v = g.vehicle();
-    const Track& t = g.track();
-    const int n = int(t.points.size());
-    const auto& aim = t.points[size_t((v.where.index + 6 + int(v.speed * 0.28f)) % n)];
-    const Vec3 d = aim.pos - v.pos;
-    const float e = wrapPi(std::atan2(d.x, -d.z) - v.heading);
-    const auto &a = t.points[size_t(v.where.index)], &far = t.points[size_t((v.where.index + 10 + int(v.speed * 0.8f)) % n)];
-    const float bend = std::fabs(wrapPi(std::atan2(far.fwd.x, -far.fwd.z) - std::atan2(a.fwd.x, -a.fwd.z)));
-    const float want = clampf(70 - bend * 30, 20, 70);
+    const Road& r = g.road();
+    const float e = angleBetween(v.headingAhead(r, -4 - int(v.speed * 0.22f), 0), wrapOnce(v.rot.y + kHalfPi));
+    const auto& here = r.points[size_t(v.point)];
+    float bend = 0;
+    for (int k = 4; k < 8 + int(v.speed); k += 4)
+        bend = std::max(bend, std::fabs(angleBetween(r.points[size_t(r.wrap(v.point - k))].heading, here.heading)));
+    const float want = clampf(75 - bend * 32, 22, 75);
     Controls c;
-    c.steer = clampf(e * 3.2f, -1, 1);
-    c.throttle = v.speed < want ? 1.f : 0.f;
-    c.brake = v.speed > want + 6 ? 0.8f : 0.f;
+    c.steer = int(clampf(-e * 2.5f, -1, 1) * 127);
+    c.throttle = v.speed < want ? 7 : 0;
+    c.brake = v.speed > want + 5 ? 5 : 0;
     return c;
 }
 

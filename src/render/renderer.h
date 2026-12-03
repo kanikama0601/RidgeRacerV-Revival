@@ -15,8 +15,9 @@ struct Camera {
 
 struct CarPose {
     Mat4 world;       // car space to world
-    float steer = 0;  // front wheels, radians
-    float roll = 0;   // wheel rotation, radians
+    float steer = 0;  // front wheels, radians, right positive
+    float spin[4] = {};  // wheel rotation, radians
+    float lift[4] = {};  // wheels against the body, metres up
     bool braking = false;
 };
 

@@ -303,10 +303,10 @@ void Renderer::drawCar(const CarPose& pose) {
     drawPart(body_, pose.world, bodyTex_);
     for (int i = 0; i < 4; ++i) {
         const float s = i < 2 ? pose.steer : 0;
-        const float cs = std::cos(s), sn = std::sin(s), cr = std::cos(pose.roll), sr = std::sin(pose.roll);
+        const float cs = std::cos(s), sn = std::sin(s), cr = std::cos(pose.spin[i]), sr = std::sin(pose.spin[i]);
         // Turn about y, then roll about the axle.
         const Vec3 x{cs, 0, sn}, z{-sn, 0, cs};
-        const Mat4 turn = basis(x, {0, 1, 0}, z, wheelPos_[i]);
+        const Mat4 turn = basis(x, {0, 1, 0}, z, wheelPos_[i] + Vec3{0, pose.lift[i], 0});
         const Mat4 roll = basis({1, 0, 0}, {0, cr, -sr}, {0, sr, cr}, {});
         drawPart(wheel_[i], pose.world * turn * roll, wheelTex_, true);
         if (pose.braking) drawPart(disc_[i], pose.world * turn * roll, wheelTex_);

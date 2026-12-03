@@ -5,15 +5,21 @@
 
 namespace rrv {
 namespace {
-// Geometry file and driving-line file of each course, matched by section count.
+// Geometry file and line bundle of each course, matched by section count.
 struct CourseInfo { const char* name; int geometry, line; };
 const CourseInfo kCourses[] = {
-    {"COURSE 1", 41, 246}, {"COURSE 2", 44, 247}, {"COURSE 3", 47, 248}, {"COURSE 4", 50, 249},
-    {"COURSE 5", 55, 250}, {"COURSE 6", 57, 251}, {"OVAL", 60, 252},
+    {"COURSE 1", 41, 253}, {"COURSE 2", 44, 254}, {"COURSE 3", 47, 255}, {"COURSE 4", 50, 256},
+    {"COURSE 5", 55, 257}, {"COURSE 6", 57, 258}, {"OVAL", 60, 259},
 };
 constexpr int kCourseCount = int(sizeof kCourses / sizeof kCourses[0]);
-constexpr int kCarCount = 16;  // the last two models are not ordinary cars
+// Six machines in three grades, then four special cars. The disc has two more
+// models, which are not ordinary cars.
+constexpr int kCarCount = 22;
 constexpr int kLaps = 3;
+constexpr float kRest = 1;  // seconds for a car to settle on its springs
+
+int modelOf(int car) { return car < 18 ? car / 3 * 2 + (car % 3 ? 1 : 0) : car - 6; }
+int specOf(int car) { return 216 + car; }
 
 std::string clock(float t) {
     char b[32];
@@ -34,7 +40,7 @@ bool Game::select(int course, int car, int variant) {
     std::vector<uint8_t> buf;
     if (course != courseId_) {
         course_ = Course{};
-        if (!disc_.load(kCourses[course].line, buf) || !track_.load(buf) || !disc_.load(kCourses[course].geometry, buf) || !course_.load(buf)) {
+        if (!disc_.load(kCourses[course].line, buf) || !road_.load(buf, course) || !disc_.load(kCourses[course].geometry, buf) || !course_.load(buf)) {
             error_ = std::string("cannot load ") + kCourses[course].name;
             return false;
         }
@@ -46,66 +52,65 @@ bool Game::select(int course, int car, int variant) {
         mark_.assign(course_.blocks.size(), 0);
         courseId_ = course;
     }
-    if (car != carId_ || variant != variant_) {
+    const int model = modelOf(car);
+    if (model != model_ || variant != variant_) {
         car_ = Car{};
-        if (!car_.load(disc_, car, variant)) { error_ = "cannot load car"; return false; }
+        if (!car_.load(disc_, model, variant)) { error_ = "cannot load car"; return false; }
         r_.setCar(car_);
-        carId_ = car;
+        model_ = model;
         variant_ = variant;
+    }
+    if (car != carId_) {
+        if (!disc_.load(specOf(car), buf) || !spec_.load(buf)) { error_ = "cannot load car data"; return false; }
+        carId_ = car;
     }
     resetRace();
     state_ = Menu;
     return true;
 }
 
-// Gradient of the road in the direction the car is moving.
-float Game::slopeAhead() const {
-    const Vec3 u = v_.where.up;
-    return -(u.x * std::sin(v_.travel) - u.z * std::cos(v_.travel)) / u.y;
-}
-
 void Game::resetRace() {
-    v_.place(track_, int(track_.points.size()) - 6, -3);
-    camHeading_ = v_.heading;
-    camY_ = v_.pos.y;
-    camSlope_ = slopeAhead();
+    v_.setup(spec_, car_.info.data(), model_);
+    v_.engine.manual = manual_;
+    v_.start(road_, 0);
+    for (float t = 0; t < kRest; t += kStep) v_.step(road_, {}, Vehicle::Grid);
+    view_ = {v_.rot.x, v_.rot.y, 0};
+    follow();
     lap_ = 0;
     time_ = last_ = best_ = total_ = 0;
-    prevDist_ = v_.where.dist;
-    progress_ = v_.where.dist - track_.length;  // just short of the line
     countdown_ = 3;
+    shift_ = 0;
+    go_ = false;
+}
+
+// The original's chase view: it turns after the car by a fixed share each frame, and
+// comes closer rather than pass through a wall.
+void Game::follow() {
+    view_.x = wrapOnce(view_.x + angleBetween(v_.rot.x, view_.x) * 0.125f);
+    view_.y = wrapOnce(view_.y + angleBetween(v_.rot.y, view_.y) * 0.166f);
+    constexpr float kBehind = 2.7f;
+    const Vec3 eye = v_.pos + bodyToWorld(view_) * Vec3{0, -1.2f, v_.tail - kBehind - 0.3f};
+    const Road::Wall w = road_.wall(eye, v_.point, v_.place.lateral >= 0);
+    reach_ = w.hit ? w.depth * 1.4f + kBehind : kBehind;
 }
 
 void Game::step(const Controls& c) {
     orbit_ += kStep * 0.4f;
     if (state_ == Countdown) {
+        v_.step(road_, c, Vehicle::Grid);
         countdown_ -= kStep;
-        if (countdown_ <= 0) state_ = Race;
+        if (countdown_ <= 0) { state_ = Race; go_ = true; }
+        follow();
         return;
     }
     if (state_ != Race && state_ != Finished) return;
-    Controls in = c;
-    if (state_ == Finished) in = {0, 0, 0.6f};
-    v_.step(track_, in, kStep);
-
-    // The camera trails the nose, which is what shows off a drift.
-    camHeading_ = wrapPi(camHeading_ + wrapPi(v_.heading - camHeading_) * std::min(1.f, 5.5f * kStep));
-
-    // Height and pitch follow the road through a soft spring that already knows the climb.
-    const float slope = slopeAhead();
-    camSlope_ += (slope - camSlope_) * 8 * kStep;
-    camY_ += slope * v_.speed * kStep;
-    camY_ += (v_.pos.y - camY_) * 10 * kStep;
-
-    float d = v_.where.dist - prevDist_;
-    prevDist_ = v_.where.dist;
-    if (d > track_.length / 2) d -= track_.length;
-    if (d < -track_.length / 2) d += track_.length;
-    progress_ += d;
+    v_.step(road_, state_ == Finished ? v_.coast(road_) : c, go_ ? Vehicle::Go : Vehicle::Racing);
+    go_ = false;
+    follow();
     if (state_ != Race) return;
     time_ += kStep;
     total_ += kStep;
-    if (progress_ >= float(lap_) * track_.length) {
+    if (v_.metres >= float(lap_) * float(road_.lengthCm) * 0.01f) {
         if (lap_ > 0) {
             last_ = time_;
             if (best_ <= 0 || last_ < best_) best_ = last_;
@@ -118,11 +123,12 @@ void Game::step(const Controls& c) {
 
 void Game::update(const Input& in, float seconds) {
     if (seconds > 0) fps_ += (1 / seconds - fps_) * 0.05f;
-    if (in.camera) cam_ = (cam_ + 1) % 3;
+    if (in.camera) cam_ ^= 1;
     if (state_ == Menu) {
         int c = courseId_ + (in.right ? 1 : 0) - (in.left ? 1 : 0), k = carId_ + (in.down ? 1 : 0) - (in.up ? 1 : 0);
-        const int v = in.next ? (variant_ + 1) % Car::kVariants : k != carId_ ? 0 : variant_;
+        const int v = in.next ? (variant_ + 1) % Car::kVariants : variant_;
         if (c != courseId_ || k != carId_ || v != variant_) select(c, k, v);
+        if (in.gearbox) v_.engine.manual = manual_ = !manual_;
         if (in.accept || in.start) state_ = Countdown;
     } else if (state_ == Paused) {
         if (in.start) state_ = resume_;
@@ -134,38 +140,34 @@ void Game::update(const Input& in, float seconds) {
         state_ = Paused;
     }
     // The simulation always runs at 60 Hz; a late frame catches up, within reason.
+    if (in.drive.shift) shift_ = in.drive.shift;
     acc_ = std::min(acc_ + seconds, 4 * kStep);
     while (acc_ >= kStep * 0.5f) {
-        step(in.drive);
+        Controls c = in.drive;
+        c.shift = shift_;
+        shift_ = 0;
+        step(c);
         acc_ -= kStep;
     }
 }
 
 Camera Game::camera() const {
     Camera c;
+    const Vec3 ahead{0, 0, 1};
     if (state_ == Menu) {
-        const Vec3 mid = v_.pos + Vec3{std::sin(v_.heading), 0, -std::cos(v_.heading)} * 1.3f;
+        const Vec3 mid = toView(v_.pos + v_.toWorld * Vec3{0, 0.3f, 0});
         c.eye = mid + Vec3{std::sin(orbit_) * 5.2f, 1.5f, std::cos(orbit_) * 5.2f};
         c.at = mid + Vec3{0, 0.55f, 0};
         c.fovY = 0.7f;
         return c;
     }
-    const float h = cam_ == 0 ? camHeading_ : v_.heading;
-    const Vec3 f{std::sin(h), 0, -std::cos(h)};
-    const float along = std::cos(wrapPi(h - v_.travel));
-    const Vec3 slope = norm(f + Vec3{0, camSlope_ * along, 0});
-    const Vec3 base{v_.pos.x, camY_, v_.pos.z};
-    c.fovY = 0.82f + 0.12f * clampf(v_.speed / 67, 0, 1);
-    if (cam_ == 0) {
-        c.eye = base - slope * 4.1f + Vec3{0, 1.85f, 0};
-        c.at = base + slope * 6.5f + Vec3{0, 0.75f, 0};
-    } else if (cam_ == 1) {  // bonnet
-        c.eye = base + slope * 1.7f + Vec3{0, 1.0f, 0};
-        c.at = c.eye + slope * 10.f - Vec3{0, 0.4f, 0};
-    } else {  // bumper
-        c.eye = base + slope * 3.6f + Vec3{0, 0.45f, 0};
-        c.at = c.eye + slope * 10.f;
-    }
+    // The original projects 448 half-height lines at 530 units: 49 degrees.
+    c.fovY = 2 * std::atan(112 / (530 * 0.46f));
+    const Mat3 m = cam_ ? v_.toWorld : bodyToWorld(view_);
+    const Vec3 eye = v_.pos + (cam_ ? m * Vec3{0, 0, v_.nose - 1} + Vec3{0, -0.35f, 0} : m * Vec3{0, -1.2f, v_.tail - reach_});
+    c.eye = toView(eye);
+    c.at = toView(eye + m * ahead * 10);
+    c.up = toView(m * Vec3{0, -1, 0});
     return c;
 }
 
@@ -175,8 +177,7 @@ void Game::visibleBlocks() {
     blocks_.clear();
     std::fill(mark_.begin(), mark_.end(), uint8_t(0));
     const Camera c = camera();
-    const Track::Where w = track_.locate(c.eye, v_.where.index);
-    const int section = course_.sectionOf(w.index, int(track_.points.size()));
+    const int section = course_.sectionOf(road_.find(toView(c.eye), v_.point), int(road_.points.size()));
     const Vec3 d = c.at - c.eye;
     const int octant = int(std::floor(std::atan2(d.x, -d.z) / (kPi / 4) + 0.5f));
     for (int k = -1; k <= 1; ++k)
@@ -190,16 +191,14 @@ void Game::draw() {
     r_.drawCourse(blocks_);
     if (cam_ == 0 || state_ == Menu) {
         CarPose p;
-        const Vec3 up = v_.where.up;
-        const Vec3 f0{std::sin(v_.heading), 0, -std::cos(v_.heading)};
-        const Vec3 f = norm(f0 - up * dot(f0, up)), x = cross(f, up);
-        // Lean into the suspension a little.
-        const float lean = clampf(v_.yawRate * v_.speed * 0.0012f, -0.05f, 0.05f);
-        const Vec3 u = norm(up - x * lean);
-        p.world = basis(norm(cross(f, u)), u, f * -1.f, v_.pos + up * 0.31f);
-        p.steer = v_.steer * 0.4f;
-        p.roll = v_.roll;
-        p.braking = v_.braking;
+        const Mat3& m = v_.toWorld;
+        p.world = basis(toView(m.x), toView(m.y) * -1, toView(m.z) * -1, toView(v_.pos - m * v_.centre));
+        p.steer = -v_.frontAngle;
+        for (int i = 0; i < 4; ++i) {
+            p.spin[i] = v_.wheel[i].spin;
+            p.lift[i] = v_.wheelLift(i);
+        }
+        p.braking = v_.engine.brake > 0 && v_.speed > 5;
         r_.drawCar(p);
     }
     r_.beginHud();
@@ -214,18 +213,18 @@ void Game::hud() {
     if (state_ == Menu) {
         r_.rect(0, H - 92 * s, W, 92 * s, dim);
         r_.text(30 * s, 24 * s, 5 * s, "RIDGE RACER V REVIVAL", white);
-        std::snprintf(b, sizeof b, "< %s >  %.1f KM", kCourses[courseId_].name, double(track_.length / 1000));
+        std::snprintf(b, sizeof b, "< %s >  %.1f KM", kCourses[courseId_].name, double(road_.lengthCm) * 1e-5);
         r_.text(30 * s, H - 78 * s, 4 * s, b, amber);
-        std::snprintf(b, sizeof b, "CAR %d/%d  TYPE %d   X: START", carId_ + 1, kCarCount, variant_ + 1);
+        std::snprintf(b, sizeof b, "CAR %d/%d  GRADE %d  TYPE %d  %s", carId_ + 1, kCarCount, carId_ < 18 ? carId_ % 3 + 1 : 1, variant_ + 1, manual_ ? "MT" : "AT");
         r_.text(30 * s, H - 38 * s, 3 * s, b, white);
     } else {
-        std::snprintf(b, sizeof b, "%3d", int(v_.speed * 3.6f + 0.5f));
+        std::snprintf(b, sizeof b, "%3d", int(v_.kmh()));
         r_.text(W - 206 * s, H - 84 * s, 8 * s, b, white);
         r_.text(W - 56 * s, H - 34 * s, 2 * s, "KM/H", white);
-        std::snprintf(b, sizeof b, "%d", v_.gear);
+        std::snprintf(b, sizeof b, "%d", v_.engine.gear + 1);
         r_.text(W - 252 * s, H - 68 * s, 6 * s, b, amber);
         r_.rect(W - 252 * s, H - 20 * s, 220 * s, 8 * s, dim);
-        r_.rect(W - 252 * s, H - 20 * s, 220 * s * clampf(v_.rpm / 8500, 0, 1), 8 * s, v_.rpm > 7600 ? 0xff3020ff : amber);
+        r_.rect(W - 252 * s, H - 20 * s, 220 * s * clampf(v_.engine.rpm / spec_.maxRpm, 0, 1), 8 * s, v_.engine.rpm > v_.spec.shiftUp[v_.engine.gear] ? 0xff3020ff : amber);
         std::snprintf(b, sizeof b, "LAP %d/%d", std::max(1, lap_), kLaps);
         r_.text(24 * s, 20 * s, 4 * s, b, white);
         r_.text(W - 200 * s, 20 * s, 4 * s, clock(time_), white);

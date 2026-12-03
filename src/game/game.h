@@ -5,7 +5,7 @@
 #include "data/car.h"
 #include "data/course.h"
 #include "data/disc.h"
-#include "data/track.h"
+#include "data/road.h"
 #include "game/vehicle.h"
 #include "render/renderer.h"
 
@@ -14,7 +14,7 @@ namespace rrv {
 struct Input {
     Controls drive;
     // Pressed this frame:
-    bool accept = false, start = false, camera = false, next = false, left = false, right = false, up = false, down = false;
+    bool accept = false, start = false, camera = false, next = false, gearbox = false, left = false, right = false, up = false, down = false;
 };
 
 class Game {
@@ -29,32 +29,36 @@ public:
 
     Camera camera() const;
     const Vehicle& vehicle() const { return v_; }
-    const Track& track() const { return track_; }
+    const Road& road() const { return road_; }
     int lap() const { return lap_; }
     float lastLap() const { return last_; }
     bool racing() const { return state_ == Race; }
+    bool manual() const { return manual_; }
     bool showStats = false;
-    static constexpr float kStep = 1.f / 60;
+    static constexpr float kStep = Vehicle::kDt;
 
 private:
     enum State { Menu, Countdown, Race, Finished, Paused };
     void step(const Controls& c);
     void resetRace();
-    float slopeAhead() const;
+    void follow();
     void visibleBlocks();
     void hud();
 
     Renderer& r_;
     Disc disc_;
     Course course_;
-    Track track_;
+    Road road_;
     Car car_;
+    CarSpec spec_;
     Vehicle v_;
     std::string error_;
     State state_ = Menu, resume_ = Race;
-    int courseId_ = -1, carId_ = -1, variant_ = 0, lap_ = 0, cam_ = 0;
-    float acc_ = 0, time_ = 0, last_ = 0, best_ = 0, total_ = 0, countdown_ = 0, camHeading_ = 0, camY_ = 0, camSlope_ = 0, orbit_ = 0;
-    float progress_ = 0, prevDist_ = 0, fps_ = 60;
+    int courseId_ = -1, carId_ = -1, model_ = -1, variant_ = 0, lap_ = 0, cam_ = 0, shift_ = 0;
+    bool manual_ = false, go_ = false;
+    float acc_ = 0, time_ = 0, last_ = 0, best_ = 0, total_ = 0, countdown_ = 0, orbit_ = 0, fps_ = 60;
+    Vec3 view_;       // the following camera's pitch and yaw, on the disc's axes
+    float reach_ = 0; // how far it stays behind the car
     std::vector<uint16_t> blocks_;
     std::vector<uint8_t> mark_;
 };
