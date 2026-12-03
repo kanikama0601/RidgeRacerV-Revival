@@ -10,6 +10,7 @@
 #include "data/road.h"
 #include "game/carsound.h"
 #include "game/effects.h"
+#include "game/hud.h"
 #include "game/replay.h"
 #include "game/vehicle.h"
 #include "render/renderer.h"
@@ -24,7 +25,7 @@ struct Input {
 
 class Game {
 public:
-    explicit Game(Renderer& r) : r_(r) {}
+    explicit Game(Renderer& r) : r_(r), display_(r) {}
     bool open(const std::string& discPath);
     const std::string& error() const { return error_; }
 
@@ -61,8 +62,17 @@ private:
     void lamps();
     void visibleBlocks();
     void hud();
+    void raceHud();
+    void clockSectors();
+    int recordClass() const { return carId_ < 18 ? carId_ % 3 : 2; }
 
     Renderer& r_;
+    Hud display_;
+    int records_[3][7] = {}, fastest_[3][7][3] = {};  // since the game was started
+    bool recordsRead_ = false;
+    int lapMs_[3] = {-1, -1, -1}, sectorMs_[3] = {}, sectorAt_ = 0, sectorFrom_ = 0;
+    Hud::Sector sector_;
+    int sectorFrame_ = -1, wrongFrame_ = -1, pauseFrame_ = 0, chosen_ = 0, chosenFor_ = 0, replayFrame_ = 0;
     Disc disc_;
     Audio audio_;
     CarSound sound_;

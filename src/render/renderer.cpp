@@ -57,9 +57,23 @@ const char* kGlowVs = WORLD_VS("uniform float uFrame;", R"(
     vCol = vec4(on, on, on, 1.0);
 )");
 const char* kHudVs = GLSL R"(
-attribute vec2 aPos; attribute vec4 aCol; uniform vec2 uScreen; varying vec4 vCol;
-void main() { gl_Position = vec4(aPos.x * uScreen.x - 1.0, 1.0 - aPos.y * uScreen.y, 0.0, 1.0); vCol = aCol; })";
-const char* kHudFs = GLSL "varying vec4 vCol; void main() { gl_FragColor = vCol; }";
+attribute vec2 aPos; attribute vec2 aUv; attribute vec4 aCol; uniform vec2 uScreen; varying vec2 vUv; varying vec4 vCol;
+void main() {
+    gl_Position = vec4(aPos.x * uScreen.x - 1.0, 1.0 - aPos.y * uScreen.y, 0.0, 1.0);
+    vUv = aUv;
+    vCol = aCol * 1.99203;
+})";
+const char* kHudFs = GLSL R"(
+uniform sampler2D uTex; varying vec2 vUv; varying vec4 vCol;
+void main() { gl_FragColor = texture2D(uTex, vUv) * vec4(vCol.rgb * vCol.a, vCol.a); })";
+// A rev counter's bar: each place has the number from which it is lit as its alpha.
+const char* kBarFs = GLSL R"(
+uniform sampler2D uTex; uniform float uMost; varying vec2 vUv; varying vec4 vCol;
+void main() {
+    vec4 t = texture2D(uTex, vUv);
+    if (t.a * 255.0 > uMost + 0.5) discard;
+    gl_FragColor = vec4(t.rgb * vCol.rgb, 0.0);
+})";
 
 const char* kPointVs = GLSL R"(
 attribute vec4 aPos; attribute vec4 aUv; attribute vec4 aCol; varying vec4 vPart; varying vec4 vCol;
@@ -157,12 +171,10 @@ unsigned Renderer::compile(const char* vs, const char* fs) {
         glAttachShader(p, s);
     }
     glBindAttribLocation(p, aPos, "aPos");
-    if (vs == kHudVs) {
-        glBindAttribLocation(p, aUv, "aCol");
-    } else if (vs != kShadowVs) {
+    if (vs != kShadowVs) {
         glBindAttribLocation(p, aUv, "aUv");
         glBindAttribLocation(p, aCol, "aCol");
-        if (vs != kPointVs) glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
+        if (vs != kPointVs && vs != kHudVs) glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
         if (vs == kMirrorVs) {
             glBindAttribLocation(p, aMirror, "aMirror");
             glBindAttribLocation(p, aFrom, "aFrom");
@@ -207,6 +219,14 @@ bool Renderer::init(int width, int height) {
     hud_ = compile(kHudVs, kHudFs);
     if (!hud_) return false;
     uScreen_ = glGetUniformLocation(hud_, "uScreen");
+    glUseProgram(hud_);
+    glUniform1i(glGetUniformLocation(hud_, "uTex"), 0);
+    bar_ = compile(kHudVs, kBarFs);
+    if (!bar_) return false;
+    uBarScreen_ = glGetUniformLocation(bar_, "uScreen");
+    uMost_ = glGetUniformLocation(bar_, "uMost");
+    glUseProgram(bar_);
+    glUniform1i(glGetUniformLocation(bar_, "uTex"), 0);
     shadow_ = compile(kShadowVs, kShadowFs);
     if (!shadow_) return false;
     uShadowMvp_ = glGetUniformLocation(shadow_, "uMvp");
@@ -808,15 +828,39 @@ void Renderer::endEffects() {
     glDisable(GL_BLEND);
 }
 
-void Renderer::beginHud() { hudVerts_.clear(); }
+void Renderer::setHudPage(HudPage page, const Page& p) {
+    if (hudTex_[page]) glDeleteTextures(1, &hudTex_[page]);
+    hudTex_[page] = makeTexture(p, false);
+    if (page != kBar) return;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+}
+
+void Renderer::beginHud() {
+    hudVerts_.clear();
+    hudRuns_.clear();
+}
+
+void Renderer::hudTriangles(HudPage page, const HudCorner* c, int count) {
+    if (hudRuns_.empty() || hudRuns_.back().page != page) hudRuns_.push_back({page, int(hudVerts_.size())});
+    for (int i = 0; i < count; ++i, ++c)
+        hudVerts_.push_back({c->x, c->y, c->u, c->v, {uint8_t(c->colour >> 24), uint8_t(c->colour >> 16), uint8_t(c->colour >> 8), uint8_t(c->colour)}});
+}
+
+void Renderer::hudFan(const Vec3* at, const uint32_t* colours, int count) {
+    for (int i = 2; i < count; ++i) {
+        HudCorner c[3];
+        int k = 0;
+        for (int j : {0, i - 1, i}) c[k++] = {at[j].x, at[j].y, whiteU_, whiteV_, colours[j]};
+        hudTriangles(kArt, c, 3);
+    }
+}
 
 void Renderer::rect(float x, float y, float w, float h, uint32_t c) {
-    const HudVertex v[4] = {{x, y, {}}, {x + w, y, {}}, {x, y + h, {}}, {x + w, y + h, {}}};
-    for (int i : {0, 1, 2, 2, 1, 3}) {
-        HudVertex q = v[i];
-        q.c[0] = uint8_t(c >> 24); q.c[1] = uint8_t(c >> 16); q.c[2] = uint8_t(c >> 8); q.c[3] = uint8_t(c);
-        hudVerts_.push_back(q);
-    }
+    const Vec3 at[4] = {{x, y, 0}, {x + w, y, 0}, {x + w, y + h, 0}, {x, y + h, 0}};
+    c = ((c >> 1) & 0x7f7f7f7f) + (c & 0x01010101);  // 0xff = 1.0 here
+    const uint32_t colours[4] = {c, c, c, c};
+    hudFan(at, colours, 4);
 }
 
 void Renderer::text(float x, float y, float px, const std::string& s, uint32_t c) {
@@ -839,20 +883,28 @@ void Renderer::text(float x, float y, float px, const std::string& s, uint32_t c
 
 void Renderer::endHud() {
     if (hudVerts_.empty()) return;
-    glUseProgram(hud_);
-    glUniform2f(uScreen_, 2.f / w_, 2.f / h_);
+    if (!hudTex_[kArt]) setHudPage(kArt, {1, 1, false, {0xffffffffu}});
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glDisableVertexAttribArray(aCol);
     glDisableVertexAttribArray(aSide);
     glEnableVertexAttribArray(aPos);
     glEnableVertexAttribArray(aUv);
+    glEnableVertexAttribArray(aCol);
     glVertexAttribPointer(aPos, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex), &hudVerts_[0].x);
-    glVertexAttribPointer(aUv, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(HudVertex), hudVerts_[0].c);
-    glDrawArrays(GL_TRIANGLES, 0, GLsizei(hudVerts_.size()));
-    ++stats.draws;
+    glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex), &hudVerts_[0].u);
+    glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(HudVertex), hudVerts_[0].c);
+    for (size_t i = 0; i < hudRuns_.size(); ++i) {
+        const HudRun& r = hudRuns_[i];
+        const int to = i + 1 < hudRuns_.size() ? hudRuns_[i + 1].from : int(hudVerts_.size());
+        glUseProgram(r.page == kBar ? bar_ : hud_);
+        glUniform2f(r.page == kBar ? uBarScreen_ : uScreen_, 2.f / float(w_), 2.f / float(h_));
+        if (r.page == kBar) glUniform1f(uMost_, barMost_);
+        glBlendFunc(GL_ONE, r.page == kBar ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+        glBindTexture(GL_TEXTURE_2D, hudTex_[r.page]);
+        glDrawArrays(GL_TRIANGLES, r.from, to - r.from);
+        ++stats.draws;
+    }
     glDisable(GL_BLEND);
 }
 

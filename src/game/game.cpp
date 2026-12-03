@@ -87,6 +87,13 @@ bool Game::select(int course, int car, int variant) {
         for (Page* p : {&ambience_.sky, &ambience_.scenery[0], &ambience_.scenery[1], &ambience_.scenery[2], &course_.mirrorTex}) std::vector<uint32_t>().swap(p->px);
         mark_.assign(course_.blocks.size(), 0);
         sound_.loadCourse(disc_, course);
+        // Without its pictures the plain display does.
+        if (display_.loadCourse(disc_, course) && !recordsRead_) {
+            const HudArt& a = display_.art();
+            std::copy(&a.record[0][0], &a.record[0][0] + 21, &records_[0][0]);
+            std::copy(&a.sector[0][0][0], &a.sector[0][0][0] + 63, &fastest_[0][0][0]);
+            recordsRead_ = true;
+        }
         courseId_ = course;
     }
     const int model = modelOf(car);
@@ -101,6 +108,7 @@ bool Game::select(int course, int car, int variant) {
         if (!disc_.load(specOf(car), buf) || !spec_.load(buf)) { error_ = "cannot load car data"; return false; }
         // Without its sounds the game can still be played.
         sound_.loadCar(disc_, car);
+        display_.loadMeter(disc_, car);
         carId_ = car;
     }
     toMenu();
@@ -127,6 +135,23 @@ void Game::resetRace() {
     finished_ = 0;
     replayAt_ = 0;
     sound_.reset(audio_.voices);
+    std::fill(lapMs_, lapMs_ + 3, -1);
+    sectorAt_ = sectorFrom_ = replayFrame_ = 0;
+    sectorFrame_ = wrongFrame_ = -1;
+}
+
+// Two places divide each lap in three.
+void Game::clockSectors() {
+    static const int kPoints[kCourseCount][2] = {{765, 160}, {1469, 548}, {915, 422}, {856, 251}, {1445, 422}, {2174, 1174}, {829, 450}};
+    if (lap_ < 1 || sectorAt_ > 1) return;
+    const int n = int(road_.points.size()), past = kPoints[courseId_][sectorAt_] - v_.point;  // numbers fall on the way
+    if (past < 0 || past > n / 8 || v_.alongRoad) return;
+    const int now = int(time_ * 1000 + 0.5f);
+    sectorMs_[sectorAt_] = now - sectorFrom_;
+    sector_ = {sectorAt_ + 1, now - sectorFrom_, fastest_[recordClass()][courseId_][sectorAt_]};
+    sectorFrom_ = now;
+    sectorFrame_ = 0;
+    ++sectorAt_;
 }
 
 void Game::toMenu() {
@@ -224,6 +249,7 @@ void Game::step(const Controls& given) {
         ++replayAt_;
     }
     if (state_ == Countdown) {
+        if (replay_) ++replayFrame_;
         v_.step(road_, c, Vehicle::Grid);
         countdown_ -= kStep;
         if (countdown_ <= 0) {
@@ -236,7 +262,12 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
+    if (state_ == Paused) { ++pauseFrame_; ++chosenFor_; }
     if (state_ != Race && state_ != Finished) return;
+    if (replay_) ++replayFrame_;
+    if (sectorFrame_ >= 0 && ++sectorFrame_ >= Hud::kSectorFrames) sectorFrame_ = -1;
+    if (wrongFrame_ >= 0 && ++wrongFrame_ >= Hud::kWrongWayFrames) wrongFrame_ = -1;
+    if (wrongFrame_ < 0 && state_ == Race && v_.alongRoad && v_.speed > 5) wrongFrame_ = 0;
     v_.step(road_, c, go_ ? Vehicle::Go : Vehicle::Racing);
     go_ = false;
     follow();
@@ -254,9 +285,23 @@ void Game::step(const Controls& given) {
     if (state_ != Race) return;
     time_ += kStep;
     total_ += kStep;
+    clockSectors();
     if (v_.metres >= float(lap_) * float(road_.lengthCm) * 0.01f) {
         if (lap_ > 0) {
             last_ = time_;
+            const int ms = int(time_ * 1000 + 0.5f);
+            if (lap_ <= 3) lapMs_[lap_ - 1] = ms;
+            int* fastest = fastest_[recordClass()][courseId_];
+            if (sectorAt_ == 2 && !replay_) {
+                sectorMs_[2] = ms - sectorFrom_;
+                sector_ = {3, sectorMs_[2], fastest[2]};
+                sectorFrame_ = 0;
+            }
+            if (!replay_ && recordsRead_ && ms < records_[recordClass()][courseId_]) {
+                records_[recordClass()][courseId_] = ms;
+                if (sectorAt_ == 2) std::copy(sectorMs_, sectorMs_ + 3, fastest);
+            }
+            sectorAt_ = sectorFrom_ = 0;
             if (best_ <= 0 || last_ < best_) best_ = last_;
             time_ = 0;
         }
@@ -279,12 +324,20 @@ void Game::update(const Input& in, float seconds) {
         if (in.song) song_ = (song_ + 1) % (kSongCount + 2);
         if (in.accept || in.start) startDrive();
     } else if (state_ == Paused) {
+        const int to = display_.ready() ? (chosen_ + (in.down ? 1 : 0) + (in.up ? Hud::kPauseItems - 1 : 0)) % Hud::kPauseItems : int(Hud::kExit);
+        if (to != chosen_) { chosen_ = to; chosenFor_ = 0; }
         if (in.start) state_ = resume_;
+        else if (chosen_ == Hud::kSound && (in.left || in.right || in.accept)) {
+            song_ = (song_ + (in.left ? kSongCount + 1 : 1)) % (kSongCount + 2);
+            if (resume_ == Race) playSong();
+        } else if (in.accept && chosen_ == Hud::kCancel) state_ = resume_;
+        else if (in.accept && chosen_ == Hud::kRestart) { resetRace(); startDrive(); }
         else if (in.accept) toMenu();
     } else if (state_ == Finished) {
         if (in.accept || in.start) startReplay();
     } else if (in.start) {
         resume_ = state_;
+        pauseFrame_ = chosen_ = chosenFor_ = 0;
         state_ = Paused;
     }
     // The simulation always runs at 60 Hz; a late frame catches up, within reason.
@@ -398,6 +451,32 @@ void Game::draw() {
     r_.endHud();
 }
 
+void Game::raceHud() {
+    if (replay_) {
+        static const char* const kViews[] = {"Normal", "Race Analysis", "Car View"};
+        display_.replay(replayFrame_, std::max(1, lap_), kLaps, kViews[replayView_]);
+        return;
+    }
+    Hud::Times t;
+    t.lap = std::max(1, lap_);
+    t.laps = kLaps;
+    std::copy(lapMs_, lapMs_ + 3, t.lapTime);
+    if (state_ != Finished && lap_ > 0 && lap_ <= 3) t.lapTime[lap_ - 1] = int(time_ * 1000 + 0.5f);
+    if (total_ > 0) t.total = int(total_ * 1000 + 0.5f);
+    t.record = records_[recordClass()][courseId_];
+    display_.times(t);
+    display_.map({v_.pos, v_.rot.y});
+    display_.meter({v_.engine.tacho, v_.engine.gear, int(v_.kmh()), manual_, lamps_[kHeadLamp] > 0});
+    display_.sector(sector_, sectorFrame_);
+    display_.wrongWay(wrongFrame_);
+    const State s = state_ == Paused ? resume_ : state_;
+    // The original's own signs for these were not found among its pictures.
+    if (s == Countdown) display_.title(std::to_string(std::min(3, int(std::ceil(countdown_)))), 230, 0.16f, 0x785a0080);
+    else if (s == Race && total_ < 1) display_.title("GO", 230, 0.16f, 0xf0eeee80);
+    else if (s == Finished) display_.title("FINISH", 230, 0.1f, 0xf0eeee80);
+    if (state_ == Paused) display_.pause(pauseFrame_, chosen_, chosenFor_, song_ > kSongCount ? "OFF" : kSongs[song_ ? song_ - 1 : kCourseSong[courseId_]].name);
+}
+
 void Game::hud() {
     const float W = float(r_.width()), H = float(r_.height()), s = H / 544;
     const uint32_t white = 0xffffffff, amber = 0xffb400ff, dim = 0x00000090;
@@ -411,6 +490,8 @@ void Game::hud() {
         r_.text(30 * s, H - 38 * s, 3 * s, b, white);
         const std::string song = song_ > kSongCount ? "OFF" : song_ ? kSongs[song_ - 1].name : std::string("AUTO ") + kSongs[kCourseSong[courseId_]].name;
         r_.text(W - 30 * s - float(song.size() + 5) * 12 * s, H - 78 * s, 2 * s, "SONG " + song, white);
+    } else if (display_.ready()) {
+        raceHud();
     } else if (replay_) {
         if (frame_ / 30 % 2 == 0) r_.text(24 * s, 20 * s, 5 * s, "REPLAY", amber);
         r_.text(W - 200 * s, 20 * s, 4 * s, clock(result_), white);
