@@ -14,6 +14,7 @@
 #include "game/hud.h"
 #include "game/menus.h"
 #include "game/replay.h"
+#include "game/rival.h"
 #include "game/save.h"
 #include "game/vehicle.h"
 #include "render/renderer.h"
@@ -57,8 +58,9 @@ public:
 private:
     enum State { Menu, Countdown, Race, Finished, Paused };
     // While in the menus: which. kSetup is the course and car.
-    enum Screen { kTop, kModes, kOptions, kMessage, kSetup };
-    // The original's modes, in its order; only those without rivals can be played here.
+    enum Screen { kTop, kModes, kOptions, kMessage, kSetup, kGpSelect };
+    // The original's modes, in its order; those with rivals other than the Grand Prix
+    // cannot be played here yet.
     enum Mode { kGrandPrix, kDuel, kTimeAttack, kPylon, kFreeRun, kTrial, kPacMan, kModeExit, kModes_ };
     enum Option { kGearbox, kMusic, kView, kOptionExit, kOptions_ };
     void menu(const Input& in);
@@ -67,7 +69,7 @@ private:
     void notice(uint32_t words, Screen after);
     void loadSave();
     std::string songName() const;
-    int laps() const { return mode_ == kFreeRun ? 99 : kRaceLaps; }
+    int laps() const { return mode_ == kFreeRun ? 99 : mode_ == kGrandPrix ? gpLaps_ : kRaceLaps; }
     static constexpr int kRaceLaps = 3;
     void step(const Controls& c);
     void resetRace();
@@ -86,10 +88,51 @@ private:
     void hud();
     void raceHud();
     void clockSectors();
+    int sectorEnd(int k) const;  // from the start line, cm: k = 0, 1
     bool keep();          // the records and choices, to the save file
     bool restore();       // the saved course and car
     void applySave();     // over the disc's records
     int recordClass() const { return carId_ < 18 ? carId_ % 3 : 2; }
+
+    // ---- The Grand Prix, from the executable's tables ----
+    struct GpRace { int course = 0, time = 0, qualify = 0; };
+    bool gpTables();                  // false: this disc keeps them elsewhere
+    int gpRaces(int gp) const;
+    bool gpPlayable(int gp) const;
+    bool startGp();                   // its first race
+    bool loadRace();                  // the course and rivals of race gpRace_
+    bool loadRivals();
+    void newSeeds();
+    void stepRivals(Vehicle::Phase phase);
+    void rank();
+    void clockGaps();
+    // The places that end each sector, as distances in the race, and who reached each first.
+    struct Gate { int distCm = 0, firstMs = -1, crossed = 0; bool playerFirst = false; };
+    std::vector<Gate> gates_;
+    std::vector<int> nextGate_;  // per car, the player first
+    int gapMs_ = 0;
+    bool gapShown_ = false;
+    std::string name_;           // the player's: the original's own when none was entered
+    void lampsOf(const Vehicle& v, bool folds, int grade, float* lamps, float& popup) const;
+    CarPose poseOf(const Vehicle& v, int model, const float* lamps, float popup) const;
+    void drawRivals(const Camera& view);
+    static constexpr int kGps = 6, kGpRaces = 4, kRivals = 13;
+    GpRace gpRace_[kGps][kGpRaces];
+    int gpLapTable_[kGps] = {};
+    bool gpRead_ = false;
+    int gp_ = 0, gpAt_ = 0, gpLaps_ = 3, gpChoice_ = 0;
+    int place_ = 0, finishPlace_ = 0, gridFrame_ = 0;
+    enum GpResult { kGpRacing, kGpNext, kGpOut, kGpWon } gpResult_ = kGpRacing;
+    std::vector<Rival> rivals_;
+    std::vector<Car> rivalCars_;      // each different car once; in the renderer from slot 1
+    std::vector<int> rivalCar_;       // per rival: which of them
+    std::vector<std::vector<float>> rivalLamps_;
+    std::vector<float> rivalPopup_;
+    std::vector<uint32_t> seeds_;     // per rival, kept for the replay
+    std::vector<Rival::Entry> entries_;
+    std::vector<Neighbours> near_;
+    void afterRace();
+    uint32_t seedFrom_ = 0x1234;      // the original's second random sequence
 
     Renderer& r_;
     Hud display_;

@@ -230,15 +230,22 @@ void Hud::times(const Times& t) {
     side(Right);
     const Vec3 bar[4] = {{466, 3, 0}, {640, 3, 0}, {640, 20, 0}, {458, 20, 0}};
     fan(bar, kDim, 4);
-    sprite(243, 0, 0, 0, 0, red);
-    const int lap = std::min(std::max(t.lap, 1), 99);
+    // With rivals the place stands where the lap does, under the original's POSITION.
+    const bool place = t.place > 0;
+    sprite(place ? 242 : 243, 0, 0, 0, 0, red);
+    const int lap = std::min(std::max(place ? t.place : t.lap, 1), 99), of = place ? std::min(t.cars, 99) : t.laps;
     for (int under = 1; under >= 0; --under) {
         const float d = under ? 6 : 0;
         const uint32_t c = under ? kShadow : white;
-        if (t.laps <= 9) sprite(240, 555 + d, 58 + d, 10, 0, c);  // none for a run without end
+        if (place || t.laps <= 9) sprite(240, 555 + d, 58 + d, 10, 0, c);  // none for a run without end
         if (lap > 9) sprite(238, 450 + d, 24 + d, lap / 10 % 5, lap / 50, c);
         sprite(238, 486 + d, 24 + d, lap % 10 % 5, lap % 10 / 5, c);
-        if (t.laps <= 9) sprite(240, 578 + d, 58 + d, t.laps % 10, 0, c);
+        if (place && of > 9) {
+            sprite(240, 578 + d, 58 + d, of / 10, 0, c);
+            sprite(240, 598 + d, 58 + d, of % 10, 0, c);
+        } else if (place || t.laps <= 9) {
+            sprite(240, 578 + d, 58 + d, of % 10, 0, c);
+        }
     }
     auto shaded = [&](float x, float y, float w, float h, bool both) {
         box(x, y, 3, h, kEdge);
@@ -266,17 +273,42 @@ void Hud::times(const Times& t) {
     time(40, 150, kTotal, t.total, kNone, white, white);
 }
 
-void Hud::map(const Place& p) {
+void Hud::map(const Place& p, const Place* other) {
     if (!ready()) return;
     side(Left);
     sprite(237, 8, 6, 0, 0, kShadow);
     sprite(237, 0, 0, 0, 0, art_.colour(kWhite));
     const MapPlace& m = kMap[course_];
-    const float x = float(m.x) + std::trunc(p.at.x * 16 / m.scale), y = float(m.y) + std::trunc(-p.at.z * 16 / m.scale), c = std::cos(p.yaw), s = std::sin(p.yaw);
-    Vec3 at[3];
-    static const float kArrow[3][2] = {{-6, 5}, {6, 5}, {0, -8}};
-    for (int i = 0; i < 3; ++i) at[i] = {x + kArrow[i][0] * c - kArrow[i][1] * s, y + kArrow[i][0] * s + kArrow[i][1] * c, 0};
-    fan(at, art_.colour(kMarker), 3);
+    auto arrow = [&](const Place& q, uint32_t colour) {
+        const float x = float(m.x) + std::trunc(q.at.x * 16 / m.scale), y = float(m.y) + std::trunc(-q.at.z * 16 / m.scale), c = std::cos(q.yaw), s = std::sin(q.yaw);
+        Vec3 at[3];
+        static const float kArrow[3][2] = {{-6, 5}, {6, 5}, {0, -8}};
+        for (int i = 0; i < 3; ++i) at[i] = {x + kArrow[i][0] * c - kArrow[i][1] * s, y + kArrow[i][0] * s + kArrow[i][1] * c, 0};
+        fan(at, colour, 3);
+    };
+    // The other car under the player's.
+    if (other) arrow(*other, art_.colour(kAmber));
+    arrow(p, art_.colour(kMarker));
+}
+
+void Hud::gap(int ms, const std::string& name) {
+    if (!ready()) return;
+    side(Left);
+    char b[32];
+    const int a = std::min(std::abs(ms), 599999);
+    std::snprintf(b, sizeof b, "%c%d'%02d\"%03d", ms < 0 ? '-' : '+', a / 60000, a / 1000 % 60, a % 1000);
+    // In the large letters, leaning as the original's: ahead in green, behind in red.
+    const uint32_t colour = ms < 0 ? 0x10e61080 : 0xe6201080;
+    constexpr float kScale = 0.05f;
+    for (int under = 1; under >= 0; --under) {
+        float x = 40 + (under ? 3 : 0);
+        for (const char* c = b; *c; ++c) {
+            const float half = (art_.letterWidth(*c) + 90) * kScale / 2;
+            shape(art_.letter(*c), x + half, 392 + (under ? 3 : 0), kScale, kScale * 0.92f, 0, 0, under ? kShadow : colour);
+            x += half * 2;
+        }
+    }
+    text(16, 46, 414, name, art_.colour(kWhite));
 }
 
 // ---- What comes and goes ----
@@ -303,6 +335,13 @@ void Hud::sector(const Sector& s, int frame) {
         return std::string(b);
     };
     line(20, 310, 408, faded(0x00e60000, a), faded(0x00e60000, a));
+    if (s.gap) {
+        // Against the leader: ahead in green, behind in red.
+        const int ms = std::abs(s.time);
+        std::snprintf(b, sizeof b, "\aS%d :%c%d\a'\a%02d\a\"\a%03d\a", s.number, s.time < 0 ? '-' : '+', ms / 60000, ms / 1000 % 60, ms % 1000);
+        text(16, 43, 395, b, faded(s.time < 0 ? 0x00730000 : 0x5e0f0400, a));
+        return;
+    }
     text(16, 43, 395, clock(("\aS" + std::to_string(s.number) + " ").c_str(), s.time), faded(art_.colour(kWhite), a));
     text(16, 43, 414, clock("\aF  ", s.fastest), faded(art_.colour(kAmber), a));
     const int d = s.time - s.fastest, ms = std::abs(d);

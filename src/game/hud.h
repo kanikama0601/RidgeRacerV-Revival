@@ -21,13 +21,19 @@ public:
     struct Times {
         int lap = 1, laps = 3;
         int lapTime[3] = {-1, -1, -1}, total = -1, record = -1;  // milliseconds; negative: none
+        int place = 0, cars = 0;  // with rivals: the place in place of the lap
     };
-    struct Sector { int number = 0, time = 0, fastest = 0; };
+    // gap: `time` is how far behind the leader (or, leading, ahead of the second), and
+    // there is no fastest.
+    struct Sector { int number = 0, time = 0, fastest = 0; bool gap = false; };
     struct Place { Vec3 at; float yaw = 0; };  // on the disc's axes
 
     void meter(const Meter& m);
     void times(const Times& t);
-    void map(const Place& p);
+    // `other`: a second car, in yellow (in a race, the leader, or the second when leading).
+    void map(const Place& p, const Place* other = nullptr);
+    // In a race: the gap at the last sector (negative: ahead), and the player's name.
+    void gap(int ms, const std::string& name);
     void sector(const Sector& s, int frame);          // 0 to kSectorFrames
     void wrongWay(int frame);                         // 0 to kWrongWayFrames
     void pause(int frame, int chosen, int chosenFor, const std::string& note);

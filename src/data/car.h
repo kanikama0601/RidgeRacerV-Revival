@@ -44,7 +44,10 @@ struct Car {
     static constexpr int kModels = 18;
     static constexpr int kVariants = 3;
     // variant: livery, paint and rims. `line` is a course's line bundle, which holds the paints.
-    bool load(Disc& disc, int model, int variant, const std::vector<uint8_t>& line);
+    bool load(Disc& disc, int model, int variant, const std::vector<uint8_t>& line) { return load(disc, model, variant, variant, variant, line); }
+    // As the original picks a rival's: the livery's skin and paint files, the rims' file,
+    // and the row of colours among the livery's.
+    bool load(Disc& disc, int model, int livery, int rims, int colours, const std::vector<uint8_t>& line);
 };
 
 }  // namespace rrv

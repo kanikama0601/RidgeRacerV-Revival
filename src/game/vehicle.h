@@ -71,10 +71,30 @@ struct Vehicle {
     uint32_t seed = 1;
     Engine engine;
 
+    // With other cars about
+    bool rival = false;          // driven by the original's own driver
+    float aiSlip = 0;            // a rival's: how far its driver is turning, for its tyres
+    float velHeading = 0;        // of the velocity on the ground, from +x towards +z
+    float lineShare = 0;         // lateral, as a share of the room to that side
+    int distCm = 0, lapCm = 0;   // from the start line: in all, and on this lap
+    const Vehicle* draft[2] = {};  // the nearest two ahead, whose wake it may ride
+    float draftScale = 0;        // how much a wake can take off the air's drag
+    float slipstream = 0;
+    bool bumped = false;         // touched another car this frame
+    int slot = 0;                // among the cars, for the bits below
+    uint32_t pushed = 0, stacked = 0;  // this frame's contacts; cars over or under it
+    int impact = 0;              // how hard it was hit this frame, 0 to 255
+    Vec3 rotBefore, velStart, localStart;  // before this frame's turn and forces
+
     // `info` is the model's 112-byte description, in geometry file 269 + 10 n.
     void setup(const CarSpec& s, const uint8_t* info, int model);
     void start(const Road& road, int slot);
     void step(const Road& road, const Controls& c, Phase phase);
+    // The parts of step(), for a rival: its driver sets its turn between them.
+    void inputs(const Controls& c, Phase phase);  // engine, gears, pedals
+    void turnWheel(const Controls& c);
+    void physics(const Road& road, Phase phase);
+    float random();
 
     float kmh() const { return speed * 3.6f; }
     // Direction (as `heading`) to a point `steps` stretches on, `lateral` off the centre.
@@ -105,7 +125,6 @@ private:
     void settle(const Road& road);
     void jumps(const Road& road);
     void locate(const Road& road);
-    float random();
 };
 
 }  // namespace rrv

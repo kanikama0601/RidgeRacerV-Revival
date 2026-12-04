@@ -201,12 +201,12 @@ void mixPaint(std::vector<uint8_t>& f, const uint8_t* colours) {
     }
 }
 
-const uint8_t* paintRow(const std::vector<uint8_t>& line, int model, int variant) {
+const uint8_t* paintRow(const std::vector<uint8_t>& line, int model, int variant, int colours) {
     if (line.size() < 0x20) return nullptr;
     const size_t table = u32(&line[0x1c]);
     if (table + 252 * 12 > line.size()) return nullptr;
     auto row = [&](int set) { return &line[table + size_t(model < 12 ? model * 18 + variant * 3 + set : (model - 12) * 6 + 216 + set) * 12]; };
-    const uint8_t* p = row(variant);
+    const uint8_t* p = row(colours);
     return std::any_of(p, p + 12, [](uint8_t c) { return c != 0; }) ? p : row(0);
 }
 
@@ -261,11 +261,11 @@ constexpr uint32_t kInside = 14;  // of the models that have one
 
 }  // namespace
 
-bool Car::load(Disc& files, int model, int variant, const std::vector<uint8_t>& line) {
-    if (model < 0 || model >= kModels || variant < 0 || variant >= kVariants) return false;
+bool Car::load(Disc& files, int model, int variant, int rims, int colours, const std::vector<uint8_t>& line) {
+    if (model < 0 || model >= kModels || variant < 0 || variant >= kVariants || rims < 0 || rims >= kVariants || colours < 0 || colours >= 6) return false;
     const int base = 269 + model * 10;
-    std::vector<uint8_t> geo, skin, paint, rims;
-    if (!files.load(base, geo) || !files.load(base + 1 + variant, skin) || !files.load(base + 4 + variant, paint) || !files.load(base + 7 + variant, rims) || geo.size() < 32) return false;
+    std::vector<uint8_t> geo, skin, paint, rimTex;
+    if (!files.load(base, geo) || !files.load(base + 1 + variant, skin) || !files.load(base + 4 + variant, paint) || !files.load(base + 7 + rims, rimTex) || geo.size() < 32) return false;
     const size_t measures = u32(&geo[4]), bodySec = u32(&geo[8]), wheelSec = u32(&geo[20]);
     if (measures + 0x70 > geo.size()) return false;
     readShadow(geo, u32(&geo[12]), shadow);
@@ -299,7 +299,7 @@ bool Car::load(Disc& files, int model, int variant, const std::vector<uint8_t>& 
         if (m.glass >= 0) partStrips(geo, bodySec, uint32_t(m.glass), sMovingGlass[m.slot]);
     }
 
-    if (const uint8_t* colours = paintRow(line, model, variant)) mixPaint(paint, colours);
+    if (const uint8_t* row = paintRow(line, model, variant, colours)) mixPaint(paint, row);
     // The body is painted first and then covered with decals and baked shading; windows
     // are left out of both. The glass has a frame, drawn with the body, and its panes.
     TexturePool painted, decals, frame, panes, detail, wheels;
@@ -322,7 +322,7 @@ bool Car::load(Disc& files, int model, int variant, const std::vector<uint8_t>& 
     { GsMem gs; uploadSection(gs, skin, 10); ok &= build(panes, glassUsers, gs); }
     {
         GsMem gs;
-        uploadSection(gs, rims, 0);
+        uploadSection(gs, rimTex, 0);
         ok &= build(wheels, {&sWheel[0], &sWheel[1], &sWheel[2], &sWheel[3], &sDisc[0], &sDisc[1], &sDisc[2], &sDisc[3]}, gs);
     }
     if (!ok) return false;
