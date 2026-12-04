@@ -261,8 +261,10 @@ void Game::clockGaps() {
         int& at = nextGate_[c];
         while (at < int(gates_.size()) && v.distCm >= gates_[size_t(at)].distCm) {
             Gate& g = gates_[size_t(at)];
-            if (g.crossed == 0) { g.firstMs = now; g.playerFirst = c == 0; }
-            else if (c == 0) { gapMs_ = now - g.firstMs; gapShown_ = true; }
+            // When the player crosses a section line, play the section display (sectorFrame_);
+            // leading, it shows the last gap to the second until the second crosses next.
+            if (g.crossed == 0) { g.firstMs = now; g.playerFirst = c == 0; if (c == 0) { gapShown_ = true; sectorFrame_ = 0; } }
+            else if (c == 0) { gapMs_ = now - g.firstMs; gapShown_ = true; sectorFrame_ = 0; }
             else if (g.crossed == 1 && g.playerFirst) { gapMs_ = g.firstMs - now; gapShown_ = true; }
             ++g.crossed;
             ++at;
@@ -966,10 +968,13 @@ void Game::raceHud() {
             if (!other || r.car.distCm > other->distCm) other = &r.car;
         const Hud::Place o{other->pos, other->rot.y};
         display_.map({v_.pos, v_.rot.y}, &o);
-        if (gapShown_) display_.gap(gapMs_, name_, frame_);
     }
     display_.meter({v_.engine.tacho, v_.engine.gear, int(v_.kmh()), manual_, lamps_[kHeadLamp] > 0});
-    display_.sector(sector_, sectorFrame_);
+    // A Grand Prix shows the Pac-Man section-gap display; otherwise the sector-time panel.
+    if (!rivals_.empty())
+        display_.section(gapMs_, name_, place_ == 1, sectorFrame_);
+    else
+        display_.sector(sector_, sectorFrame_);
     display_.wrongWay(wrongFrame_);
     const State s = state_ == Paused ? resume_ : state_;
     // The original's own signs for these were not found among its pictures.

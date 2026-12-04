@@ -59,9 +59,12 @@ void Hud::side(Side s) {
 void Hud::quad(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float uw, float vh, uint32_t colour) {
     const float pw = page == Renderer::kArt ? HudArt::kW : page == Renderer::kMeter ? HudArt::kMeterW : 256, ph = page == Renderer::kArt ? HudArt::kH : page == Renderer::kMeter ? HudArt::kMeterH : 512;
     const float x0 = x_ + x * scaleX_, y0 = y * scaleY_, x1 = x0 + w * scaleX_, y1 = y0 + h * scaleY_;
+    // The clamp bounds stay ordered (lo..hi) even when uw or vh is negative, so a sprite can
+    // be mirrored by passing a negative width without the shader's clamp going astray.
+    const float ulo = std::min(u, u + uw) + 0.5f, uhi = std::max(u, u + uw) - 0.5f, vlo = std::min(v, v + vh) + 0.5f, vhi = std::max(v, v + vh) - 0.5f;
     auto corner = [&](bool right, bool low) {
         return Renderer::HudCorner{right ? x1 : x0, low ? y1 : y0, (right ? u + uw : u) / pw, (low ? v + vh : v) / ph, colour,
-                                   {(u + 0.5f) / pw, (v + 0.5f) / ph, (u + uw - 0.5f) / pw, (v + vh - 0.5f) / ph}};
+                                   {ulo / pw, vlo / ph, uhi / pw, vhi / ph}};
     };
     const Renderer::HudCorner a = corner(false, false), b = corner(true, false), c = corner(false, true), d = corner(true, true);
     const Renderer::HudCorner all[6] = {a, b, c, c, b, d};
@@ -291,24 +294,30 @@ void Hud::map(const Place& p, const Place* other) {
     arrow(p, art_.colour(kMarker));
 }
 
-// The four ghosts the original parades beside the gap in a Grand Prix: red, cyan, orange,
-// pink, each bobbing on its skirt, eyes leaning to the chase. Sprite 260 is the body (two
-// legged frames at i = 0, 1); the eyes are laid on in white with a blue pupil.
-void Hud::ghosts(int frame) {
-    static const uint32_t body[4] = {0xea101c80, 0x00a9cb80, 0xcc851280, 0xf0a0d080};
+// Pac-Man, sprite 253 (28x28, four chomp frames facing right); mirrored to face left by
+// giving quad a negative width. `colour` carries the tint and the alpha.
+void Hud::pacman(float cx, float cy, float scale, uint32_t colour, int frame, bool faceLeft) {
+    const HudArt::Sprite s = art_.sprite(253);
+    static const int chomp[6] = {0, 1, 2, 3, 2, 1};  // open, closing, closed, opening
+    const int i = chomp[(frame < 0 ? 0 : frame / 3) % 6];
+    const float w = float(s.w) * scale, h = float(s.h) * scale, frameU = float(s.u + i * s.w);
+    quad(Renderer::kArt, cx - w / 2, cy - h / 2, w, h, faceLeft ? frameU + float(s.w) : frameU, float(s.v),
+         faceLeft ? -float(s.w) : float(s.w), float(s.h), colour);
+}
+
+// One ghost of the chase: body sprite 260 (two legged frames at i = 0, 1), tinted by
+// `colour` (its alpha carries the fade), with white eyes and a blue pupil that leans by
+// `eyesDir`.
+void Hud::ghostOne(float cx, float cy, float scale, uint32_t colour, int frame, float eyesDir) {
     const HudArt::Sprite g = art_.sprite(260);
-    const int wobble = frame / 8 % 2;      // the skirt's legs, swapping
-    const float look = float(frame / 24 % 3 - 1);  // the eyes drifting -1, 0, 1
-    constexpr float scale = 1.02f, step = 30, firstCentre = 45, centreY = 399;
-    const float w = float(g.w) * scale, h = float(g.h) * scale;
-    for (int i = 0; i < 4; ++i) {
-        const float x = firstCentre + float(i) * step - w / 2, y = centreY - h / 2;
-        quad(Renderer::kArt, x, y, w, h, float(g.u + wobble * g.w), float(g.v), float(g.w), float(g.h), body[i]);
-        for (int e = 0; e < 2; ++e) {  // two eyes, white with a blue pupil
-            const float ex = x + w * 0.22f + float(e) * w * 0.34f, ey = y + h * 0.26f;
-            spot(HudArt::kWhite, ex, ey, w * 0.26f, h * 0.3f, 0xffffffff);
-            spot(HudArt::kWhite, ex + w * 0.08f + look * 1.5f, ey + h * 0.1f, w * 0.14f, h * 0.17f, 0x2038c8ff);
-        }
+    const int wobble = (frame < 0 ? 0 : frame / 8) % 2;  // the skirt's legs, swapping
+    const uint32_t al = colour & 0xff;
+    const float w = float(g.w) * scale, h = float(g.h) * scale, x = cx - w / 2, y = cy - h / 2;
+    quad(Renderer::kArt, x, y, w, h, float(g.u + wobble * g.w), float(g.v), float(g.w), float(g.h), colour);
+    for (int e = 0; e < 2; ++e) {  // two eyes, white with a blue pupil
+        const float ex = x + w * 0.22f + float(e) * w * 0.34f, ey = y + h * 0.26f;
+        spot(HudArt::kWhite, ex, ey, w * 0.26f, h * 0.3f, 0xffffff00 | al);
+        spot(HudArt::kWhite, ex + w * 0.08f + eyesDir * 1.5f, ey + h * 0.1f, w * 0.14f, h * 0.17f, 0x2038c800 | al);
     }
 }
 
@@ -337,19 +346,49 @@ void Hud::bigNumber(const std::string& s, float x, float y, float scale, uint32_
     }
 }
 
-void Hud::gap(int ms, const std::string& name, int frame) {
-    if (!ready()) return;
+// The Grand Prix section display, as the original plays it: at each section the heading
+// flares in, then the gap to the leader shows in green while Pac-Man chases the leader's
+// ghost (behind) or flees the pack (leading), then it all fades. One timed animation over
+// 0..kSectorFrames, driven by the same counter a sector uses.
+void Hud::section(int ms, const std::string& name, bool leading, int frame) {
+    if (!ready() || frame < 0 || frame >= kSectorFrames) return;
     side(Left);
+    // 1) The spot flares up and the words follow, as a sector's heading does, then fades as
+    // the chase comes in so it does not sit under the ghost.
+    const float glow = frame < 24 ? ease(frame, 24, 230) : inAndOut(frame, 1, 70, 100, 150);
+    quad(Renderer::kArt, 25, 403, 28, 28, 84, 182, 28, 28, faded(0x40404000, glow));
+    const float head = inAndOut(frame - 6, 20, 46, 66, 120);
+    if (head > 0) {
+        text(16, 54, 409, "SECTION TIME INFORMATION", faded(0x6e6b6900, head));
+        line(50, 374, 425, faded(0x5e0f0400, head), faded(0x5e0f0400, head));
+    }
+    // 2) The gap, the chase and the name fade in once the heading has shown, hold, then go.
+    const float a = inAndOut(frame - 58, 22, 124, 156, 128);
+    if (a <= 0) return;
+    const int chomp = frame - 58;
     char b[32];
-    const int a = std::min(std::abs(ms), 599999);
-    std::snprintf(b, sizeof b, "%c%d'%02d\"%03d", ms < 0 ? '-' : '+', a / 60000, a / 1000 % 60, a % 1000);
-    // The original leans the gap: ahead in green, behind in red.
-    const uint32_t colour = ms < 0 ? 0x10e61080 : 0xe6201080;
-    constexpr float kScale = 0.75f;
-    bigNumber(b, 83, 370, kScale, kShadow);  // its shadow, a touch down-right
-    bigNumber(b, 81, 368, kScale, colour);
-    ghosts(frame);
-    text(16, 120, 420, name, art_.colour(kWhite));
+    const int t = std::min(std::abs(ms), 599999);
+    std::snprintf(b, sizeof b, "%c%d'%02d\"%03d", ms < 0 ? '-' : '+', t / 60000, t / 1000 % 60, t % 1000);
+    constexpr float kScale = 0.72f, rowY = 402;
+    bigNumber(b, 83, 370, kScale, faded(kShadow, a));         // its shadow, a touch down-right
+    bigNumber(b, 81, 368, kScale, faded(0x10e61000, a));      // the gap, in green
+    if (!leading) {
+        // Behind the leader: its ghost on the left, Pac-Man chasing in from the right.
+        constexpr float ghostX = 35, pacRest = 150;
+        const float pacX = pacRest + (1 - a / 128) * 28;  // slides in as it fades in
+        const uint32_t red = faded(0xd0281800, a);
+        spot(HudArt::kWhite, ghostX + 18, rowY - 1.5f, pacX - ghostX - 30, 3, red);  // the arrow's shaft
+        for (int k = 0; k < 4; ++k) spot(HudArt::kWhite, ghostX + 14 + float(k), rowY - 1.5f - float(k), 2, 3 + float(k) * 2, red);  // its head, left-pointing
+        ghostOne(ghostX, rowY, 1.0f, faded(0x2850d800, a), frame, 0);
+        pacman(pacX, rowY, 1.0f, faded(0xf0d82000, a), chomp, true);
+    } else {
+        // Leading: Pac-Man ahead, the pack streaming behind on a yellow dotted line.
+        static const uint32_t pack[4] = {0xea101c00, 0x00a9cb00, 0xcc851200, 0xf0a0d000};
+        for (int d = 0; d < 3; ++d) spot(HudArt::kWhite, 44 + float(d) * 8, rowY - 1, 3, 3, faded(0xf0d82000, a));  // the dots
+        pacman(26, rowY, 1.0f, faded(0xf0d82000, a), chomp, false);
+        for (int i = 0; i < 4; ++i) ghostOne(72 + float(i) * 26, rowY, 0.95f, faded(pack[i], a), frame + i * 4, 0);
+    }
+    text(16, 120, 420, name, faded(art_.colour(kWhite), a));
 }
 
 // ---- What comes and goes ----

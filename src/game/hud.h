@@ -32,9 +32,11 @@ public:
     void times(const Times& t);
     // `other`: a second car, in yellow (in a race, the leader, or the second when leading).
     void map(const Place& p, const Place* other = nullptr);
-    // In a race: the gap at the last sector (negative: ahead), and the player's name.
-    // `frame` drives the Pac-Man ghosts' animation, as the original's own counter did.
-    void gap(int ms, const std::string& name, int frame);
+    // In a Grand Prix, the section display: the gap to the leader at the last section
+    // (leading, to the second), the player's name, and whether the player leads. A timed
+    // animation over 0..kSectorFrames: the heading flares in, then Pac-Man chases the
+    // leader's ghost (behind) or flees the pack (leading).
+    void section(int ms, const std::string& name, bool leading, int frame);
     void sector(const Sector& s, int frame);          // 0 to kSectorFrames
     void wrongWay(int frame);                         // 0 to kWrongWayFrames
     void pause(int frame, int chosen, int chosenFor, const std::string& note);
@@ -57,7 +59,8 @@ private:
     float text(int font, float x, float y, const std::string& s, uint32_t colour, bool draw = true);  // gives the width
     void time(float x, float y, const int* offsets, int ms, const int* prefix, uint32_t prefixColour, uint32_t colour);
     void plate(float y);
-    void ghosts(int frame);  // the four Pac-Man ghosts beside the gap, as a Grand Prix shows them
+    void pacman(float cx, float cy, float scale, uint32_t colour, int frame, bool faceLeft);  // the chomping disc
+    void ghostOne(float cx, float cy, float scale, uint32_t colour, int frame, float eyesDir);  // one ghost of the chase
     void bigNumber(const std::string& s, float x, float y, float scale, uint32_t colour);  // the gap, in the original's bold round digits
     void shape(const HudArt::Shape& s, float x, float y, float sx, float sy, float angle, float pivotY, uint32_t colour, int shift = -1);
 
