@@ -966,7 +966,7 @@ void Game::raceHud() {
             if (!other || r.car.distCm > other->distCm) other = &r.car;
         const Hud::Place o{other->pos, other->rot.y};
         display_.map({v_.pos, v_.rot.y}, &o);
-        if (gapShown_) display_.gap(gapMs_, name_);
+        if (gapShown_) display_.gap(gapMs_, name_, frame_);
     }
     display_.meter({v_.engine.tacho, v_.engine.gear, int(v_.kmh()), manual_, lamps_[kHeadLamp] > 0});
     display_.sector(sector_, sectorFrame_);

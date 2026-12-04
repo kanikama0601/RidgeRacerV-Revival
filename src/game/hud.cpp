@@ -291,24 +291,65 @@ void Hud::map(const Place& p, const Place* other) {
     arrow(p, art_.colour(kMarker));
 }
 
-void Hud::gap(int ms, const std::string& name) {
+// The four ghosts the original parades beside the gap in a Grand Prix: red, cyan, orange,
+// pink, each bobbing on its skirt, eyes leaning to the chase. Sprite 260 is the body (two
+// legged frames at i = 0, 1); the eyes are laid on in white with a blue pupil.
+void Hud::ghosts(int frame) {
+    static const uint32_t body[4] = {0xea101c80, 0x00a9cb80, 0xcc851280, 0xf0a0d080};
+    const HudArt::Sprite g = art_.sprite(260);
+    const int wobble = frame / 8 % 2;      // the skirt's legs, swapping
+    const float look = float(frame / 24 % 3 - 1);  // the eyes drifting -1, 0, 1
+    constexpr float scale = 1.02f, step = 30, firstCentre = 45, centreY = 399;
+    const float w = float(g.w) * scale, h = float(g.h) * scale;
+    for (int i = 0; i < 4; ++i) {
+        const float x = firstCentre + float(i) * step - w / 2, y = centreY - h / 2;
+        quad(Renderer::kArt, x, y, w, h, float(g.u + wobble * g.w), float(g.v), float(g.w), float(g.h), body[i]);
+        for (int e = 0; e < 2; ++e) {  // two eyes, white with a blue pupil
+            const float ex = x + w * 0.22f + float(e) * w * 0.34f, ey = y + h * 0.26f;
+            spot(HudArt::kWhite, ex, ey, w * 0.26f, h * 0.3f, 0xffffffff);
+            spot(HudArt::kWhite, ex + w * 0.08f + look * 1.5f, ey + h * 0.1f, w * 0.14f, h * 0.17f, 0x2038c8ff);
+        }
+    }
+}
+
+// The gap, in the original's bold round digit font (sprite 239, digits only); the sign and
+// the ' " separators are drawn as the original's thin marks in the number's own colour.
+void Hud::bigNumber(const std::string& s, float x, float y, float scale, uint32_t colour) {
+    const HudArt::Sprite d = art_.sprite(239);  // 20x22, digits 0-9
+    const float w = float(d.w) * scale, h = float(d.h) * scale * 1.1f;  // the original's digits run a touch tall
+    auto bar = [&](float bx, float by, float bw, float bh) { spot(HudArt::kWhite, x + bx, y + by, bw, bh, colour); };
+    for (char c : s) {
+        if (c >= '0' && c <= '9') {
+            quad(Renderer::kArt, x, y, w, h, float(d.u + (c - '0') * d.w), float(d.v), float(d.w), float(d.h), colour);
+            x += w * 1.2f;
+        } else if (c == '-' || c == '+') {
+            bar(w * 0.06f, h * 0.44f, w * 0.48f, h * 0.14f);
+            if (c == '+') bar(w * 0.25f, h * 0.26f, w * 0.14f, h * 0.5f);
+            x += w * 0.76f;
+        } else if (c == '\'') {
+            bar(w * 0.08f, h * 0.03f, w * 0.16f, h * 0.36f);
+            x += w * 0.64f;
+        } else if (c == '"') {
+            bar(w * 0.08f, h * 0.03f, w * 0.16f, h * 0.36f);
+            bar(w * 0.30f, h * 0.03f, w * 0.16f, h * 0.36f);
+            x += w * 1.04f;
+        }
+    }
+}
+
+void Hud::gap(int ms, const std::string& name, int frame) {
     if (!ready()) return;
     side(Left);
     char b[32];
     const int a = std::min(std::abs(ms), 599999);
     std::snprintf(b, sizeof b, "%c%d'%02d\"%03d", ms < 0 ? '-' : '+', a / 60000, a / 1000 % 60, a % 1000);
-    // In the large letters, leaning as the original's: ahead in green, behind in red.
+    // The original leans the gap: ahead in green, behind in red.
     const uint32_t colour = ms < 0 ? 0x10e61080 : 0xe6201080;
-    constexpr float kScale = 0.05f;
-    for (int under = 1; under >= 0; --under) {
-        float x = 40 + (under ? 3 : 0);
-        for (const char* c = b; *c; ++c) {
-            const float half = (art_.letterWidth(*c) + 90) * kScale / 2;
-            shape(art_.letter(*c), x + half, 392 + (under ? 3 : 0), kScale, kScale * 0.92f, 0, 0, under ? kShadow : colour);
-            x += half * 2;
-        }
-    }
-    text(16, 46, 414, name, art_.colour(kWhite));
+    constexpr float kScale = 0.75f;
+    bigNumber(b, 83, 370, kScale, kShadow);  // its shadow, a touch down-right
+    bigNumber(b, 81, 368, kScale, colour);
+    ghosts(frame);
+    text(16, 120, 420, name, art_.colour(kWhite));
 }
 
 // ---- What comes and goes ----
