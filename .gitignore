@@ -8,3 +8,5 @@
 .DS_Store
 # Tools for this computer only: vitasdk, Vita3K, Python, analysis.
 /toolchain/
+
+*.mp4
