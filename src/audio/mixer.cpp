@@ -107,7 +107,7 @@ float Mixer::stepOf(const Plan& p, const Wave& w) const {
     return std::min(std::exp2(semitones / 12), 0x3fff / 4096.f);
 }
 
-Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, int volume, int pan) {
+Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, int volume, int pan, bool steady) {
     if (!bank || wave < 0 || wave >= int(bank->waves.size())) return {};
     const Wave& w = bank->waves[size_t(wave)];
     if (w.length < 1) return {};
@@ -118,6 +118,7 @@ Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, 
         s.serial = next_++;
         if (!next_) next_ = 1;
         s.released = false;
+        s.steady = steady;
         s.bank = bank;
         s.wave = wave;
         Plan& p = plans_[i];
@@ -139,7 +140,8 @@ void Mixer::release(Voice& v) {
     if (sounding(v)) slots_[v.at].released = true;
 }
 void Mixer::silence() {
-    for (Slot& s : slots_) s.released = true;
+    for (Slot& s : slots_)
+        if (!s.steady) s.released = true;
 }
 
 void Mixer::commit() {
@@ -237,7 +239,8 @@ void Mixer::mix(float* out, int frames) {
         const float dl = (p.s.left - p.left) / float(frames), dr = (p.s.right - p.right) / float(frames);
         float* wet = w.reverb && mixDepth_[i / 24] > 0 ? wet_[i / 24].data() : nullptr;
         const int16_t* pcm = w.pcm.data();
-        float l = p.left, r = p.right, env = float(p.env.level) * kFull * kFull, lv = mixLevel_;
+        float l = p.left, r = p.right, env = float(p.env.level) * kFull * kFull, lv = p.s.steady ? steadyLevel_ : mixLevel_;
+        const float lvStep = p.s.steady ? 0 : levelStep;
         int at = int(p.at);
         float part = float(p.at - at);
         const float step = p.s.step;
@@ -254,7 +257,7 @@ void Mixer::mix(float* out, int frames) {
             if (wet) { wet[f * 2] += x * l; wet[f * 2 + 1] += x * r; }
             l += dl;
             r += dr;
-            lv += levelStep;
+            lv += lvStep;
             part += step;
             const int whole = int(part);
             at += whole;

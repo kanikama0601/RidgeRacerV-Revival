@@ -56,7 +56,8 @@ private:
     HudArt art_;
     int course_ = -1, type_ = -1;
     bool night_ = false;
-    float scaleX_ = 1, scaleY_ = 1, x_ = 0, barMost_ = 0;
+    float scaleX_ = 1, scaleY_ = 1, x_ = 0, barMost_ = 0, markY_ = 225;
+    int markFrame_ = 0;  // of the pause menu's mark, which slides to what is chosen
 };
 
 }  // namespace rrv

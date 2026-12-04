@@ -134,9 +134,8 @@ bool HudArt::loadMeter(Disc& disc, int type, Page& meter, Page& barPage) {
         for (int i = 0; i < 8; ++i) {
             const int id = type * 8 + i;
             const Sprite s = sprite(id);
-            // Digits lie five to a row, gears in a row, or a column.
-            const bool column = type == 20;
-            const int across = i == 6 ? 5 : i == 5 && !column ? 6 : 1, down = i == 6 ? 2 : i == 5 && column ? 8 : 1;
+            // Digits lie five to a row, gears in one; the last car but one has reverse first.
+            const int across = i == 6 ? 5 : i == 5 ? (type == 20 ? 7 : 6) : 1, down = i == 6 ? 2 : 1;
             // One bar is cut out by the dial over it, where that is solid enough.
             copy(gs, u64(tables_ + (kSprites - kFonts) + size_t(id) * 24), s.u, s.v, s.w * across, s.h * down, meter, s.u, s.v + night * kMeterW, type == 19 && i == 1 ? 130 : 0);
         }

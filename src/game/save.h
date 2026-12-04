@@ -1,0 +1,38 @@
+// What is kept between plays: the records and the player's choices. One small file, written
+// whole to a new name and then put in place; if the power is cut between the two, the new
+// one is read.
+#pragma once
+#include <cstdint>
+#include <string>
+
+namespace rrv {
+
+struct SaveData {
+    static constexpr int kClasses = 3, kCourses = 7, kSectors = 3;
+    // Milliseconds; negative: none set yet, and the disc's own record stands.
+    int32_t lap[kClasses][kCourses];
+    int32_t sector[kClasses][kCourses][kSectors];
+    int32_t total[kClasses][kCourses];
+    // The player's choices.
+    int32_t course = 0, car = 0, variant = 0, song = 0, camera = 0;
+    bool manual = false;
+    int32_t races = 0;  // run to the finish
+    SaveData();
+};
+
+class SaveFile {
+public:
+    explicit SaveFile(std::string path = {}) : path_(std::move(path)) {}
+    bool enabled() const { return !path_.empty(); }
+    bool exists() const;
+    bool present() const;  // a file there, whether or not it can be read
+    // False: none, or not one of these files; `out` is then left alone.
+    bool load(SaveData& out) const;
+    bool save(const SaveData& in) const;
+    const std::string& path() const { return path_; }
+
+private:
+    std::string path_;
+};
+
+}  // namespace rrv

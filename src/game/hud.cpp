@@ -59,7 +59,11 @@ void Hud::side(Side s) {
 void Hud::quad(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float uw, float vh, uint32_t colour) {
     const float pw = page == Renderer::kArt ? HudArt::kW : page == Renderer::kMeter ? HudArt::kMeterW : 256, ph = page == Renderer::kArt ? HudArt::kH : page == Renderer::kMeter ? HudArt::kMeterH : 512;
     const float x0 = x_ + x * scaleX_, y0 = y * scaleY_, x1 = x0 + w * scaleX_, y1 = y0 + h * scaleY_;
-    const Renderer::HudCorner a{x0, y0, u / pw, v / ph, colour}, b{x1, y0, (u + uw) / pw, v / ph, colour}, c{x0, y1, u / pw, (v + vh) / ph, colour}, d{x1, y1, (u + uw) / pw, (v + vh) / ph, colour};
+    auto corner = [&](bool right, bool low) {
+        return Renderer::HudCorner{right ? x1 : x0, low ? y1 : y0, (right ? u + uw : u) / pw, (low ? v + vh : v) / ph, colour,
+                                   {(u + 0.5f) / pw, (v + 0.5f) / ph, (u + uw - 0.5f) / pw, (v + vh - 0.5f) / ph}};
+    };
+    const Renderer::HudCorner a = corner(false, false), b = corner(true, false), c = corner(false, true), d = corner(true, true);
     const Renderer::HudCorner all[6] = {a, b, c, c, b, d};
     if (page == Renderer::kBar) r_.hudBar(all, barMost_);
     else r_.hudTriangles(page, all, 6);
@@ -82,10 +86,15 @@ void Hud::spot(int which, float x, float y, float w, float h, uint32_t colour) {
     quad(Renderer::kArt, x, y, w, h, float(s.u), float(s.v), float(s.w), float(s.h), colour);
 }
 
+// Without a texture the original's colours are whole at 0xff; only alpha stays at 0x80.
 void Hud::fan(const Vec3* at, const uint32_t* colours, int count) {
     Vec3 p[8];
-    for (int i = 0; i < count; ++i) p[i] = {x_ + at[i].x * scaleX_, at[i].y * scaleY_, 0};
-    r_.hudFan(p, colours, count);
+    uint32_t c[8];
+    for (int i = 0; i < count; ++i) {
+        p[i] = {x_ + at[i].x * scaleX_, at[i].y * scaleY_, 0};
+        c[i] = ((colours[i] >> 1) & 0x7f7f7f00) + (colours[i] & 0x01010100) + (colours[i] & 0xff);
+    }
+    r_.hudFan(p, c, count);
 }
 void Hud::fan(const Vec3* at, uint32_t colour, int count) {
     uint32_t c[8];
@@ -162,7 +171,7 @@ void Hud::meter(const Meter& m) {
     if (!own) dial();
     meterSprite(7, 0, 0, 0, 0);
     speed();
-    if (type_ == 20) meterSprite(5, 0, float(-(m.gear + 1) * 13), 0, m.gear + 1);
+    if (type_ == 20) meterSprite(5, 0, float(-(m.gear + 1) * 13), m.gear + 1, 0);
     else meterSprite(5, 0, 0, m.gear, 0);
     meterSprite(m.manual ? 4 : 3, 0, 0, 0, 0);
     if (own) {
@@ -226,10 +235,10 @@ void Hud::times(const Times& t) {
     for (int under = 1; under >= 0; --under) {
         const float d = under ? 6 : 0;
         const uint32_t c = under ? kShadow : white;
-        sprite(240, 555 + d, 58 + d, 10, 0, c);
+        if (t.laps <= 9) sprite(240, 555 + d, 58 + d, 10, 0, c);  // none for a run without end
         if (lap > 9) sprite(238, 450 + d, 24 + d, lap / 10 % 5, lap / 50, c);
         sprite(238, 486 + d, 24 + d, lap % 10 % 5, lap % 10 / 5, c);
-        sprite(240, 578 + d, 58 + d, t.laps % 10, 0, c);
+        if (t.laps <= 9) sprite(240, 578 + d, 58 + d, t.laps % 10, 0, c);
     }
     auto shaded = [&](float x, float y, float w, float h, bool both) {
         box(x, y, 3, h, kEdge);
@@ -359,7 +368,7 @@ void Hud::pause(int frame, int chosen, int chosenFor, const std::string& note) {
         word(0, 124, std::min(float(open * 5), 128.f));
         for (int i = 0; i < kPauseItems; ++i)
             word(kWord[i], float(170 + 30 * i), i == chosen ? std::min(float(open * 5 + 49), 192.f) : clampf(float(open * 5 - 30 * i), 0, 64));
-        if (!note.empty() && chosen == kSound) text(16, 320 - text(16, 0, 0, note, 0, false) / 2, 276, note, white);
+        if (!note.empty() && chosen == kSound) text(15, 320 - text(15, 0, 0, note, 0, false) / 2, 352, note, white);
         line(260, 380, 144, faded(kPale, 128), faded(kPale, 128));
         line(260, 380, 296, faded(kPale, 128), faded(kPale, 128));
     }
@@ -386,9 +395,11 @@ void Hud::pause(int frame, int chosen, int chosenFor, const std::string& note) {
         my = 225 + std::sin(a) * 120;
     } else {
         mx = std::min(200.f + float(open), 244.f);
-        my = open < 24 ? std::max(225.f - float(open) * 2, 177.f) : target;
-        if (open >= 24 && chosenFor < 15) my = target;
+        const float most = float(std::max(frame - markFrame_, 0)) * 2;
+        my = clampf(target, markY_ - most, markY_ + most);
     }
+    markY_ = my;
+    markFrame_ = frame;
     const float turn = float(frame - 1) * -6 * kPi / 180;
     const HudArt::Spot& d = HudArt::spots[HudArt::kDots];
     if (frame > 0) {
