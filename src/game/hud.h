@@ -32,10 +32,10 @@ public:
     void times(const Times& t);
     // `other`: a second car, in yellow (in a race, the leader, or the second when leading).
     void map(const Place& p, const Place* other = nullptr);
-    // In a Grand Prix, the section display: the gap to the leader at the last section
-    // (leading, to the second), the player's name, and whether the player leads. A timed
-    // animation over 0..kSectorFrames: the heading flares in, then Pac-Man chases the
-    // leader's ghost (behind) or flees the pack (leading).
+    // In a Grand Prix, the section display: the gap at the last section line (behind, to the
+    // car that passed it before; leading, to the next car), the player's name, and which. As
+    // the original plays it over 0..kSectorFrames: the heading flares in, then on the panel
+    // Pac-Man chases a frightened ghost (behind) or runs ahead of the pack (leading).
     void section(int ms, const std::string& name, bool leading, int frame);
     void sector(const Sector& s, int frame);          // 0 to kSectorFrames
     void wrongWay(int frame);                         // 0 to kWrongWayFrames
@@ -59,9 +59,10 @@ private:
     float text(int font, float x, float y, const std::string& s, uint32_t colour, bool draw = true);  // gives the width
     void time(float x, float y, const int* offsets, int ms, const int* prefix, uint32_t prefixColour, uint32_t colour);
     void plate(float y);
-    void pacman(float cx, float cy, float scale, uint32_t colour, int frame, bool faceLeft);  // the chomping disc
-    void ghostOne(float cx, float cy, float scale, uint32_t colour, int frame, float eyesDir);  // one ghost of the chase
-    void bigNumber(const std::string& s, float x, float y, float scale, uint32_t colour);  // the gap, in the original's bold round digits
+    // What the section and sector displays share: the heading until frame 120, then the panel.
+    void heading(int frame, const std::string& words);
+    void panel(int frame);
+    void gapDigits(int ms, bool leading, uint32_t colour);  // the gap, in the section display's own digits
     void shape(const HudArt::Shape& s, float x, float y, float sx, float sy, float angle, float pivotY, uint32_t colour, int shift = -1);
 
     Renderer& r_;

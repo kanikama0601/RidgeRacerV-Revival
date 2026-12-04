@@ -106,12 +106,16 @@ private:
     void stepRivals(Vehicle::Phase phase);
     void rank();
     void clockGaps();
-    // The places that end each sector, as distances in the race, and who reached each first.
-    struct Gate { int distCm = 0, firstMs = -1, crossed = 0; bool playerFirst = false; };
+    void countSections();
+    int gapMs(int frames);
+    // The places that end each section, as distances in the race. `at` is the original's
+    // record of each line (from 0x1dbf224): 0 while no car has passed it; above 0, the frame
+    // the last rival passed; below 0, minus the frame the player passed, while no rival has since.
+    struct Gate { int distCm = 0, at = 0; };
     std::vector<Gate> gates_;
     std::vector<int> nextGate_;  // per car, the player first
-    int gapMs_ = 0;
-    bool gapShown_ = false;
+    int gapMs_ = 0, leadMs_ = 0;  // behind the car that passed last; leading, ahead of the next
+    uint32_t gapSeed_ = 0;        // for the thousandths the original makes up
     std::string name_;           // the player's: the original's own when none was entered
     void lampsOf(const Vehicle& v, bool folds, int grade, float* lamps, float& popup) const;
     CarPose poseOf(const Vehicle& v, int model, const float* lamps, float popup) const;
@@ -149,7 +153,7 @@ private:
     bool savedRead_ = false;
     int lapMs_[3] = {-1, -1, -1}, sectorMs_[3] = {}, sectorAt_ = 0, sectorFrom_ = 0;
     Hud::Sector sector_;
-    int sectorFrame_ = -1, wrongFrame_ = -1, pauseFrame_ = 0, chosen_ = 0, chosenFor_ = 0, replayFrame_ = 0;
+    int sectorFrame_ = -1, leadFrame_ = -1, wrongFrame_ = -1, pauseFrame_ = 0, chosen_ = 0, chosenFor_ = 0, replayFrame_ = 0;
     Disc disc_;
     Audio audio_;
     CarSound sound_;

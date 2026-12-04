@@ -214,7 +214,7 @@ void Game::resetRace() {
     gridFrame_ = 0;
     gates_.clear();
     nextGate_.assign(rivals_.size() + 1, 0);
-    gapShown_ = false;
+    gapMs_ = leadMs_ = 0;
     if (gp)
         for (int lap = 0; lap < laps(); ++lap) {
             const int from = lap * road_.lengthCm;
@@ -237,7 +237,7 @@ void Game::resetRace() {
     sound_.reset(audio_.voices);
     std::fill(lapMs_, lapMs_ + 3, -1);
     sectorAt_ = sectorFrom_ = replayFrame_ = 0;
-    sectorFrame_ = wrongFrame_ = -1;
+    sectorFrame_ = leadFrame_ = wrongFrame_ = -1;
 }
 
 // Two places divide each lap in three.
@@ -251,25 +251,57 @@ int Game::sectorEnd(int k) const {
     return (cm % road_.lengthCm + road_.lengthCm) % road_.lengthCm;
 }
 
-// With rivals, the sectors show the gap to the leader instead: behind it, from when it
-// passed; leading, to when the second passes.
+// With rivals, as the original keeps its section records (F_2149e8 for the player, F_2153f0
+// for each rival): passing a line behind, the player sees the time since the car before passed
+// it; leading, the display waits for the next car to pass and shows how far ahead the player
+// was. Not at the finish.
 void Game::clockGaps() {
     if (gates_.empty() || replay_) return;
-    const int now = milliseconds(total_);
+    const int now = int(std::lround(total_ * 60)) + 1;  // frames, from 1: 0 marks a line no car has passed
+    const int finish = int(gates_.size()) - 1;
     for (size_t c = 0; c <= rivals_.size(); ++c) {
         const Vehicle& v = c ? rivals_[c - 1].car : v_;
-        int& at = nextGate_[c];
-        while (at < int(gates_.size()) && v.distCm >= gates_[size_t(at)].distCm) {
-            Gate& g = gates_[size_t(at)];
-            // When the player crosses a section line, play the section display (sectorFrame_);
-            // leading, it shows the last gap to the second until the second crosses next.
-            if (g.crossed == 0) { g.firstMs = now; g.playerFirst = c == 0; if (c == 0) { gapShown_ = true; sectorFrame_ = 0; } }
-            else if (c == 0) { gapMs_ = now - g.firstMs; gapShown_ = true; sectorFrame_ = 0; }
-            else if (g.crossed == 1 && g.playerFirst) { gapMs_ = g.firstMs - now; gapShown_ = true; }
-            ++g.crossed;
-            ++at;
+        int& next = nextGate_[c];
+        while (next < int(gates_.size()) && v.distCm >= gates_[size_t(next)].distCm) {
+            int& at = gates_[size_t(next)].at;
+            const bool shows = next < finish;
+            if (c == 0) {
+                if (at > 0) {
+                    gapMs_ = gapMs(now - at);
+                    if (shows) sectorFrame_ = 0;
+                } else if (at == 0) {
+                    at = -now;
+                }
+            } else {
+                if (at < 0) {
+                    leadMs_ = gapMs(now + at);
+                    if (shows && sectorFrame_ < 0) leadFrame_ = 0;
+                }
+                at = now;
+            }
+            ++next;
         }
     }
+}
+
+// The sector and section displays (the original's counts at 0x1dbf204 and 208): one sounds
+// as it starts, and the original counts that first frame twice.
+void Game::countSections() {
+    for (int* f : {&sectorFrame_, &leadFrame_}) {
+        if (*f < 0) continue;
+        if (*f == 0) {
+            if (!replay_) beep(kNotice, 0xbb80, rivals_.empty() ? 80 : 96);
+            ++*f;
+        }
+        if (++*f >= Hud::kSectorFrames) *f = -1;
+    }
+}
+
+// F_2146b8: frames to milliseconds, with the thousandths that frames cannot give made up
+// (the original takes them from its shared random sequence).
+int Game::gapMs(int frames) {
+    gapSeed_ = gapSeed_ * 0x41c64e6du + 0x3039u;
+    return int(float(frames) * 0.0166666675f * 1000.f) + int(gapSeed_ >> 16 & 15);
 }
 
 void Game::clockSectors() {
@@ -420,8 +452,7 @@ void Game::step(const Controls& given) {
     if (state_ == Menu) ++screenFrame_;
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
-    if (sectorFrame_ == 0 && !replay_) beep(kNotice, 0xbb80, 80);
-    if (sectorFrame_ >= 0 && ++sectorFrame_ >= Hud::kSectorFrames) sectorFrame_ = -1;
+    countSections();
     if (wrongFrame_ >= 0 && ++wrongFrame_ >= Hud::kWrongWayFrames) wrongFrame_ = -1;
     if (wrongFrame_ < 0 && state_ == Race && v_.alongRoad && v_.speed > 5) wrongFrame_ = 0;
     drive(go_ ? Vehicle::Go : Vehicle::Racing);
@@ -970,10 +1001,11 @@ void Game::raceHud() {
         display_.map({v_.pos, v_.rot.y}, &o);
     }
     display_.meter({v_.engine.tacho, v_.engine.gear, int(v_.kmh()), manual_, lamps_[kHeadLamp] > 0});
-    // A Grand Prix shows the Pac-Man section-gap display; otherwise the sector-time panel.
-    if (!rivals_.empty())
-        display_.section(gapMs_, name_, place_ == 1, sectorFrame_);
-    else
+    // A Grand Prix shows the Pac-Man section display, behind first; otherwise the sector-time panel.
+    if (!rivals_.empty()) {
+        if (sectorFrame_ >= 0) display_.section(gapMs_, name_, false, sectorFrame_);
+        else display_.section(leadMs_, name_, true, leadFrame_);
+    } else
         display_.sector(sector_, sectorFrame_);
     display_.wrongWay(wrongFrame_);
     const State s = state_ == Paused ? resume_ : state_;
