@@ -21,13 +21,25 @@ public:
     struct Times {
         int lap = 1, laps = 3;
         int lapTime[3] = {-1, -1, -1}, total = -1, record = -1;  // milliseconds; negative: none
+        int place = 0, cars = 0;  // with rivals: the place in place of the lap
     };
-    struct Sector { int number = 0, time = 0, fastest = 0; };
+    // gap: `time` is how far behind the leader (or, leading, ahead of the second), and
+    // there is no fastest.
+    struct Sector { int number = 0, time = 0, fastest = 0; bool gap = false; };
     struct Place { Vec3 at; float yaw = 0; };  // on the disc's axes
 
     void meter(const Meter& m);
     void times(const Times& t);
-    void map(const Place& p);
+    // `other`: a second car, in yellow (in a race, the leader, or the second when leading).
+    void map(const Place& p, const Place* other = nullptr);
+    // In a Grand Prix, the section display: the gap at the last section line (behind, to the
+    // car that passed it before; leading, to the next car), the player's name, and which. As
+    // the original plays it over 0..kSectorFrames: the heading flares in, then on the panel
+    // Pac-Man chases a frightened ghost (behind) or runs ahead of the pack (leading).
+    void section(int ms, const std::string& name, bool leading, int frame);
+    // In a Grand Prix, as the player first crosses the line, in the section display's place:
+    // the place the race must be finished in to go on.
+    void raceInfo(int qualify, int frame);
     void sector(const Sector& s, int frame);          // 0 to kSectorFrames
     void wrongWay(int frame);                         // 0 to kWrongWayFrames
     void pause(int frame, int chosen, int chosenFor, const std::string& note);
@@ -50,6 +62,10 @@ private:
     float text(int font, float x, float y, const std::string& s, uint32_t colour, bool draw = true);  // gives the width
     void time(float x, float y, const int* offsets, int ms, const int* prefix, uint32_t prefixColour, uint32_t colour);
     void plate(float y);
+    // What the section and sector displays share: the heading until frame 120, then the panel.
+    void heading(int frame, const std::string& words, float ruleTo);  // the rule under the words ends at ruleTo
+    void panel(int frame);
+    void gapDigits(int ms, bool leading, uint32_t colour);  // the gap, in the section display's own digits
     void shape(const HudArt::Shape& s, float x, float y, float sx, float sy, float angle, float pivotY, uint32_t colour, int shift = -1);
 
     Renderer& r_;

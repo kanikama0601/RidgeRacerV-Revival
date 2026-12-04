@@ -103,17 +103,24 @@ void Vehicle::start(const Road& road, int slot) {
 }
 
 void Vehicle::step(const Road& road, const Controls& c, Phase phase) {
+    inputs(c, phase);
+    // How much of its weight the car throws forwards (1, braking) or backwards (-1).
+    const float most = spec.mass * 0.5f * kG * spec.loadScale;
+    longLoad = clampf(-acc.z * spec.mass * wheel[0].arm.y / wheel[0].arm.z, -most, most) / most;
+    steering(road, c);
+    physics(road, phase);
+}
+
+void Vehicle::inputs(const Controls& c, Phase phase) {
     if (phase == Go) engine.clutch = 1;
     startSpin(phase);
     runEngine(phase);
     shiftGears(c, phase);
     pedals(c);
     if (driveDown) push.z += engine.pull;
-    // How much of its weight the car throws forwards (1, braking) or backwards (-1).
-    const float most = spec.mass * 0.5f * kG * spec.loadScale;
-    longLoad = clampf(-acc.z * spec.mass * wheel[0].arm.y / wheel[0].arm.z, -most, most) / most;
-    steering(road, c);
+}
 
+void Vehicle::physics(const Road& road, Phase phase) {
     wheelLoads();
     tyres();
     forces();
@@ -238,11 +245,15 @@ void Vehicle::pedals(const Controls& c) {
 
 // ---- Steering ------------------------------------------------------------
 
-void Vehicle::steering(const Road& road, const Controls& c) {
+void Vehicle::turnWheel(const Controls& c) {
     const float limit = steerMax * float(std::abs(c.steer)) / 127;
     if (c.steer < 0) steer = std::min(steer + steerRate, limit);
     else if (c.steer > 0) steer = std::max(steer - steerRate, -limit);
     else steer *= kDt * 12;
+}
+
+void Vehicle::steering(const Road& road, const Controls& c) {
+    turnWheel(c);
     if (drifting) driftSteering(road);
     else gripSteering();
 }
@@ -330,6 +341,19 @@ void Vehicle::wheelLoads() {
 }
 
 void Vehicle::tyres() {
+    if (rival) {
+        // A rival's tyres only hold it back as its driver turns: the driver itself
+        // carries it round.
+        float a = std::fabs(aiSlip);
+        if (a >= kHalfPi) a = kPi - a;
+        constexpr float kDegree = 0.0174532924f;
+        sliding = a >= kDegree;
+        float f = spec.mass * kG * 0.2f * (sliding ? 1 : a / kDegree);
+        if (speed < 10) f *= speed * 0.1f;
+        slip = -atan2Step(local.x, local.z);
+        grip = fromLevel * (turnY({}, slip) * Vec3{0, 0, -f});
+        return;
+    }
     local = toBody * vel;
     slip = -atan2Step(local.x, local.z);
     float a = std::fabs(slip);
@@ -352,6 +376,20 @@ void Vehicle::tyres() {
 }
 
 void Vehicle::forces() {
+    // Close behind a car the air drags less.
+    slipstream = 0;
+    for (const Vehicle* o : draft) {
+        if (!o || !(o->speed > 0)) continue;
+        const Vec3 d = pos - o->pos;
+        const float bearing = wrapOnce(atan2Step(d.z, d.x) + kPi);
+        const float dist = std::min(std::sqrt(d.x * d.x + d.z * d.z), o->speed);
+        const float near = 1 - (dist / o->speed) * (dist / o->speed);
+        constexpr float kCone = 0.122173056f;
+        const float off = angleBetween(bearing, o->velHeading);
+        const float behind = std::fabs(off) < kCone ? 1 - (off / kCone) * (off / kCone) : 0;
+        const float v = std::min(o->speed, 83.f) / 83 * draftScale * near * behind;
+        if (slipstream < v) slipstream = v;
+    }
     acc = grip * (0.25f / spec.mass * float(wheelsDown));
     if (pathStep != 0) vel = toWorld * (fromLevel * (turnY({}, -pathStep) * (toLevel * (toBody * vel))));
 
@@ -361,7 +399,7 @@ void Vehicle::forces() {
     acc = acc + (wheelsDown ? Vec3{0, gravity.y, gravity.z} : gravity);
     if (wheelsDown) acc = acc + (fromLevel * push) * (1 / spec.mass);
     push = {};
-    acc = acc + norm(local) * -(1.225f * 0.15f * speed * speed * 1.7f / spec.mass);
+    acc = acc + norm(local) * -((1.225f - slipstream) * 0.15f * speed * speed * 1.7f / spec.mass);
     if (wheelsDown) {
         const float moving = std::min(std::fabs(speed), 1.f);
         float roll = moving * 0.196f;
@@ -377,6 +415,8 @@ void Vehicle::forces() {
     if (wheelsDown < 4 && (flight == 0 || flight == 3))
         for (Wheel& w : wheel) if (!w.down) w.force.y += 9800;
 
+    velStart = vel;
+    localStart = local;
     vel = vel + a * kDt;
     local = toBody * vel;
 
@@ -421,6 +461,7 @@ void Vehicle::airborne() {
 // ---- Motion --------------------------------------------------------------
 
 void Vehicle::move(const Road& road, Phase phase) {
+    rotBefore = rot;
     Vec3 by = spin * kDt;
     by.y += yawStep;
     by = thousandths(Vec3{wrapOnce(by.x), wrapOnce(by.y), wrapOnce(by.z)});
@@ -435,6 +476,7 @@ void Vehicle::move(const Road& road, Phase phase) {
         vel.x = vel.z = 0;
         pos.y += by3.y;
     }
+    velHeading = atan2Step(vel.z, vel.x);
     toWorld = bodyToWorld(rot);
     toBody = worldToBody(rot);
     down = toBody * Vec3{0, 1, 0};
@@ -573,6 +615,11 @@ void Vehicle::locate(const Road& road) {
     place = road.place(pos, point);
     edge = p.half[place.lateral >= 0] - std::fabs(place.lateral);
     metres = float(progressCm) * 0.01f + p.length * (1 - place.part);
+    distCm = int(float(progressCm) + p.length * (1 - place.part) * 100);
+    lapCm = road.lengthCm > 0 ? (distCm % road.lengthCm + road.lengthCm) % road.lengthCm : 0;
+    // As a share of the room to that side, two metres in from its edge.
+    const float room = p.run[place.lateral >= 0] - 2;
+    lineShare = room > 0 ? place.lateral / room : place.lateral >= 0 ? 1.f : -1.f;
 }
 
 void Vehicle::jumps(const Road& road) {

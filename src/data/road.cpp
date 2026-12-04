@@ -59,6 +59,26 @@ bool Road::load(const std::vector<uint8_t>& f, int course) {
     startLine = wrap(int(u32(&f[start])));
     grid.clear();
     gridPoint.clear();
+    this->line.clear();
+    // The racing line, for the direction the races run.
+    const size_t lines = u32(&f[12]);
+    if (lines + 16 <= f.size()) {
+        const size_t at = lines + u32(&f[lines + 8]);
+        if (at + size_t(n) * 32 <= f.size()) {
+            this->line.resize(n);
+            for (uint32_t i = 0; i < n; ++i) {
+                const uint8_t* q = &f[at + i * 32];
+                Line& l = this->line[i];
+                l.offset = Vec3{float(s16(q)), float(s16(q + 2)), float(s16(q + 4))} * 0.01f;
+                l.heading = f32(q + 8);
+                l.length = f32(q + 12);
+                l.spread = f32(q + 16);
+                l.ideal = f32(q + 20);
+                l.room[0] = f32(q + 24);
+                l.room[1] = f32(q + 28);
+            }
+        }
+    }
     int at = startLine + int(u32(&f[start + 12]));
     for (size_t k = 0; k < 16 && start + 80 + k * 16 + 16 <= f.size(); ++k) {
         const uint8_t* g = &f[start + 80 + k * 16];

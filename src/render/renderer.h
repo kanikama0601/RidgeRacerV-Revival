@@ -31,12 +31,14 @@ class Renderer {
 public:
     bool init(int width, int height);
     void setCourse(const Course& c);  // `c` must outlive its use here
-    void setCar(const Car& c);
+    // Each car seen in a race has its own slot; slot 0 is the player's.
+    void setCar(const Car& c, int slot = 0);
+    void clearCars(int from);  // frees the slots from `from` on
     void setAmbience(const Ambience& a);  // the course's
 
     void begin(const Camera& cam, int frame);
     void drawCourse(const std::vector<uint16_t>& blocks);
-    void drawCar(const CarPose& pose);
+    void drawCar(const CarPose& pose, int slot = 0);
 
     // What is added to the picture after everything solid. Places are in the world.
     void setSmoke(const Page& p);  // alpha: the puff's outline; red, green: two drifting clouds
@@ -85,7 +87,6 @@ private:
     void drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex);
     void drawLamps(const CarPart& p, const Mat4& world, unsigned tex, const CarPose& pose);
     void placeCar(const Mat4& world);
-    void drawShadow(const CarPose& pose);
     // A lens flare as the original builds it: flat fans of twelve corners around a place.
     struct Flare { const float* at; float scale; Vec3 colour; };
     bool placeFlare(Vec3 at, float nearer, float* clip, float& distance) const;
@@ -103,16 +104,22 @@ private:
     unsigned bar_ = 0, hudTex_[kHudPages] = {};
     float whiteU_ = 0, whiteV_ = 0, barMost_ = 0;
     std::vector<HudRun> hudRuns_;
-    unsigned shadow_ = 0, shadowVbo_ = 0;
-    int uShadowMvp_ = -1, shadowCount_ = 0;
+    unsigned shadow_ = 0;
+    int uShadowMvp_ = -1;
     unsigned courseVbo_ = 0, mirrorVbo_ = 0, mirrorTex_ = 0, skyVbo_ = 0;
     std::vector<unsigned> pageTex_;
     const Course* course_ = nullptr;
-    CarPart body_, inside_, glass_, hub_[4], wheel_[4];
-    CarMoving moving_[2];
-    Vec3 wheelPos_[4];
     enum CarTexture { kBody, kDetail, kWheels, kFrame, kPanes, kCarTextures };
-    unsigned carTex_[kCarTextures] = {};
+    struct CarGpu {
+        CarPart body, inside, glass, hub[4], wheel[4];
+        CarMoving moving[2];
+        Vec3 wheelPos[4];
+        unsigned shadowVbo = 0, tex[kCarTextures] = {};
+        int shadowCount = 0;
+    };
+    void freeCar(CarGpu& g);
+    void drawShadow(const CarPose& pose, const CarGpu& g);
+    std::vector<CarGpu> cars_;
     unsigned sky_ = 0, scenery_[3] = {};
     struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow; } car_{};
     Vec3 haze_;         // colour

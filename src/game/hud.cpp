@@ -11,20 +11,34 @@ struct MapPlace { int x, y; float scale; };
 const MapPlace kMap[] = {{81, 48, 210}, {71, 48, 250.2f}, {95, 0, 170}, {78, 50, 240}, {89, 1, 182.4f}, {71, 49, 280.1f}, {-50, 111, 200}};
 
 constexpr uint32_t kShadow = 0x10101060, kDim = 0x0000004c, kEdge = 0xf0000080, kRule = 0x70707080, kPale = 0xf0eeee00;
-enum Colour { kMarker = 226, kAmber = 232, kRed = 234, kWhite = 235 };
+enum Colour { kGhost = 220, kMarker = 226, kAmber = 232, kBlue = 233, kRed = 234, kWhite = 235, kGreen = 236, kYellow = 237 };
 
 uint32_t faded(uint32_t colour, float alpha) { return (colour & 0xffffff00) | uint32_t(clampf(alpha, 0, 255)); }
 
-// The original's way in and out: slow, steady, slow. Full after `n` frames.
+// The original's way in and out (F_2587d0): slow, steady, slow. Full after `n` frames. It
+// steps through its table in hundredths of a step.
 float ease(int frame, int n, float full) {
     static const int kPart[20] = {0, 2, 5, 10, 21, 33, 48, 63, 78, 93, 108, 123, 138, 153, 167, 179, 190, 195, 198, 200};
     if (frame <= 0) return 0;
     if (frame >= n) return full;
-    const float at = float(frame) * 19 / float(n);
-    const int i = int(at);
-    return full * lerp(float(kPart[i]), float(kPart[i + 1]), at - float(i)) / 200;
+    const float at = float(frame) * 19.f / float(n);
+    const int i = int(at), part = int(at * 100.f) - i * 100;
+    if (part == 0) return float(kPart[i]) * full / 200.f;
+    return float(kPart[i] * (100 - part) + kPart[i + 1] * part) * full / 20000.f;
 }
-float inAndOut(int frame, int in, int out, int end, float full) { return frame >= end ? 0 : frame < out ? ease(frame, in, full) : ease(end - frame, end - out, full); }
+// In over `in` frames, held until `out`, gone again at `end` (F_2589b8).
+float inAndOut(int frame, int in, int out, int end, float full) {
+    if (frame < 0 || frame >= end) return 0;
+    if (frame < in) return ease(frame, in, full);
+    if (frame < out) return full;
+    return ease(end - frame, end - out, full);
+}
+// How the original fades one of its colours (F_2582e0): the alpha loses what the fade, out
+// of 127, falls short by.
+uint32_t lowered(uint32_t colour, float fade) {
+    const int by = int(127.f - fade), a = int(colour & 255);
+    return by <= 0 ? colour : faded(colour, float(a < by ? 0 : a - by));
+}
 }  // namespace
 
 bool Hud::loadCourse(Disc& disc, int course) {
@@ -59,9 +73,12 @@ void Hud::side(Side s) {
 void Hud::quad(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float uw, float vh, uint32_t colour) {
     const float pw = page == Renderer::kArt ? HudArt::kW : page == Renderer::kMeter ? HudArt::kMeterW : 256, ph = page == Renderer::kArt ? HudArt::kH : page == Renderer::kMeter ? HudArt::kMeterH : 512;
     const float x0 = x_ + x * scaleX_, y0 = y * scaleY_, x1 = x0 + w * scaleX_, y1 = y0 + h * scaleY_;
+    // The clamp bounds stay ordered (lo..hi) even when uw or vh is negative, so a sprite can
+    // be mirrored by passing a negative width without the shader's clamp going astray.
+    const float ulo = std::min(u, u + uw) + 0.5f, uhi = std::max(u, u + uw) - 0.5f, vlo = std::min(v, v + vh) + 0.5f, vhi = std::max(v, v + vh) - 0.5f;
     auto corner = [&](bool right, bool low) {
         return Renderer::HudCorner{right ? x1 : x0, low ? y1 : y0, (right ? u + uw : u) / pw, (low ? v + vh : v) / ph, colour,
-                                   {(u + 0.5f) / pw, (v + 0.5f) / ph, (u + uw - 0.5f) / pw, (v + vh - 0.5f) / ph}};
+                                   {ulo / pw, vlo / ph, uhi / pw, vhi / ph}};
     };
     const Renderer::HudCorner a = corner(false, false), b = corner(true, false), c = corner(false, true), d = corner(true, true);
     const Renderer::HudCorner all[6] = {a, b, c, c, b, d};
@@ -230,15 +247,28 @@ void Hud::times(const Times& t) {
     side(Right);
     const Vec3 bar[4] = {{466, 3, 0}, {640, 3, 0}, {640, 20, 0}, {458, 20, 0}};
     fan(bar, kDim, 4);
-    sprite(243, 0, 0, 0, 0, red);
-    const int lap = std::min(std::max(t.lap, 1), 99);
+    // With rivals the place stands where the lap does, under the original's POSITION.
+    const bool place = t.place > 0;
+    sprite(place ? 242 : 243, 0, 0, 0, 0, red);
+    const int lap = std::min(std::max(place ? t.place : t.lap, 1), 99), of = place ? std::min(t.cars, 99) : t.laps;
     for (int under = 1; under >= 0; --under) {
         const float d = under ? 6 : 0;
         const uint32_t c = under ? kShadow : white;
-        if (t.laps <= 9) sprite(240, 555 + d, 58 + d, 10, 0, c);  // none for a run without end
-        if (lap > 9) sprite(238, 450 + d, 24 + d, lap / 10 % 5, lap / 50, c);
-        sprite(238, 486 + d, 24 + d, lap % 10 % 5, lap % 10 / 5, c);
-        if (t.laps <= 9) sprite(240, 578 + d, 58 + d, t.laps % 10, 0, c);
+        if (place || t.laps <= 9) sprite(240, 555 + d, 58 + d, 10, 0, c);  // none for a run without end
+        // Two digits as the original sets them (F_253ce8): the ones move right, and the tens
+        // stand further left unless the ones are a narrow 1.
+        if (lap > 9) {
+            sprite(238, float(lap % 10 == 1 ? 450 : 440) + d, 24 + d, lap / 10 % 5, lap / 50, c);
+            sprite(238, 491 + d, 24 + d, lap % 10 % 5, lap % 10 / 5, c);
+        } else {
+            sprite(238, 486 + d, 24 + d, lap % 5, lap / 5, c);
+        }
+        if (place && of > 9) {
+            sprite(240, 567 + d, 58 + d, of / 10, 0, c);
+            sprite(240, float(of % 10 == 1 ? 578 : 581) + d, 58 + d, of % 10, 0, c);
+        } else if (place || t.laps <= 9) {
+            sprite(240, 578 + d, 58 + d, of % 10, 0, c);
+        }
     }
     auto shaded = [&](float x, float y, float w, float h, bool both) {
         box(x, y, 3, h, kEdge);
@@ -266,17 +296,127 @@ void Hud::times(const Times& t) {
     time(40, 150, kTotal, t.total, kNone, white, white);
 }
 
-void Hud::map(const Place& p) {
+void Hud::map(const Place& p, const Place* other) {
     if (!ready()) return;
     side(Left);
     sprite(237, 8, 6, 0, 0, kShadow);
     sprite(237, 0, 0, 0, 0, art_.colour(kWhite));
     const MapPlace& m = kMap[course_];
-    const float x = float(m.x) + std::trunc(p.at.x * 16 / m.scale), y = float(m.y) + std::trunc(-p.at.z * 16 / m.scale), c = std::cos(p.yaw), s = std::sin(p.yaw);
-    Vec3 at[3];
-    static const float kArrow[3][2] = {{-6, 5}, {6, 5}, {0, -8}};
-    for (int i = 0; i < 3; ++i) at[i] = {x + kArrow[i][0] * c - kArrow[i][1] * s, y + kArrow[i][0] * s + kArrow[i][1] * c, 0};
-    fan(at, art_.colour(kMarker), 3);
+    auto arrow = [&](const Place& q, uint32_t colour) {
+        const float x = float(m.x) + std::trunc(q.at.x * 16 / m.scale), y = float(m.y) + std::trunc(-q.at.z * 16 / m.scale), c = std::cos(q.yaw), s = std::sin(q.yaw);
+        Vec3 at[3];
+        static const float kArrow[3][2] = {{-6, 5}, {6, 5}, {0, -8}};
+        for (int i = 0; i < 3; ++i) at[i] = {x + kArrow[i][0] * c - kArrow[i][1] * s, y + kArrow[i][0] * s + kArrow[i][1] * c, 0};
+        fan(at, colour, 3);
+    };
+    // The other car under the player's.
+    if (other) arrow(*other, art_.colour(kAmber));
+    arrow(p, art_.colour(kMarker));
+}
+
+// ---- The section display (the original's F_254c68) ----
+// It counts 0 to 359. Until 120 its heading flares in; from 120 the panel stands under all
+// else. What the original draws last lies at the bottom, so each part below draws in the
+// reverse of the original's order.
+
+void Hud::heading(int frame, const std::string& words, float ruleTo) {
+    const float shown = inAndOut(frame - 40, 30, 50, 80, 127);
+    const uint32_t rule = lowered(art_.colour(kRed), shown);
+    line(50, ruleTo, 425, rule, rule);
+    text(16, 54, 409, words, faded(0x6e6b6900, std::trunc(shown)));
+    // Pac-Man shut, as a spot that flares up and settles.
+    sprite(253, 24, 402, 3, 0, faded(0x40404000, std::trunc(inAndOut(frame, 30, 90, 120, 127) + inAndOut(frame, 20, 20, 40, 127))));
+}
+
+void Hud::panel(int frame) { spot(HudArt::kPanel, -1, 343, 384, 104, faded(0x60606000, std::trunc(inAndOut(frame - 120, 30, 210, 240, 64)))); }
+
+// A sign, the minutes, ' the seconds " the thousandths. A blank stands first when the
+// minutes are one digit, so there are always ten.
+void Hud::gapDigits(int ms, bool leading, uint32_t colour) {
+    ms = std::min(std::abs(ms), 5999999);
+    const int s = ms / 1000, minutes = s / 60, sign = leading ? 13 : 12, kBlank = 14;
+    const int glyph[10] = {minutes < 10 ? kBlank : sign, minutes < 10 ? sign : minutes / 10, minutes % 10, 10, s % 60 / 10, s % 10, 11, ms % 1000 / 100, ms % 100 / 10, ms % 10};
+    int x[10], at = minutes < 10 ? 0 : -16;
+    for (int i = 0; i < 10; ++i) {
+        x[i] = at;
+        at += art_.gapAdvance(glyph[i]);
+    }
+    for (int i = 9; i >= 0; --i) sprite(273, float(80 + x[i]), 366, glyph[i], 0, colour);
+}
+
+void Hud::section(int ms, const std::string& name, bool leading, int frame) {
+    if (!ready() || frame < 0 || frame >= kSectorFrames) return;
+    side(Left);
+    const int f = frame;
+    if (f < 120) heading(f, art_.words(HudArt::kSectionWords), 374);
+    else panel(f);
+    // Pac-Man's mouth: open, closing, shut, opening and back, a step every four frames; the
+    // ghosts' skirts swap with it.
+    int chomp = f / 4 % 6;
+    if (chomp > 3) chomp = 6 - chomp;
+    const int skirt = chomp % 2;
+    const uint32_t white = art_.colour(kWhite), blue = art_.colour(kBlue), yellow = art_.colour(kYellow);
+    float named;
+    if (!leading) {
+        // Behind: a frightened ghost comes out from under Pac-Man and runs left, a red arrow
+        // from Pac-Man after it; then Pac-Man chases it off.
+        const int ghost = f < 120 ? 0 : f < 207 ? (f - 120) * 5 / 2 : f < 237 ? 217 : f - 20;
+        const int chase = f < 237 ? 0 : (f - 237) * 3;
+        const int arrowAt = f < 237 ? ghost : 217, arrowW = f < 237 ? std::max(ghost - 37, 0) : 180;
+        const HudArt::Sprite a = art_.sprite(258);
+        if (arrowW > 0)
+            quad(Renderer::kArt, float(a.x + 1 + 212 - arrowAt), float(a.y + 1 + 12), float(arrowW), float(a.h), float(a.u), float(a.v), float(arrowW), float(a.h),
+                 lowered(art_.colour(kRed), inAndOut(f - 120, 30, 117, 132, 127)));
+        const float seen = inAndOut(f - 150, 30, 180, 210, 127);
+        sprite(260, float(254 - ghost), 386, skirt, 0, lowered(blue, seen));
+        sprite(260, float(254 - ghost), 386, 4, 0, lowered(white, seen));  // its face
+        sprite(253, float(250 - chase), 384, chomp, 0, lowered(yellow, inAndOut(f - 150, 20, 180, 210, 127)));
+        gapDigits(ms, false, lowered(art_.colour(kGreen), seen));
+        named = inAndOut(f - 120, 30, 210, 240, 127);
+    } else {
+        // Leading: Pac-Man runs left eating a row of dots, and the four ghosts come in from
+        // the right one after another, after it.
+        const int run = f < 120 ? 0 : (f - 120) * 5 / 3;
+        const uint32_t dots = lowered(yellow, inAndOut(f - 140, 20, 190, 220, 127));
+        if (280 - run > 0) {
+            int last = 20;
+            while (last < 280 - run && last < 200) last += 20;
+            for (int x = last; x >= 20; x -= 20) sprite(259, float(x), 14, 0, 0, dots);
+        }
+        const int since = f - 156;
+        if (since > 0) {
+            int count = 1;
+            while (count < 4 && 18 * count < since) ++count;
+            for (int k = count - 1; k >= 0; --k) {
+                const float x = float(264 - (since * 7 / 4 - 30 * (k + 1)));
+                const float seen = inAndOut(since - 18 * k, 20, 514 - f - 18 * k, 544 - f - 18 * k, 127);
+                sprite(260, x, 388, skirt, 0, lowered(art_.colour(kGhost + k), seen));
+                sprite(260, x, 388, 2, 0, lowered(white, seen));  // eyes
+                sprite(260, x, 388, 3, 0, lowered(blue, seen));   // and what they look at
+            }
+        }
+        sprite(253, float(284 - run), 384, chomp, 0, lowered(yellow, inAndOut(f - 150, 20, 180, 210, 127)));
+        gapDigits(ms, true, lowered(art_.colour(kGreen), inAndOut(f - 180, 30, 150, 180, 127)));
+        named = inAndOut(f - 120, 30, 210, 240, 127);
+    }
+    // The player's name under it all; behind, the original fades it twice over.
+    const uint32_t nameColour = leading ? lowered(white, named) : lowered(lowered(white, named), named);
+    text(15, float(180 - int(text(15, 0, 0, name, 0, false)) / 2), 412, name, nameColour);
+}
+
+// The race's start (kind 4): under the heading RACE INFORMATION, the place the player must
+// finish in to go on.
+void Hud::raceInfo(int qualify, int frame) {
+    if (!ready() || frame < 0 || frame >= kSectorFrames) return;
+    side(Left);
+    if (frame < 120) heading(frame, art_.words(HudArt::kRaceWords), 265);
+    else panel(frame);
+    const float a = inAndOut(frame - 120, 30, 210, 240, 127);
+    sprite(273, 164, 398, qualify, 0, lowered(art_.colour(kWhite), a));
+    text(16, 97, 405, art_.words(HudArt::kRankWords), lowered(art_.colour(kRed), a));
+    const uint32_t rule = lowered(art_.colour(kAmber), a);
+    line(26, 280, 391, rule, rule);
+    text(16, 65, 376, art_.words(HudArt::kQualifyWords), lowered(art_.colour(kGreen), a));
 }
 
 // ---- What comes and goes ----
@@ -284,18 +424,13 @@ void Hud::map(const Place& p) {
 void Hud::sector(const Sector& s, int frame) {
     if (!ready() || frame < 0 || frame >= kSectorFrames) return;
     side(Left);
+    // The same heading and panel as the section display: the original draws both with one function.
     if (frame < 120) {
-        // A spot flares up, and the words follow.
-        const float glow = frame < 24 ? ease(frame, 24, 230) : frame < 40 ? lerp(230, 127, float(frame - 24) / 16) : inAndOut(frame, 1, 90, 120, 127), words = frame < 40 ? 0 : inAndOut(frame - 40, 30, 50, 80, 127);
-        quad(Renderer::kArt, 25, 403, 28, 28, 84, 182, 28, 28, faded(0x40404000, glow));
-        if (words > 0) {
-            text(16, 54, 409, "SECTOR TIME INFORMATION", faded(0x6e6b6900, words));
-            line(50, 374, 425, faded(0x5e0f0400, words), faded(0x5e0f0400, words));
-        }
+        heading(frame, art_.words(HudArt::kSectionWords), 374);
         return;
     }
+    panel(frame);
     const float a = inAndOut(frame - 120, 30, 210, 240, 128);
-    spot(HudArt::kPanel, -1, 343, 384, 104, faded(0x60606000, a / 2));
     text(15, 86, 376, "SECTOR TIME", faded(0x00730000, a));
     char b[64];
     auto clock = [&](const char* head, int ms) {
@@ -303,6 +438,13 @@ void Hud::sector(const Sector& s, int frame) {
         return std::string(b);
     };
     line(20, 310, 408, faded(0x00e60000, a), faded(0x00e60000, a));
+    if (s.gap) {
+        // Against the leader: ahead in green, behind in red.
+        const int ms = std::abs(s.time);
+        std::snprintf(b, sizeof b, "\aS%d :%c%d\a'\a%02d\a\"\a%03d\a", s.number, s.time < 0 ? '-' : '+', ms / 60000, ms / 1000 % 60, ms % 1000);
+        text(16, 43, 395, b, faded(s.time < 0 ? 0x00730000 : 0x5e0f0400, a));
+        return;
+    }
     text(16, 43, 395, clock(("\aS" + std::to_string(s.number) + " ").c_str(), s.time), faded(art_.colour(kWhite), a));
     text(16, 43, 414, clock("\aF  ", s.fastest), faded(art_.colour(kAmber), a));
     const int d = s.time - s.fastest, ms = std::abs(d);

@@ -21,6 +21,15 @@ struct Road {
     };
     enum Zone : uint32_t { kJump = 1u << 12, kJumpReverse = 1u << 13, kTunnel = 1u << 30 };  // for the races' direction, and against it
     struct Start { float x, z, heading; };
+    // The line the rivals keep to, one per point: where on the road to aim and how much
+    // room either side of it.
+    struct Line {
+        Vec3 offset;          // from the point, metres
+        float heading;        // of the line
+        float length, spread; // to the next one, and more per metre off it
+        float ideal;          // lateral position the rivals prefer
+        float room[2];        // either side of it
+    };
 
     std::vector<Point> points;
     int lengthCm = 0;
@@ -28,6 +37,7 @@ struct Road {
     bool roughKerbs = true;  // surface 3 shakes the car on all courses but the oval
     std::vector<Start> grid;
     std::vector<int> gridPoint;
+    std::vector<Line> line;  // empty: this course has none
 
     // `file` is the course's line bundle.
     bool load(const std::vector<uint8_t>& file, int course);

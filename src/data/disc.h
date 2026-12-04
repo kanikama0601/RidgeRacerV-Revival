@@ -37,7 +37,7 @@ public:
     std::string text(uint32_t address) const;
 
 private:
-    static constexpr uint32_t kTables = 0x3044f8, kTablesEnd = 0x330000;
+    static constexpr uint32_t kTables = 0x304160, kTablesEnd = 0x333000;
     struct Entry { uint32_t sector, sectors, stored, unpacked; };
     bool readSectors(uint32_t lba, uint32_t count, uint8_t* dst);
     bool findFile(const char* name, uint32_t& lba, uint32_t& size);

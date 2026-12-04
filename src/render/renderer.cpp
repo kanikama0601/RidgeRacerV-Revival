@@ -312,24 +312,41 @@ void Renderer::upload(CarPart& out, const Car::Part& p) {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 
-void Renderer::setCar(const Car& c) {
-    upload(body_, c.body);
-    upload(inside_, c.inside);
-    upload(glass_, c.glass);
-    for (int i = 0; i < 4; ++i) { upload(hub_[i], c.hub[i]); upload(wheel_[i], c.wheel[i]); wheelPos_[i] = c.wheelPos[i]; }
+void Renderer::freeCar(CarGpu& g) {
+    for (CarPart* p : {&g.body, &g.inside, &g.glass, &g.hub[0], &g.hub[1], &g.hub[2], &g.hub[3], &g.wheel[0], &g.wheel[1], &g.wheel[2], &g.wheel[3],
+                       &g.moving[0].part, &g.moving[0].glass, &g.moving[1].part, &g.moving[1].glass})
+        if (p->vbo) { glDeleteBuffers(1, &p->vbo); glDeleteBuffers(1, &p->ibo); *p = {}; }
+    if (g.shadowVbo) glDeleteBuffers(1, &g.shadowVbo);
+    if (g.tex[0]) glDeleteTextures(kCarTextures, g.tex);
+    g = {};
+}
+
+void Renderer::clearCars(int from) {
+    for (size_t i = size_t(std::max(from, 0)); i < cars_.size(); ++i) freeCar(cars_[i]);
+    if (size_t(std::max(from, 0)) < cars_.size()) cars_.resize(size_t(std::max(from, 0)));
+}
+
+void Renderer::setCar(const Car& c, int slot) {
+    if (slot < 0) return;
+    if (size_t(slot) >= cars_.size()) cars_.resize(size_t(slot) + 1);
+    CarGpu& g = cars_[size_t(slot)];
+    freeCar(g);
+    upload(g.body, c.body);
+    upload(g.inside, c.inside);
+    upload(g.glass, c.glass);
+    for (int i = 0; i < 4; ++i) { upload(g.hub[i], c.hub[i]); upload(g.wheel[i], c.wheel[i]); g.wheelPos[i] = c.wheelPos[i]; }
     for (int i = 0; i < 2; ++i) {
-        CarMoving& m = moving_[i];
+        CarMoving& m = g.moving[i];
         m.kind = c.moving[i].kind; m.pivot = c.moving[i].pivot; m.turn = c.moving[i].turn; m.yaw = c.moving[i].yaw;
         upload(m.part, c.moving[i].part);
         upload(m.glass, c.moving[i].glass);
     }
-    if (!shadowVbo_) glGenBuffers(1, &shadowVbo_);
-    shadowCount_ = int(c.shadow.size());
-    glBindBuffer(GL_ARRAY_BUFFER, shadowVbo_);
+    glGenBuffers(1, &g.shadowVbo);
+    g.shadowCount = int(c.shadow.size());
+    glBindBuffer(GL_ARRAY_BUFFER, g.shadowVbo);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.shadow.size() * sizeof(Vec3)), c.shadow.data(), GL_STATIC_DRAW);
-    if (carTex_[0]) glDeleteTextures(kCarTextures, carTex_);
     const Page* pages[kCarTextures] = {&c.bodyTex, &c.detailTex, &c.wheelTex, &c.frameTex, &c.paneTex};
-    for (int i = 0; i < kCarTextures; ++i) carTex_[i] = makeTexture(*pages[i], false);
+    for (int i = 0; i < kCarTextures; ++i) g.tex[i] = makeTexture(*pages[i], false);
 }
 
 void Renderer::bindVertices(unsigned vbo) {
@@ -543,7 +560,9 @@ void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, cons
 
 // In the original's order: what shows through the windows has to be there before the
 // panes are laid over it. Colours are premultiplied by alpha throughout.
-void Renderer::drawCar(const CarPose& pose) {
+void Renderer::drawCar(const CarPose& pose, int slot) {
+    if (slot < 0 || size_t(slot) >= cars_.size() || !cars_[size_t(slot)].tex[0]) return;
+    const CarGpu& g = cars_[size_t(slot)];
     glUseProgram(car_.id);
     float to[9], light[12];
     for (int k = 0; k < 3; ++k) {
@@ -573,11 +592,11 @@ void Renderer::drawCar(const CarPose& pose) {
         const float a = i < 2 ? pose.steer : 0;
         const float cs = std::cos(a), sn = std::sin(a), cr = std::cos(pose.spin[i]), sr = std::sin(pose.spin[i]);
         // Turn about y, then roll about the axle.
-        hub[i] = pose.world * basis({cs, 0, sn}, {0, 1, 0}, {-sn, 0, cs}, wheelPos_[i] + Vec3{0, pose.lift[i], 0});
+        hub[i] = pose.world * basis({cs, 0, sn}, {0, 1, 0}, {-sn, 0, cs}, g.wheelPos[i] + Vec3{0, pose.lift[i], 0});
         wheel[i] = hub[i] * basis({1, 0, 0}, {0, cr, -sr}, {0, sr, cr}, {});
     }
     for (int i = 0; i < 2; ++i) {
-        const CarMoving& p = moving_[i];
+        const CarMoving& p = g.moving[i];
         const bool steers = p.kind == Car::Moving::Steering;
         const float x = steers ? p.turn : p.turn * pose.popup, y = steers ? pose.steer : p.yaw;
         const float cx = std::cos(x), sx = std::sin(x), cy = std::cos(y), sy = std::sin(y);
@@ -591,53 +610,53 @@ void Renderer::drawCar(const CarPose& pose) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);  // glass is one-sided, all else is seen from both
-    drawPart(glass_, pose.world, carTex_[kFrame]);
-    for (int i = 0; i < 2; ++i) drawPart(moving_[i].glass, moved[i], carTex_[kFrame]);
+    drawPart(g.glass, pose.world, g.tex[kFrame]);
+    for (int i = 0; i < 2; ++i) drawPart(g.moving[i].glass, moved[i], g.tex[kFrame]);
     glDisable(GL_CULL_FACE);
     glUniform1f(car_.strength, mirror);
     glUniform2f(car_.cut, 0.5f, 1);
-    drawPart(body_, pose.world, carTex_[kBody]);
-    for (int i = 0; i < 2; ++i) drawPart(moving_[i].part, moved[i], carTex_[kBody]);
+    drawPart(g.body, pose.world, g.tex[kBody]);
+    for (int i = 0; i < 2; ++i) drawPart(g.moving[i].part, moved[i], g.tex[kBody]);
     glUniform2f(car_.cut, 0.1f, 1);
-    drawPart(inside_, pose.world, carTex_[kDetail]);
-    for (int i = 0; i < 4; ++i) drawPart(hub_[i], hub[i], carTex_[kDetail]);
+    drawPart(g.inside, pose.world, g.tex[kDetail]);
+    for (int i = 0; i < 4; ++i) drawPart(g.hub[i], hub[i], g.tex[kDetail]);
     glUniform1f(car_.mirrorByAlpha, 1);
-    for (int i = 0; i < 4; ++i) drawPart(wheel_[i], wheel[i], carTex_[kWheels]);
+    for (int i = 0; i < 4; ++i) drawPart(g.wheel[i], wheel[i], g.tex[kWheels]);
     glUniform1f(car_.mirrorByAlpha, 0);
 
     glDepthMask(GL_FALSE);
     glUniform2f(car_.cut, 0, 1);
     glBlendFunc(GL_ONE, GL_ONE);
-    drawLamps(inside_, pose.world, carTex_[kDetail], pose);
-    for (int i = 0; i < 2; ++i) drawLamps(moving_[i].part, moved[i], carTex_[kDetail], pose);
-    for (int i = 0; i < 4; ++i) drawLamps(wheel_[i], wheel[i], carTex_[kWheels], pose);
+    drawLamps(g.inside, pose.world, g.tex[kDetail], pose);
+    for (int i = 0; i < 2; ++i) drawLamps(g.moving[i].part, moved[i], g.tex[kDetail], pose);
+    for (int i = 0; i < 4; ++i) drawLamps(g.wheel[i], wheel[i], g.tex[kWheels], pose);
     glUniform3f(car_.tint, 1, 1, 1);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     // As in the original, what lets more than half through hides nothing by its depth: the
     // lamps shine through their lenses.
     glUniform2f(car_.cut, 0.1f, 0.5f);
-    drawRange(body_, body_.covers, pose.world, carTex_[kBody]);
-    for (int i = 0; i < 2; ++i) drawRange(moving_[i].part, moving_[i].part.covers, moved[i], carTex_[kBody]);
+    drawRange(g.body, g.body.covers, pose.world, g.tex[kBody]);
+    for (int i = 0; i < 2; ++i) drawRange(g.moving[i].part, g.moving[i].part.covers, moved[i], g.tex[kBody]);
     glUniform2f(car_.cut, 0, 1);
     glEnable(GL_CULL_FACE);
-    drawPart(glass_, pose.world, carTex_[kPanes]);
-    for (int i = 0; i < 2; ++i) drawPart(moving_[i].glass, moved[i], carTex_[kPanes]);
+    drawPart(g.glass, pose.world, g.tex[kPanes]);
+    for (int i = 0; i < 2; ++i) drawPart(g.moving[i].glass, moved[i], g.tex[kPanes]);
     glDisable(GL_CULL_FACE);
-    drawShadow(pose);
+    drawShadow(pose, g);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 }
 
 // As in the original: the pixels whose ground lies inside the prism are found by counting
 // its sides in front of them, and lose half their light.
-void Renderer::drawShadow(const CarPose& pose) {
-    if (!shadowCount_ || pose.shadowDepth <= 0) return;
+void Renderer::drawShadow(const CarPose& pose, const CarGpu& g) {
+    if (!g.shadowCount || pose.shadowDepth <= 0) return;
     Mat4 m = pose.world * pose.shadowPlane;
     m.m[4] = 0; m.m[5] = -pose.shadowDepth; m.m[6] = 0;  // y runs down from the plane
     m = vp_ * m;
     glUseProgram(shadow_);
     glUniform4fv(uShadowMvp_, 4, m.m);
-    glBindBuffer(GL_ARRAY_BUFFER, shadowVbo_);
+    glBindBuffer(GL_ARRAY_BUFFER, g.shadowVbo);
     glDisableVertexAttribArray(aUv);
     glDisableVertexAttribArray(aCol);
     glDisableVertexAttribArray(aNormal);
@@ -648,15 +667,15 @@ void Renderer::drawShadow(const CarPose& pose) {
     glStencilFunc(GL_ALWAYS, 0, 0xff);
     glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
     glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
-    glDrawArrays(GL_TRIANGLES, 0, shadowCount_);
+    glDrawArrays(GL_TRIANGLES, 0, g.shadowCount);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glStencilFunc(GL_NOTEQUAL, 0, 0xff);
     glStencilOp(GL_KEEP, GL_KEEP, GL_ZERO);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDrawArrays(GL_TRIANGLES, 0, shadowCount_);
+    glDrawArrays(GL_TRIANGLES, 0, g.shadowCount);
     glDisable(GL_STENCIL_TEST);
     stats.draws += 2;
-    stats.triangles += shadowCount_ / 3 * 2;
+    stats.triangles += g.shadowCount / 3 * 2;
 }
 
 void Renderer::setSmoke(const Page& p) {
