@@ -29,8 +29,9 @@ struct HudArt {
     // The section display's own digits (sprite 273): how far each moves on. 0 to 9, then
     // ' " + -, and a blank that stands first when the minutes are one digit.
     int gapAdvance(int glyph) const;
-    // The section display's heading, as the executable spells it.
-    std::string sectionWords() const;
+    // The section display's words, as the executable spells them.
+    enum Words { kSectionWords, kRaceWords, kQualifyWords, kRankWords };
+    std::string words(Words w) const;
     const Shape& letter(char c) const { return letters_[c < 33 || c > 126 ? 0 : size_t(c - 32)]; }
 
     struct Spot { int u, v, w, h; };

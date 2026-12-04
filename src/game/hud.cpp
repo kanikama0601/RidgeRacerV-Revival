@@ -313,10 +313,10 @@ void Hud::map(const Place& p, const Place* other) {
 // else. What the original draws last lies at the bottom, so each part below draws in the
 // reverse of the original's order.
 
-void Hud::heading(int frame, const std::string& words) {
+void Hud::heading(int frame, const std::string& words, float ruleTo) {
     const float shown = inAndOut(frame - 40, 30, 50, 80, 127);
     const uint32_t rule = lowered(art_.colour(kRed), shown);
-    line(50, 374, 425, rule, rule);
+    line(50, ruleTo, 425, rule, rule);
     text(16, 54, 409, words, faded(0x6e6b6900, std::trunc(shown)));
     // Pac-Man shut, as a spot that flares up and settles.
     sprite(253, 24, 402, 3, 0, faded(0x40404000, std::trunc(inAndOut(frame, 30, 90, 120, 127) + inAndOut(frame, 20, 20, 40, 127))));
@@ -342,7 +342,7 @@ void Hud::section(int ms, const std::string& name, bool leading, int frame) {
     if (!ready() || frame < 0 || frame >= kSectorFrames) return;
     side(Left);
     const int f = frame;
-    if (f < 120) heading(f, art_.sectionWords());
+    if (f < 120) heading(f, art_.words(HudArt::kSectionWords), 374);
     else panel(f);
     // Pac-Man's mouth: open, closing, shut, opening and back, a step every four frames; the
     // ghosts' skirts swap with it.
@@ -398,6 +398,21 @@ void Hud::section(int ms, const std::string& name, bool leading, int frame) {
     text(15, float(180 - int(text(15, 0, 0, name, 0, false)) / 2), 412, name, nameColour);
 }
 
+// The race's start (kind 4): under the heading RACE INFORMATION, the place the player must
+// finish in to go on.
+void Hud::raceInfo(int qualify, int frame) {
+    if (!ready() || frame < 0 || frame >= kSectorFrames) return;
+    side(Left);
+    if (frame < 120) heading(frame, art_.words(HudArt::kRaceWords), 265);
+    else panel(frame);
+    const float a = inAndOut(frame - 120, 30, 210, 240, 127);
+    sprite(273, 164, 398, qualify, 0, lowered(art_.colour(kWhite), a));
+    text(16, 97, 405, art_.words(HudArt::kRankWords), lowered(art_.colour(kRed), a));
+    const uint32_t rule = lowered(art_.colour(kAmber), a);
+    line(26, 280, 391, rule, rule);
+    text(16, 65, 376, art_.words(HudArt::kQualifyWords), lowered(art_.colour(kGreen), a));
+}
+
 // ---- What comes and goes ----
 
 void Hud::sector(const Sector& s, int frame) {
@@ -405,7 +420,7 @@ void Hud::sector(const Sector& s, int frame) {
     side(Left);
     // The same heading and panel as the section display: the original draws both with one function.
     if (frame < 120) {
-        heading(frame, art_.sectionWords());
+        heading(frame, art_.words(HudArt::kSectionWords), 374);
         return;
     }
     panel(frame);

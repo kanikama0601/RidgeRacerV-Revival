@@ -37,6 +37,9 @@ public:
     // the original plays it over 0..kSectorFrames: the heading flares in, then on the panel
     // Pac-Man chases a frightened ghost (behind) or runs ahead of the pack (leading).
     void section(int ms, const std::string& name, bool leading, int frame);
+    // In a Grand Prix, as the player first crosses the line, in the section display's place:
+    // the place the race must be finished in to go on.
+    void raceInfo(int qualify, int frame);
     void sector(const Sector& s, int frame);          // 0 to kSectorFrames
     void wrongWay(int frame);                         // 0 to kWrongWayFrames
     void pause(int frame, int chosen, int chosenFor, const std::string& note);
@@ -60,7 +63,7 @@ private:
     void time(float x, float y, const int* offsets, int ms, const int* prefix, uint32_t prefixColour, uint32_t colour);
     void plate(float y);
     // What the section and sector displays share: the heading until frame 120, then the panel.
-    void heading(int frame, const std::string& words);
+    void heading(int frame, const std::string& words, float ruleTo);  // the rule under the words ends at ruleTo
     void panel(int frame);
     void gapDigits(int ms, bool leading, uint32_t colour);  // the gap, in the section display's own digits
     void shape(const HudArt::Shape& s, float x, float y, float sx, float sy, float angle, float pivotY, uint32_t colour, int shift = -1);

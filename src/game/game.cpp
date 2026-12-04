@@ -493,6 +493,9 @@ void Game::step(const Controls& given) {
             if (best_ <= 0 || last_ < best_) best_ = last_;
             time_ = 0;
         }
+        // A Grand Prix's first crossing of the line starts the race information, on the count
+        // the section display behind uses (as the original's lap change, 0x215334).
+        if (lap_ == 0 && mode_ == kGrandPrix && !rivals_.empty() && !replay_) sectorFrame_ = 0;
         ++lap_;
         if (mode_ != kFreeRun && lap_ > laps()) {
             lap_ = laps();
@@ -1002,8 +1005,10 @@ void Game::raceHud() {
     }
     display_.meter({v_.engine.tacho, v_.engine.gear, int(v_.kmh()), manual_, lamps_[kHeadLamp] > 0});
     // A Grand Prix shows the Pac-Man section display, behind first; otherwise the sector-time panel.
+    // On that count, on the first lap before its first section line, the race information.
     if (!rivals_.empty()) {
-        if (sectorFrame_ >= 0) display_.section(gapMs_, name_, false, sectorFrame_);
+        if (sectorFrame_ >= 0 && lap_ == 1 && nextGate_[0] == 0) display_.raceInfo(gpRace_[gp_][gpAt_].qualify, sectorFrame_);
+        else if (sectorFrame_ >= 0) display_.section(gapMs_, name_, false, sectorFrame_);
         else display_.section(leadMs_, name_, true, leadFrame_);
     } else
         display_.sector(sector_, sectorFrame_);
