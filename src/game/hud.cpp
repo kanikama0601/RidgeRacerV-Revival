@@ -255,11 +255,17 @@ void Hud::times(const Times& t) {
         const float d = under ? 6 : 0;
         const uint32_t c = under ? kShadow : white;
         if (place || t.laps <= 9) sprite(240, 555 + d, 58 + d, 10, 0, c);  // none for a run without end
-        if (lap > 9) sprite(238, 450 + d, 24 + d, lap / 10 % 5, lap / 50, c);
-        sprite(238, 486 + d, 24 + d, lap % 10 % 5, lap % 10 / 5, c);
+        // Two digits as the original sets them (F_253ce8): the ones move right, and the tens
+        // stand further left unless the ones are a narrow 1.
+        if (lap > 9) {
+            sprite(238, float(lap % 10 == 1 ? 450 : 440) + d, 24 + d, lap / 10 % 5, lap / 50, c);
+            sprite(238, 491 + d, 24 + d, lap % 10 % 5, lap % 10 / 5, c);
+        } else {
+            sprite(238, 486 + d, 24 + d, lap % 5, lap / 5, c);
+        }
         if (place && of > 9) {
-            sprite(240, 578 + d, 58 + d, of / 10, 0, c);
-            sprite(240, 598 + d, 58 + d, of % 10, 0, c);
+            sprite(240, 567 + d, 58 + d, of / 10, 0, c);
+            sprite(240, float(of % 10 == 1 ? 578 : 581) + d, 58 + d, of % 10, 0, c);
         } else if (place || t.laps <= 9) {
             sprite(240, 578 + d, 58 + d, of % 10, 0, c);
         }
