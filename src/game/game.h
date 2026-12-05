@@ -57,8 +57,11 @@ public:
 
 private:
     enum State { Menu, Countdown, Race, Finished, Paused };
-    // While in the menus: which. kSetup is the course and car.
-    enum Screen { kTop, kModes, kOptions, kMessage, kSetup, kGpSelect };
+    // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
+    // menu), kRaceModes its SELECT RACE MODE; kSetup is the course and car.
+    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect };
+    // SELECT GAME MODE's choices, in the original's order.
+    enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order; those with rivals other than the Grand Prix
     // cannot be played here yet.
     enum Mode { kGrandPrix, kDuel, kTimeAttack, kPylon, kFreeRun, kTrial, kPacMan, kModeExit, kModes_ };
@@ -66,6 +69,9 @@ private:
     void menu(const Input& in);
     void menuHud();
     void toScreen(Screen s);
+    void toModes(Screen s);  // SELECT GAME MODE or SELECT RACE MODE, from its start
+    void modesFrame();       // what those count each frame
+    Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
     void loadSave();
     std::string songName() const;
@@ -143,7 +149,12 @@ private:
     Menus menus_;
     Screen screen_ = kTop, after_ = kTop;
     Mode mode_ = kTimeAttack;
-    int screenFrame_ = 0, topChoice_ = 0, modeChoice_ = kTimeAttack, optionChoice_ = 0;
+    int screenFrame_ = 0, topChoice_ = 0, optionChoice_ = 0;
+    // The two mode screens, as the original keeps them: the choice; 0 while coming in, then 1;
+    // frames since the choice's picture began (to 119); the black over SELECT GAME MODE as it
+    // comes in; frames in the menus, for the tiles behind.
+    int modeChoice_ = 0, modeState_ = 0, modeCounter_ = 0, modeFade_ = 0, menuFrame_ = 0;
+    Screen optionsFrom_ = kTop;  // where the options go back to
     uint32_t notice_ = 0;  // the executable's words shown by kMessage
     bool saveFailed_ = false;  // after a race: said when back in the menus
     int records_[3][7] = {}, fastest_[3][7][3] = {};  // since the game was started

@@ -51,10 +51,12 @@ public:
 
     // The race display: pictures of premultiplied colour, and coloured by the original's
     // scale (RRGGBBAA, 0x80 = 1.0). Places are in pixels of the screen.
-    enum HudPage { kArt, kMeter, kBar, kMenu, kHudPages };
+    // kMenuPicture: a menu's moving picture, sent again whenever it changes.
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kHudPages };
     // `in`: what of the page may show, so that the picture next to it does not.
     struct HudCorner { float x, y, u, v; uint32_t colour; float in[4]; };
     void setHudPage(HudPage page, const Page& p);
+    void updateHudPage(HudPage page, const Page& p);  // the same size as the page it replaces
     void setHudWhite(float u, float v) { whiteU_ = u; whiteV_ = v; }  // a white place in kArt
     void hudTriangles(HudPage page, const HudCorner* c, int count);
     void hudFan(const Vec3* at, const uint32_t* colours, int count);  // plain colours, x and y

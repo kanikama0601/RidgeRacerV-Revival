@@ -40,7 +40,14 @@ const int kCourseSong[] = {4, 5, 8, 5, 2, 0, 0};  // the original's choice for d
 constexpr float kRest = 1;  // seconds for a car to settle on its springs
 
 // The executable's words, by address: the modes and what they are, the main menu's.
-constexpr uint32_t kSelectMode = 0x32b9a8, kModeNames = 0x32b9d0, kExitName = 0x32b9c0, kModeNotes = 0x32ba78, kExitNote = 0x32ba40;
+constexpr uint32_t kSelectMode = 0x32b9a8, kModeNames = 0x32b9d0, kExitName = 0x32b9c0, kExitNote = 0x32ba40;
+// SELECT GAME MODE: its choices' names, and the two lines that tell of each.
+constexpr uint32_t kFactoryNames = 0x32b6b0, kFactoryNotes = 0x32b6e8, kFactoryNotes2 = 0x32b870;
+// SELECT RACE MODE: its title, and the second line telling of each mode (EXIT's first).
+constexpr uint32_t kSelectRaceMode = 0x32bd60, kModeNotes2 = 0x32bc00;
+// The modes SELECT RACE MODE offers at first, which are those played here.
+constexpr int kRaceList[] = {0, 2, 4};  // Grand Prix, Time Attack, Free Run; then EXIT
+constexpr int kRaceItems = int(sizeof kRaceList / sizeof kRaceList[0]) + 1;
 constexpr uint32_t kMainMenuWord = 0x32c228, kOptionWord = 0x32b6d8, kExitWord = 0x32b6e0, kBackNote = 0x32b6e8 + 6 * 56;
 // The Grand Prix: per GP, the course of each race, its time of day, and the place that
 // must be reached to go on (0: no such race); the laps of every race of a GP.
@@ -319,6 +326,7 @@ void Game::clockSectors() {
 
 void Game::toMenu() {
     state_ = Menu;
+    menus_.resetPanel();
     resetRace();
     if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusic);
 }
@@ -449,7 +457,7 @@ void Game::step(const Controls& given) {
         return;
     }
     if (state_ == Paused) { ++pauseFrame_; ++chosenFor_; }
-    if (state_ == Menu) ++screenFrame_;
+    if (state_ == Menu) { ++screenFrame_; modesFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -670,6 +678,30 @@ void Game::toScreen(Screen s) {
     screenFrame_ = 0;
 }
 
+void Game::toModes(Screen s) {
+    toScreen(s);
+    modeChoice_ = modeState_ = modeCounter_ = 0;
+    modeFade_ = 128;
+}
+
+// What the original's two mode screens count each frame: SELECT GAME MODE's black lifts by
+// 4 of 128 while it comes in, its picture held at the start; then the picture runs, every
+// second frame one of its 60.
+void Game::modesFrame() {
+    ++menuFrame_;
+    if (screen_ != kModes && screen_ != kRaceModes) return;
+    if (screen_ == kModes && modeState_ == 0) {
+        modeFade_ -= 4;
+        if (modeFade_ <= 0) modeState_ = 1;
+        modeCounter_ = 0;
+    }
+    if (modeCounter_ != 0x77) ++modeCounter_;
+}
+
+Game::Mode Game::raceMode() const {
+    return modeChoice_ < kRaceItems - 1 ? Mode(kRaceList[modeChoice_]) : kModeExit;
+}
+
 void Game::notice(uint32_t words, Screen after) {
     notice_ = words;
     after_ = after;
@@ -704,26 +736,64 @@ void Game::menu(const Input& in) {
         const bool on[Menus::kTopItems] = {true, savedRead_, false, saveFile_.enabled(), true};
         if (!on[topChoice_]) { beep(kNotice); break; }
         beep(kChoose);
-        if (topChoice_ == Menus::kNewEntry) { select(0, 0, 0); toScreen(kModes); }
-        else if (topChoice_ == Menus::kContinue) { restore(); toScreen(kModes); }
+        if (topChoice_ == Menus::kNewEntry) { select(0, 0, 0); menus_.resetPanel(); toModes(kModes); }
+        else if (topChoice_ == Menus::kContinue) { restore(); menus_.resetPanel(); toModes(kModes); }
         else if (topChoice_ == Menus::kLoad) loadSave();
-        else { optionChoice_ = 0; toScreen(kOptions); }
+        else { optionChoice_ = 0; optionsFrom_ = kTop; toScreen(kOptions); }
         break;
     }
+    // As the original: nothing is taken while the screen comes in; left and right only once
+    // the picture has run 20 frames; triangle goes to EXIT, and from EXIT leaves.
     case kModes:
-        move(modeChoice_, kModes_);
-        if (in.back || (ok && modeChoice_ == kModeExit)) { beep(kBack); toScreen(kTop); }
-        else if (ok && modeChoice_ == kGrandPrix && gpRead_) { beep(kChoose); mode_ = kGrandPrix; toScreen(kGpSelect); }
-        else if (ok && modeChoice_ != kTimeAttack && modeChoice_ != kFreeRun) beep(kNotice);  // these need rivals not yet here
-        else if (ok) { beep(kChoose); mode_ = Mode(modeChoice_); toScreen(kSetup); }
+        if (modeState_ != 1) break;
+        if (modeCounter_ >= 20 && (in.left || in.right)) {
+            modeChoice_ = (modeChoice_ + (in.right ? 1 : kFactory_ - 1)) % kFactory_;
+            modeCounter_ = 0;
+            beep(kMove);
+        }
+        if (ok && modeChoice_ != kRace && modeChoice_ != kOption && modeChoice_ != kFactoryExit) beep(kNotice);  // DESIGN, GARAGE, RECORD and SAVE are not here yet
+        else if (ok) {
+            beep(kChoose);
+            if (modeChoice_ == kRace) toModes(kRaceModes);
+            else if (modeChoice_ == kOption) { optionChoice_ = 0; optionsFrom_ = kModes; toScreen(kOptions); }
+            else toScreen(kTop);
+        } else if (in.back) {
+            beep(kBack);
+            if (modeChoice_ != kFactoryExit) { modeChoice_ = kFactoryExit; modeCounter_ = 0; }
+            else toScreen(kTop);
+        }
         break;
+    case kRaceModes: {
+        if (modeState_ == 0 && modeCounter_ >= 20) modeState_ = 1;
+        if (modeState_ != 1) break;
+        if (modeCounter_ >= 20 && (in.left || in.right)) {
+            modeChoice_ = (modeChoice_ + (in.right ? 1 : kRaceItems - 1)) % kRaceItems;
+            modeCounter_ = 0;
+            beep(kMove);
+        }
+        const Mode m = raceMode();
+        // EXIT goes back to SELECT GAME MODE as it is, at RACE, without coming in again.
+        auto leave = [&] { toModes(kModes); modeState_ = 1; };
+        if (ok && m == kModeExit) { beep(kChoose); leave(); }
+        else if (ok && m == kGrandPrix && !gpRead_) beep(kNotice);
+        else if (ok && m == kGrandPrix) { beep(kChoose); mode_ = kGrandPrix; toScreen(kGpSelect); }
+        else if (ok) { beep(kChoose); mode_ = m; toScreen(kSetup); }
+        else if (in.back) {
+            beep(kBack);
+            if (m != kModeExit) { modeChoice_ = kRaceItems - 1; modeCounter_ = 0; }
+            else leave();
+        }
+        break;
+    }
     case kOptions: {
         move(optionChoice_, kOptions_);
         const int by = in.right || (in.accept && optionChoice_ != kOptionExit) ? 1 : in.left ? -1 : 0;
         if (in.back || (ok && optionChoice_ == kOptionExit)) {
             beep(kBack);
-            if (keep()) toScreen(kTop);
-            else notice(kSaveFailed, kTop);
+            // Back to SELECT GAME MODE as the original comes back to it: from its start.
+            if (optionsFrom_ == kModes) toModes(kModes);
+            else toScreen(kTop);
+            if (!keep()) notice(kSaveFailed, screen_);
         } else if (by && optionChoice_ == kGearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
         else if (by && optionChoice_ == kMusic) { song_ = (song_ + by + kSongCount + 2) % (kSongCount + 2); beep(kMove); }
         else if (by && optionChoice_ == kView) { cam_ ^= 1; beep(kMove); }
@@ -734,7 +804,7 @@ void Game::menu(const Input& in) {
         break;
     case kGpSelect:
         move(gpChoice_, kGps + 1);
-        if (in.back || (ok && gpChoice_ == kGps)) { beep(kBack); toScreen(kModes); }
+        if (in.back || (ok && gpChoice_ == kGps)) { beep(kBack); toModes(kRaceModes); }
         else if (ok && !gpPlayable(gpChoice_)) beep(kNotice);
         else if (ok) {
             beep(kChoose);
@@ -752,7 +822,7 @@ void Game::menu(const Input& in) {
         const int v = in.next ? (variant_ + 1) % Car::kVariants : variant_;
         if (c != courseId_ || k != carId_ || v != variant_) { select(c, k, v); beep(kMove); }
         if (in.gearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
-        if (in.back && menus_.ready()) { beep(kBack); toScreen(gp ? kGpSelect : kModes); }
+        if (in.back && menus_.ready()) { beep(kBack); if (gp) toScreen(kGpSelect); else toModes(kRaceModes); }
         else if (ok && gp) { beep(kChoose); if (!startGp()) { toMenu(); notice(kDataError, kSetup); } }
         else if (ok) { beep(kChoose); startDrive(); }
         break;
@@ -766,16 +836,38 @@ std::string Game::songName() const {
 
 void Game::menuHud() {
     switch (screen_) {
-    case kTop: {
-        const bool on[Menus::kTopItems] = {true, savedRead_, false, saveFile_.enabled(), true};
-        menus_.top(screenFrame_, topChoice_, on);
+    case kTop:
+        menus_.top(screenFrame_, topChoice_);
         break;
-    }
-    case kModes: {
-        std::vector<Menus::Item> items;
-        for (int i = 0; i < kModes_; ++i)
-            items.push_back({disc_.text(i == kModeExit ? kExitName : kModeNames + uint32_t(16 * i)), "", (i == kGrandPrix && gpRead_) || i == kTimeAttack || i == kFreeRun || i == kModeExit});
-        menus_.list(disc_.text(kSelectMode), items, modeChoice_, disc_.text(modeChoice_ == kModeExit ? kExitNote : kModeNotes + uint32_t(56 * modeChoice_)));
+    case kModes:
+    case kRaceModes: {
+        // The team: its name, the original's number and colours for a new one, no distance yet.
+        const Menus::Team team{name_, 99, 0};
+        Menus::Modes m;
+        m.counter = modeCounter_;
+        m.frame = menuFrame_;
+        if (screen_ == kModes) {
+            const uint32_t k = uint32_t(modeChoice_);
+            m.title = disc_.text(kSelectMode);
+            m.name = disc_.text(kFactoryNames + 8 * k);
+            m.notes[0] = disc_.text(kFactoryNotes + 56 * k);
+            m.notes[1] = disc_.text(kFactoryNotes2 + 44 * k);
+            m.clip = modeChoice_;
+            m.fade = modeState_ == 0 ? modeFade_ : 0;
+            m.info = 32 + modeChoice_;
+        } else {
+            // EXIT is the original's eighth, after its seven modes, before them in its tables.
+            const Mode mode = raceMode();
+            const uint32_t k = mode == kModeExit ? 0 : uint32_t(mode) + 1;
+            m.title = disc_.text(kSelectRaceMode);
+            m.name = disc_.text(kExitName + 16 * k);
+            m.notes[0] = disc_.text(kExitNote + 56 * k);
+            m.notes[1] = disc_.text(kModeNotes2 + 44 * k);
+            m.clip = mode == kModeExit ? 6 : mode + 7;
+            m.swap = mode == kModeExit;
+            m.info = 40 + mode;
+        }
+        menus_.modes(m, team);
         break;
     }
     case kOptions: {

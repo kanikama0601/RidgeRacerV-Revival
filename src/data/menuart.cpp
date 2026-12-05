@@ -7,12 +7,41 @@
 
 namespace rrv {
 namespace {
-// Entries of R5.ALL: the plates and fonts, then the main menu's own pictures. Both are
-// uploads to the GS as they stand.
-constexpr int kFiles[] = {515, 761};
+// Entries of R5.ALL that the original sends to the GS before it draws from them; a bundle's
+// part where `part` is not -1. Some share the same place there, so each group is apart.
+struct Upload { int file, part; };
+// The plates, fonts and tiles, then the main menu's own pictures.
+const Upload kMenuFiles[] = {{515, -1}, {761, -1}};
+// The information panel, sent again each frame before it is drawn.
+const Upload kPanel[] = {{758, -1}};
+// What the shared bundle sends just before the buttons under the panel are drawn: the
+// letters of their words, then the buttons.
+const Upload kGuide[] = {{524, 3}, {524, 9}};
+// The information's letters, sent each frame before they are drawn.
+const Upload kInfo[] = {{525, -1}};
 // Addresses in the executable.
 constexpr uint32_t kSpriteTable = 0x3044f8, kFontTable = 0x305a20, kAdvances = 0x305b90, kCells = 0x3060d0;
-constexpr int kGap = 2;  // between pictures, so that filtering does not reach the next
+constexpr int kInfoHeight = 388;  // of file 525's letters
+constexpr int kGap = 2;           // between pictures, so that filtering does not reach the next
+
+bool upload(Disc& disc, const Upload* list, size_t n, GsMem& gs) {
+    std::vector<uint8_t> d;
+    for (size_t i = 0; i < n; ++i) {
+        if (!disc.load(list[i].file, d)) return false;
+        const uint8_t* p = d.data();
+        size_t size = d.size();
+        if (list[i].part >= 0) {
+            const uint32_t k = uint32_t(list[i].part), count = size >= 4 ? u32(p) : 0;
+            if (k >= count || size < 8 + 4 * size_t(count)) return false;
+            const uint32_t from = u32(p + 4 + 4 * k), to = k + 1 < count ? u32(p + 8 + 4 * k) : uint32_t(size);
+            if (from > to || to > size) return false;
+            p += from;
+            size = to - from;
+        }
+        if (!gs.upload(p, size)) return false;
+    }
+    return true;
+}
 
 // Copies part of a texture, with its colours multiplied by how solid they are.
 void copy(const GsMem& gs, uint64_t tex0, int u, int v, int w, int h, Page& to, int x, int y) {
@@ -53,14 +82,15 @@ bool MenuArt::load(Disc& disc, Page& page) {
     ready_ = false;
     const uint8_t* sprites = disc.table(kSpriteTable);
     const uint8_t* fonts = disc.table(kFontTable);
-    if (!sprites || !fonts) return false;
-    GsMem gs;
-    std::vector<uint8_t> d;
-    for (int f : kFiles)
-        if (!disc.load(f, d) || !gs.upload(d.data(), d.size())) return false;
+    if (!sprites || !fonts || !disc.table(kCells) || !disc.table(kAdvances)) return false;
+    GsMem menu, panel, guide, info;
+    if (!upload(disc, kMenuFiles, sizeof kMenuFiles / sizeof kMenuFiles[0], menu) || !upload(disc, kPanel, 1, panel) ||
+        !upload(disc, kGuide, sizeof kGuide / sizeof kGuide[0], guide) || !upload(disc, kInfo, 1, info))
+        return false;
+    auto from = [&](int sprite) -> const GsMem& { return sprite == 27 ? panel : sprite >= 71 && sprite <= 81 ? guide : menu; };
 
     // What goes in the page, with where it comes from.
-    struct Piece { uint64_t tex0; int u, v, w, h; Sprite* sprite; Font* font; };
+    struct Piece { const GsMem* gs; uint64_t tex0; int u, v, w, h; Sprite* sprite; Font* font; bool letters; };
     std::vector<Piece> pieces;
     for (size_t i = 0; i < sizeof kFonts / sizeof kFonts[0]; ++i) {
         const uint8_t* p = fonts + size_t(kFonts[i]) * 16;
@@ -69,7 +99,8 @@ bool MenuArt::load(Disc& disc, Page& page) {
         Font& f = fonts_[i];
         f = {cell(0), cell(1), cell(2), 0, 0, reinterpret_cast<const int8_t*>(disc.table(kAdvances) + k * 96)};
         if (f.columns < 1 || f.w < 1 || f.h < 1) return false;
-        pieces.push_back({u64(p), u16(p + 8), u16(p + 10), f.w * f.columns, (96 + f.columns - 1) / f.columns * f.h, nullptr, &f});
+        pieces.push_back({kFonts[i] == 15 ? &guide : &menu, u64(p), u16(p + 8), u16(p + 10), f.w * f.columns, (96 + f.columns - 1) / f.columns * f.h,
+                          nullptr, &f, false});
     }
     for (size_t i = 0; i < sizeof kSprites / sizeof kSprites[0]; ++i) {
         const uint8_t* p = sprites + size_t(kSprites[i]) * 24;
@@ -77,8 +108,11 @@ bool MenuArt::load(Disc& disc, Page& page) {
         Sprite& s = sprites_[i];
         s = {at(0), at(1), at(4), at(5), 0, 0};
         if (s.w < 1 || s.h < 1) return false;
-        pieces.push_back({u64(p), at(2), at(3), s.w, s.h, &s, nullptr});
+        pieces.push_back({&from(kSprites[i]), u64(p), at(2), at(3), s.w, s.h, &s, nullptr, false});
     }
+    // The letters are drawn with the first sprite's texture, from its corner.
+    pieces.push_back({&info, u64(sprites), 0, 0, kGlyph * kGlyphColumns, kInfoHeight, nullptr, nullptr, true});
+    pieces.push_back({nullptr, 0, 0, 0, 4, 4, nullptr, nullptr, false});  // plain
 
     // Rows, tallest first.
     page = {kW, kH, false, std::vector<uint32_t>(size_t(kW) * kH)};
@@ -87,9 +121,17 @@ bool MenuArt::load(Disc& disc, Page& page) {
     for (Piece& p : pieces) {
         if (x + p.w > kW) { x = 0; y += row + kGap; row = 0; }
         if (y + p.h > kH) return false;
-        copy(gs, p.tex0, p.u, p.v, p.w, p.h, page, x, y);
+        if (p.gs) copy(*p.gs, p.tex0, p.u, p.v, p.w, p.h, page, x, y);
+        else {
+            // Half white: what the GS draws without a picture has its colour as given, 0xff
+            // full, where a picture's colour is doubled.
+            for (int j = 0; j < p.h; ++j) std::fill_n(&page.px[size_t(y + j) * kW + size_t(x)], p.w, 0xff808080u);
+            whiteU = (float(x) + 2) / kW;
+            whiteV = (float(y) + 2) / kH;
+        }
         if (p.sprite) { p.sprite->u = x; p.sprite->v = y; }
         if (p.font) { p.font->u = x; p.font->v = y; }
+        if (p.letters) { glyphU = x; glyphV = y; glyphRows = p.h / kGlyph; }
         x += p.w + kGap;
         row = std::max(row, p.h);
     }

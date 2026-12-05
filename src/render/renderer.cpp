@@ -857,6 +857,12 @@ void Renderer::setHudPage(HudPage page, const Page& p) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 }
 
+void Renderer::updateHudPage(HudPage page, const Page& p) {
+    if (!hudTex_[page]) { setHudPage(page, p); return; }
+    glBindTexture(GL_TEXTURE_2D, hudTex_[page]);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, p.w, p.h, GL_RGBA, GL_UNSIGNED_BYTE, p.px.data());
+}
+
 void Renderer::beginHud() {
     hudVerts_.clear();
     hudRuns_.clear();
