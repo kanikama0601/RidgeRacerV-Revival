@@ -115,6 +115,15 @@ void Menus::quad(Renderer::HudPage page, float x, float y, float w, float h, flo
     r_.hudTriangles(page, all, 6);
 }
 
+void Menus::across(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float pw, float ph, uint32_t colour) {
+    const float left = screenLeft(), right = screenRight();
+    if (x > left) quad(page, left, y, x - left, h, u, v, 1, h, pw, ph, colour);
+    quad(page, x, y, w, h, u, v, w, h, pw, ph, colour);
+    if (x + w < right) quad(page, x + w, y, right - x - w, h, u + w - 1, v, 1, h, pw, ph, colour);
+}
+
+float Menus::screenRight() const { return (float(r_.width()) - x_) / scaleX_; }
+
 // The original puts a sprite a row and a column before the place it is given.
 void Menus::sprite(int id, float x, float y, uint32_t colour, float w) {
     const MenuArt::Sprite& s = art_.sprite(id);
@@ -258,7 +267,7 @@ void Menus::top(int frame, int chosen) {
 // The original's tiles fill its screen, ten across and eight down, each one of four turned
 // on a step every two frames. Here they go on past its sides to fill a wider screen.
 void Menus::tiles(int frame) {
-    const float left = -x_ / scaleX_, right = (float(r_.width()) - x_) / scaleX_;
+    const float left = screenLeft(), right = screenRight();
     for (int c = int(std::floor(left / 64)); c * 64 < right; ++c)
         for (int r = 0; r < 8; ++r) {
             const int k = ((frame / 2 + c * 10 + r) % 4 + 4) % 4;
@@ -299,7 +308,7 @@ void Menus::picture(int clip, int frame, bool swap) {
         }
         r_.updateHudPage(Renderer::kMenuPicture, picture_);
     }
-    quad(Renderer::kMenuPicture, -1, 111, kPictureW, kPictureH, 0, 0, kPictureW, kPictureH, kPictureW, kPictureH, kGrey);
+    across(Renderer::kMenuPicture, -1, 111, kPictureW, kPictureH, 0, 0, kPictureW, kPictureH, kGrey);
 }
 
 // A flat triangle pointing up, down, left or right from `x`, `y`.
@@ -442,11 +451,13 @@ void Menus::buttons(int kind, uint32_t c, uint32_t lines) {
     }
 }
 
-// Drawn from the bottom up, the reverse of the original's order of calls.
+// Drawn from the bottom up, the reverse of the original's order of calls. On a wider screen
+// what is centred stays in the middle; the background, the band of the picture and the panel
+// reach out to the sides, and the arrows keep their distance from them.
 void Menus::modes(const Modes& m, const Team& t) {
     if (!ready()) return;
     side(Centre);
-    const float left = -x_ / scaleX_, wide = float(r_.width()) / scaleX_;
+    const float left = screenLeft(), right = screenRight(), wide = right - left;
     // Behind: the tiles, darkened and lined. Here these reach past the original's sides.
     tiles(m.frame);
     rect(left, 0, wide, 448, colour(129));
@@ -461,11 +472,12 @@ void Menus::modes(const Modes& m, const Team& t) {
     centred(7, 288, "\"" + m.name + "\"");
     line(128, 103, 512, 103, colour(243), colour(243));
     centred(1, 86, m.title);
-    arrow(567, 194, 28, 3, kBlack);
-    arrow(86, 194, 28, 2, kBlack);
+    arrow(right - 640 + 567, 194, 28, 3, kBlack);
+    arrow(left + 86, 194, 28, 2, kBlack);
     if (m.fade > 0) rect(left, 0, wide, 448, uint32_t(m.fade));
     // Above that fade: the panel with its buttons, its words, and the team.
-    sprite(27, 0, 0, kGrey);
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
     guide(1);
     info(m.info);
     team(t);

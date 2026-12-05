@@ -26,7 +26,8 @@ constexpr float kCountdown = 239 / 60.f;
 
 // ---- Music: entries of R5.ALL, and loudness of 65536 ----
 // The groups the original sets its sounds' loudness by.
-constexpr float kEffects = 0xb17b / 65536.f, kMusic = 0xb53b / 65536.f;
+// (kMusicLevel: Game's own kMusic, an option, would be found before it in Game's code.)
+constexpr float kEffects = 0xb17b / 65536.f, kMusicLevel = 0xb53b / 65536.f;
 struct Tune { const char* name; int file, level; };
 const Tune kMenuTune{"", 3, 0xcb66}, kCountTune{"", 37, 0xffff};
 const Tune kSongs[] = {
@@ -328,7 +329,7 @@ void Game::toMenu() {
     state_ = Menu;
     menus_.resetPanel();
     resetRace();
-    if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusic);
+    if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
 }
 
 void Game::startDrive() {
@@ -339,7 +340,7 @@ void Game::startDrive() {
 void Game::playSong() {
     if (song_ > kSongCount) { audio_.music.play(-1, 0); return; }
     const Tune& t = kSongs[song_ ? song_ - 1 : kCourseSong[courseId_]];
-    audio_.music.play(t.file, float(t.level) / 65536 * kMusic);
+    audio_.music.play(t.file, float(t.level) / 65536 * kMusicLevel);
 }
 
 // One frame of sound, after the car's.

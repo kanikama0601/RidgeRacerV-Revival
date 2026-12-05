@@ -50,6 +50,11 @@ private:
         quad(Renderer::kMenu, x, y, w, h, u, v, uw, vh, MenuArt::kW, MenuArt::kH, colour);
     }
     void sprite(int id, float x, float y, uint32_t colour, float w = -1);
+    // A picture that fills the original's width, out to a wider screen's sides: its first and
+    // last columns stretched there, as the GS draws past a clamped texture's edge.
+    void across(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float pw, float ph, uint32_t colour);
+    float screenLeft() const { return -x_ / scaleX_; }  // the screen's sides, on the original's
+    float screenRight() const;                          // 640 wide one
     float text(int font, float x, float y, const std::string& s, uint32_t colour);
     int width(int font, const std::string& s) const;  // as the original measures, with any font's steps
     void plate(int body, int end, float x, float y, float to);
