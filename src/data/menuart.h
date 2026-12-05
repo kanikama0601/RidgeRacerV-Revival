@@ -12,17 +12,33 @@ struct MenuArt {
     // `x`, `y`: added to where it is drawn, on the original's 640 by 448 screen; `u`, `v`:
     // its place in the page.
     struct Sprite { int x = 0, y = 0, w = 0, h = 0, u = 0, v = 0; };
+    // How much of the texture past a sprite's own the page keeps, for those the original draws
+    // from further along: "Round" and its four numbers after it, each a step of the sprite's
+    // width on; the courses' seven names and the classes' three, each a row of its height down,
+    // with the one more row the original reaches.
+    static void extent(int id, int& w, int& h) {
+        if (id == 30) w *= 9;
+        else if (id == 31) h = 7 * h + 1;
+        else if (id == 32) h = 3 * h + 1;
+    }
     struct Font { int w = 0, h = 0, columns = 0, u = 0, v = 0; const int8_t* advance = nullptr; };  // pictures from ' ' on
-    static constexpr int kW = 1024, kH = 1024;
-    // The information panel and its buttons; the plates; the tiles behind the choice of mode;
-    // the main menu's discs, words and maker's mark.
-    static constexpr int kSprites[] = {27, 71, 72, 75, 77, 79, 83, 85, 87, 89, 116, 117, 118, 119,
-                                       151, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163, 164, 165};
-    static constexpr int kFonts[] = {1, 2, 5, 6, 7, 15};
+    static constexpr int kW = 1024, kH = 2048;
+    // The information panel and its buttons; SELECT GRAND PRIX's letters of "Round 1234", the
+    // courses' names and the classes' (rows of each), its bar and its end; SELECT COURSE's
+    // arrows, mark of a rival's record, plates and marks of a course run backwards; the plates;
+    // the mark behind SELECT GRAND PRIX; the tiles behind the choice of mode; the main menu's
+    // discs, words and maker's mark; the marks of EXTRA's four series.
+    static constexpr int kSprites[] = {27, 30, 31, 32, 57, 58, 59, 70, 71, 72, 73, 74, 75, 77, 79, 82, 83, 84, 85, 86, 87, 88, 89, 93, 94,
+                                       108, 116, 117, 118, 119, 151, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163, 164, 165,
+                                       219, 220, 221, 222};
+    static constexpr int kFonts[] = {0, 1, 2, 5, 6, 7, 11, 15};
     // The information's letters (file 525): 16 by 16, 32 to a row.
     static constexpr int kGlyph = 16, kGlyphColumns = 32;
 
     bool load(Disc& disc, Page& page);
+    // Part `part` of a bundle of GS uploads, sent to the GS, then `w` by `h` of what `tex0`
+    // sees from `u`, `v` put into `to` at `x`, `y`. False if the part is not there.
+    static bool copyPart(const std::vector<uint8_t>& bundle, int part, uint64_t tex0, int u, int v, int w, int h, Page& to, int x, int y);
     bool ready() const { return ready_; }
     const Sprite& sprite(int id) const;  // one of kSprites
     const Font& font(int id) const;      // one of kFonts

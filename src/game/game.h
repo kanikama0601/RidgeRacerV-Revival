@@ -58,8 +58,9 @@ public:
 private:
     enum State { Menu, Countdown, Race, Finished, Paused };
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
-    // menu), kRaceModes its SELECT RACE MODE; kSetup is the course and car.
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect };
+    // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
+    // the car (and the course, when it was not chosen before).
+    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kPickCourse };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order; those with rivals other than the Grand Prix
@@ -71,6 +72,10 @@ private:
     void toScreen(Screen s);
     void toModes(Screen s);  // SELECT GAME MODE or SELECT RACE MODE, from its start
     void modesFrame();       // what those count each frame
+    void toCourses(bool first);  // SELECT COURSE; `first`: at the first course
+    void coursesFrame();     // what it does each frame
+    void toGp();             // SELECT GRAND PRIX, from its start
+    void gpFrame();          // what it does each frame
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
     void loadSave();
@@ -83,7 +88,7 @@ private:
     void startDrive();
     void toMenu();
     void playSong();
-    enum Beep { kMove = 0, kBack = 1, kChoose = 2, kNotice = 6, kOpen = 11 };  // of the menus' bank
+    enum Beep { kMove = 0, kBack = 1, kChoose = 2, kNotice = 6, kWhoosh = 8, kRound = 9, kPage = 10, kOpen = 11 };  // of the menus' bank
     void beep(Beep b, int volume = 65535, int pan = 64) { audio_.voices.play(beeps_, b, Mixer::kPlain, volume, pan, true); }
     void hear();
     Camera viewFrom(Vec3 eye, Vec3 at, Vec3 up, float zoom) const;
@@ -130,7 +135,7 @@ private:
     GpRace gpRace_[kGps][kGpRaces];
     int gpLapTable_[kGps] = {};
     bool gpRead_ = false;
-    int gp_ = 0, gpAt_ = 0, gpLaps_ = 3, gpChoice_ = 0;
+    int gp_ = 0, gpAt_ = 0, gpLaps_ = 3;
     int place_ = 0, finishPlace_ = 0, gridFrame_ = 0;
     enum GpResult { kGpRacing, kGpNext, kGpOut, kGpWon } gpResult_ = kGpRacing;
     std::vector<Rival> rivals_;
@@ -154,7 +159,32 @@ private:
     // frames since the choice's picture began (to 119); the black over SELECT GAME MODE as it
     // comes in; frames in the menus, for the tiles behind.
     int modeChoice_ = 0, modeState_ = 0, modeCounter_ = 0, modeFade_ = 0, menuFrame_ = 0;
+    int modeOut_ = 0;  // SELECT RACE MODE's black while it goes, once a mode is taken
     Screen optionsFrom_ = kTop;  // where the options go back to
+    // SELECT COURSE, as the original keeps it (0x1e2f040): 0 coming in, 1 choosing, 2 chosen,
+    // 3 going back; the course chosen in the list and the one before; the page of information
+    // and the one before; frames since each changed; the black coming in from 0x80 and going
+    // out from 0 (0x332688, 0x332684), and as it is shown. The list: every course the right
+    // way round, which the original offers once all are won.
+    int pickState_ = 0, pickAt_ = 0, pickWas_ = 0, pickPage_ = 0, pickPageWas_ = 0, pickCount_ = 0, pickPageCount_ = 0;
+    int pickIn_ = 0x80, pickOut_ = 0, pickFade_ = 0x80;
+    std::vector<int> pickList_ = {0, 1, 2, 3, 4, 5, 6};
+    Input pickKeys_;            // pressed since its last frame
+    // SELECT GRAND PRIX, as the original keeps it (0x1e2f040): 0 the classes, 1 one taken, 2
+    // its GP, 3 that taken, 4 its rounds, 5 those taken; its count of frames on each; frames
+    // since the choice moved; since the rounds were taken; the class and EXTRA's series chosen;
+    // 0 while its black lifts by 4 of 0x80 a frame (0x332688), 1, 2 while it falls again
+    // (0x332684); the information's message. Kept from one time to the next, as the original
+    // keeps them: the way EXTRA's series last turned (0x3327a8) and the frames since, from
+    // which its message is shown again (0x3327ac). This game has every class and series open,
+    // but for the one that runs its courses backwards.
+    int gpState_ = 0, gpCount_ = 0, gpMoved_ = 0, gpOut_ = 0, gpClass_ = 0, gpSeries_ = 0;
+    int gpFadeState_ = 0, gpIn_ = 0x80, gpGoing_ = 0, gpInfo_ = 0;
+    int gpDir_ = 1, gpTimer_ = 0;
+    static constexpr int kGpClasses = 2;  // after STANDARD
+    Input gpKeys_;
+    Menus::GrandPrix gpView_;
+    bool pickChosen_ = false;   // the car is then chosen for the course chosen there
     uint32_t notice_ = 0;  // the executable's words shown by kMessage
     bool saveFailed_ = false;  // after a race: said when back in the menus
     int records_[3][7] = {}, fastest_[3][7][3] = {};  // since the game was started

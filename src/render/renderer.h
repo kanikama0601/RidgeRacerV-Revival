@@ -36,7 +36,8 @@ public:
     void clearCars(int from);  // frees the slots from `from` on
     void setAmbience(const Ambience& a);  // the course's
 
-    void begin(const Camera& cam, int frame);
+    // `black`: the screen cleared to black, as the original's menus are, not to the course's haze.
+    void begin(const Camera& cam, int frame, bool black = false);
     void drawCourse(const std::vector<uint16_t>& blocks);
     void drawCar(const CarPose& pose, int slot = 0);
 
@@ -51,8 +52,9 @@ public:
 
     // The race display: pictures of premultiplied colour, and coloured by the original's
     // scale (RRGGBBAA, 0x80 = 1.0). Places are in pixels of the screen.
-    // kMenuPicture: a menu's moving picture, sent again whenever it changes.
-    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kHudPages };
+    // kMenuPicture: a menu's moving picture, sent again whenever it changes; kMenuCourse: the
+    // pictures of the courses a menu shows, likewise.
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kHudPages };
     // `in`: what of the page may show, so that the picture next to it does not.
     struct HudCorner { float x, y, u, v; uint32_t colour; float in[4]; };
     void setHudPage(HudPage page, const Page& p);

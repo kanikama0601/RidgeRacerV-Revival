@@ -57,6 +57,17 @@ void copy(const GsMem& gs, uint64_t tex0, int u, int v, int w, int h, Page& to, 
 }
 }  // namespace
 
+bool MenuArt::copyPart(const std::vector<uint8_t>& bundle, int part, uint64_t tex0, int u, int v, int w, int h, Page& to, int x, int y) {
+    const uint32_t k = uint32_t(part), count = bundle.size() >= 4 ? u32(bundle.data()) : 0;
+    if (k >= count || bundle.size() < 8 + 4 * size_t(count)) return false;
+    const uint32_t from = u32(&bundle[4 + 4 * k]), end = k + 1 < count ? u32(&bundle[8 + 4 * k]) : uint32_t(bundle.size());
+    if (from > end || end > bundle.size()) return false;
+    GsMem gs;
+    if (!gs.upload(&bundle[from], end - from)) return false;
+    copy(gs, tex0, u, v, w, h, to, x, y);
+    return true;
+}
+
 constexpr int MenuArt::kSprites[];
 constexpr int MenuArt::kFonts[];
 
@@ -108,7 +119,9 @@ bool MenuArt::load(Disc& disc, Page& page) {
         Sprite& s = sprites_[i];
         s = {at(0), at(1), at(4), at(5), 0, 0};
         if (s.w < 1 || s.h < 1) return false;
-        pieces.push_back({&from(kSprites[i]), u64(p), at(2), at(3), s.w, s.h, &s, nullptr, false});
+        int w = s.w, h = s.h;
+        extent(kSprites[i], w, h);
+        pieces.push_back({&from(kSprites[i]), u64(p), at(2), at(3), w, h, &s, nullptr, false});
     }
     // The letters are drawn with the first sprite's texture, from its corner.
     pieces.push_back({&info, u64(sprites), 0, 0, kGlyph * kGlyphColumns, kInfoHeight, nullptr, nullptr, true});

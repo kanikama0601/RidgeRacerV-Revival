@@ -385,7 +385,7 @@ void Renderer::useWorld(Look look, const Mat4& world, Vec3 right, bool fog) {
     if (w.frame >= 0) glUniform1f(w.frame, float(frame_ % 360));
 }
 
-void Renderer::begin(const Camera& cam, int frame) {
+void Renderer::begin(const Camera& cam, int frame, bool black) {
     stats = {};
     frame_ = frame;
     view_ = lookAt(cam.eye, cam.at, cam.up);
@@ -406,7 +406,8 @@ void Renderer::begin(const Camera& cam, int frame) {
     planes_[3] = norm(f * ty - u);
 
     glViewport(0, 0, w_, h_);
-    glClearColor(haze_.x, haze_.y, haze_.z, 1);
+    if (black) glClearColor(0, 0, 0, 1);
+    else glClearColor(haze_.x, haze_.y, haze_.z, 1);
     glDepthMask(GL_TRUE);
     glClearStencil(0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
