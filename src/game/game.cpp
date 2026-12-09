@@ -110,14 +110,15 @@ bool Game::restore() {
     return select(saved_.course, saved_.car, saved_.variant >= 0 && saved_.variant < Car::kVariants ? saved_.variant : 0);
 }
 
-bool Game::select(int course, int car, int variant) {
+bool Game::select(int course, int car, int variant, int time) {
     course = (course + kCourseCount) % kCourseCount;
     car = (car + kCarCount) % kCarCount;
+    if (!Ambience::validTime(course, time)) time = Ambience::defaultTime(course);
     std::vector<uint8_t> buf;
-    if (course != courseId_) {
+    if (course != courseId_ || time != courseTime_) {
         course_ = Course{};
-        if (!disc_.load(kCourses[course].line, line_) || !road_.load(line_, course) || !ambience_.load(disc_, course, int(road_.points.size())) ||
-            !cameras_.load(disc_, course) || !disc_.load(kCourses[course].geometry, buf) || !course_.load(buf)) {
+        if (!disc_.load(kCourses[course].line, line_) || !road_.load(line_, course) || !ambience_.load(disc_, course, int(road_.points.size()), time) ||
+            !cameras_.load(disc_, course) || !disc_.load(41 + course * 3 + time, buf) || !course_.load(buf)) {
             error_ = std::string("cannot load ") + kCourses[course].name;
             return false;
         }
@@ -142,6 +143,7 @@ bool Game::select(int course, int car, int variant) {
             applySave();
         }
         courseId_ = course;
+        courseTime_ = time;
     }
     const int model = modelOf(car);
     if (model != model_ || variant != variant_) {
@@ -197,7 +199,7 @@ bool Game::keep() {
 void Game::resetRace() {
     const bool gp = mode_ == kGrandPrix && int(entries_.size()) == kRivals && state_ != Menu;
     // The draught behind another car: stronger in the slower classes.
-    const int cls = recordClass();
+    const int cls = carGrade();
     const float draft = cls == 0 ? 0.18f : cls == 1 ? 0.3f : 0.6f;
     v_.setup(spec_, car_.info.data(), model_);
     v_.engine.manual = manual_;
@@ -245,7 +247,7 @@ void Game::resetRace() {
     replayAt_ = 0;
     sound_.reset(audio_.voices);
     std::fill(lapMs_, lapMs_ + 3, -1);
-    sectorAt_ = sectorFrom_ = replayFrame_ = 0;
+    sectorAt_ = sectorFrom_ = replayFrame_ = countdownFrame_ = 0;
     sectorFrame_ = leadFrame_ = wrongFrame_ = -1;
 }
 
@@ -330,6 +332,7 @@ void Game::toMenu() {
     state_ = Menu;
     menus_.resetPanel();
     resetRace();
+    audio_.music.setFade(1);
     if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
 }
 
@@ -411,10 +414,10 @@ void Game::lampsOf(const Vehicle& v, bool folds, int grade, float* lamps, float&
 
 void Game::lamps() {
     ++frame_;
-    lampsOf(v_, car_.moving[0].kind == Car::Moving::Popup, recordClass(), lamps_, popup_);
+    lampsOf(v_, car_.moving[0].kind == Car::Moving::Popup, carGrade(), lamps_, popup_);
     // The rivals' are as the player's; their brake discs glow as the class's cars do.
     for (size_t i = 0; i < rivals_.size(); ++i)
-        lampsOf(rivals_[i].car, rivalCars_[size_t(rivalCar_[i])].moving[0].kind == Car::Moving::Popup, recordClass(), rivalLamps_[i].data(), rivalPopup_[i]);
+        lampsOf(rivals_[i].car, rivalCars_[size_t(rivalCar_[i])].moving[0].kind == Car::Moving::Popup, carGrade(), rivalLamps_[i].data(), rivalPopup_[i]);
 }
 
 void Game::step(const Controls& given) {
@@ -446,6 +449,7 @@ void Game::step(const Controls& given) {
     };
     if (state_ == Countdown) {
         if (replay_) ++replayFrame_;
+        ++countdownFrame_;
         drive(Vehicle::Grid);
         countdown_ -= kStep;
         if (countdown_ <= 0) {
@@ -459,10 +463,11 @@ void Game::step(const Controls& given) {
         return;
     }
     if (state_ == Paused) { ++pauseFrame_; ++chosenFor_; }
-    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); carSelectFrame(); }
+    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); carSelectFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
+    if (state_ == Race && countdownFrame_ > 0 && countdownFrame_ < Hud::kCountdownFrames) ++countdownFrame_;
     if (wrongFrame_ >= 0 && ++wrongFrame_ >= Hud::kWrongWayFrames) wrongFrame_ = -1;
     if (wrongFrame_ < 0 && state_ == Race && v_.alongRoad && v_.speed > 5) wrongFrame_ = 0;
     drive(go_ ? Vehicle::Go : Vehicle::Racing);
@@ -568,7 +573,7 @@ void Game::newSeeds() {
 bool Game::loadRivals() {
     entries_.clear();
     std::vector<uint8_t> f;
-    if (!disc_.load(kRivalTables[recordClass()] + 7 * gp_ + courseId_, f) || f.size() < 4 + 276 * size_t(kRivals)) return false;
+    if (!disc_.load(kRivalTables[carGrade()] + 7 * gp_ + courseId_, f) || f.size() < 4 + 276 * size_t(kRivals)) return false;
     std::vector<Rival::Entry> e(kRivals);
     for (int i = 0; i < kRivals; ++i)
         if (!e[size_t(i)].load(&f[4 + 276 * size_t(i)], 276)) return false;
@@ -670,6 +675,7 @@ void Game::afterRace() {
         return;
     }
     toMenu();
+    if (menus_.ready() && screen_ != kSetup) toModes(kModes);
 }
 
 // ---- The menus ----
@@ -701,7 +707,8 @@ void Game::modesFrame() {
     if (screen_ == kRaceModes && modeState_ == 2) {
         if (modeOut_ == 128) {
             if (mode_ == kGrandPrix) toGp();
-            else if (mode_ == kTimeAttack || mode_ == kFreeRun) toCourses(true);
+            else if (mode_ == kTimeAttack) toTaClass();
+            else if (mode_ == kFreeRun) toCourses(true);
             else toScreen(kSetup);
             return;
         }
@@ -761,7 +768,8 @@ void Game::coursesFrame() {
             pickOut_ = 0;
             pendingCourse_ = pickList_[size_t(pickAt_)] % 7;
             pickChosen_ = true;
-            toCarSelect();
+            if (mode_ == kFreeRun) toTimeOfDay();
+            else toCarSelect();
             return;
         }
     }
@@ -772,7 +780,11 @@ void Game::coursesFrame() {
         pickState_ = 3;
         if (pickOut_ == 0x80) {
             pickOut_ = 0;
-            // Back to SELECT RACE MODE, coming in again, at TIME ATTACK or FREE RUN.
+            if (mode_ == kTimeAttack) {
+                toTaClass();
+                return;
+            }
+            // Back to SELECT RACE MODE, coming in again, at FREE RUN.
             toModes(kRaceModes);
             while (raceMode() != mode_) ++modeChoice_;
             return;
@@ -922,6 +934,176 @@ void Game::gpFrame() {
     v.info = gpInfo_;
 }
 
+void Game::toTaClass() {
+    toScreen(kTaClass);
+    taState_ = taCount_ = taMoved_ = taClass_ = 0;
+    taIn_ = taFade_ = 0x80;
+    taOut_ = 0;
+    taInfo_ = 2;
+    taClassChosen_ = false;
+    taKeys_ = {};
+}
+
+// Time Attack's SELECT T.A. CLASS (F_2827f8 state 0, F_280840): fade in, choose among
+// STANDARD / EXTRA / DUEL, then fade out to SELECT COURSE (or back to SELECT RACE MODE).
+void Game::taClassFrame() {
+    if (screen_ != kTaClass) return;
+    const Input in = taKeys_;
+    taKeys_ = {};
+    const bool accept = in.accept || in.start;
+    taFade_ = 0;
+    if (taState_ == 0) {
+        taIn_ -= 4;
+        taFade_ = taIn_;
+        if (taIn_ == 0x7c) {
+            taMoved_ = 0;
+            taClass_ = 0;
+            taInfo_ = 2;
+        }
+        if (taIn_ == 0) {
+            taIn_ = 0x80;
+            taState_ = 1;
+        }
+    } else if (taState_ == 1) {
+        if (in.up || in.down) {
+            taClass_ = (taClass_ + (in.down ? 1 : kTaClasses - 1)) % kTaClasses;
+            taMoved_ = 0;
+            taInfo_ = taClass_ + 2;
+            beep(kMove);
+        }
+        if (accept) {
+            beep(kChoose);
+            taState_ = 2;
+        } else if (in.back) {
+            beep(kBack);
+            toModes(kRaceModes);
+            while (raceMode() != kTimeAttack) ++modeChoice_;
+            return;
+        }
+    } else {
+        taOut_ += 4;
+        taFade_ = taOut_;
+        if (taOut_ == 0x80) {
+            taOut_ = 0;
+            taClassChosen_ = true;
+            toCourses(true);
+            return;
+        }
+    }
+    ++taMoved_;
+    if (taCount_ != 80) ++taCount_;
+}
+
+void Game::toTimeOfDay() {
+    toScreen(kTimeOfDay);
+    todState_ = todAt_ = todWas_ = 0;
+    todCount_ = 20;
+    todIn_ = todFade_ = 0x80;
+    todOut_ = 0;
+    todKeys_ = {};
+}
+
+// Free Run's SELECT Time of Day (F_279a90): fade in, move left/right over the course's
+// available times of day, then fade out to SELECT Car Class (or back to SELECT COURSE).
+void Game::timeOfDayFrame() {
+    if (screen_ != kTimeOfDay) return;
+    const Input in = todKeys_;
+    todKeys_ = {};
+    const bool accept = in.accept || in.start;
+    const uint8_t* row = disc_.table(0x304068 + uint32_t(36 * (pendingCourse_ % 7)));
+    const int timeCount = row ? std::clamp(int(row[18]), 1, 3) : 1;
+    todFade_ = 0;
+    if (todState_ == 0) {
+        todIn_ -= 4;
+        todFade_ = todIn_;
+        if (todIn_ == 0) {
+            todIn_ = 0x80;
+            todState_ = 1;
+        }
+    } else if (todState_ == 1) {
+        if (todCount_ >= 20 && timeCount >= 2 && (in.left || in.right)) {
+            todWas_ = todAt_;
+            todAt_ = (todAt_ + (in.right ? 1 : timeCount - 1)) % timeCount;
+            todCount_ = 0;
+            beep(kMove);
+        }
+        if (todCount_ >= 20 && accept) {
+            beep(kChoose);
+            pendingTime_ = row ? row[19 + todAt_] : 0;
+            todState_ = 2;
+        } else if (todCount_ >= 20 && in.back) {
+            beep(kBack);
+            todState_ = 3;
+        }
+    } else {
+        todOut_ += 4;
+        todFade_ = todOut_;
+        if (todOut_ == 0x80) {
+            todOut_ = 0;
+            if (todState_ == 2) toCarClass();
+            else toCourses(false);
+            return;
+        }
+    }
+    ++todCount_;
+}
+
+void Game::toCarClass() {
+    toScreen(kCarClass);
+    ccState_ = ccClass_ = ccWas_ = 0;
+    ccCount_ = 20;
+    ccIn_ = ccFade_ = 0x80;
+    ccOut_ = 0;
+    ccKeys_ = {};
+}
+
+// Free Run's SELECT Car Class (F_2806e8): fade in, move up/down over STANDARD / EXTRA / DUEL,
+// then fade out to SELECT YOUR CAR (or back to SELECT Time of Day).
+void Game::carClassFrame() {
+    if (screen_ != kCarClass) return;
+    const Input in = ccKeys_;
+    ccKeys_ = {};
+    const bool accept = in.accept || in.start;
+    ccFade_ = 0;
+    if (ccState_ == 0) {
+        ccIn_ -= 4;
+        ccFade_ = ccIn_;
+        if (ccIn_ == 0x7c) {
+            ccClass_ = ccWas_ = 0;
+            ccCount_ = 20;
+        }
+        if (ccIn_ == 0) {
+            ccIn_ = 0x80;
+            ccState_ = 1;
+        }
+    } else if (ccState_ == 1) {
+        if (ccCount_ >= 20 && (in.up || in.down)) {
+            ccWas_ = ccClass_;
+            ccClass_ = (ccClass_ + (in.down ? 1 : kTaClasses - 1)) % kTaClasses;
+            ccCount_ = 0;
+            beep(kMove);
+        }
+        if (accept) {
+            beep(kChoose);
+            freeClass_ = ccClass_;
+            ccState_ = 2;
+        } else if (in.back) {
+            beep(kBack);
+            ccState_ = 3;
+        }
+    } else {
+        ccOut_ += 4;
+        ccFade_ = ccOut_;
+        if (ccOut_ == 0x80) {
+            ccOut_ = 0;
+            if (ccState_ == 2) toCarSelect();
+            else toTimeOfDay();
+            return;
+        }
+    }
+    ++ccCount_;
+}
+
 void Game::invalidateCarSlots() {
     for (ShowroomSlot& s : carSlots_) s = {};
 }
@@ -958,6 +1140,15 @@ void Game::toCarSelect() {
     if (mode_ == kGrandPrix) {
         const int off = gpClass_ == 0 ? 0 : gp_ == 4 ? 2 : 1;
         for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + off, 0}, 1});
+    } else if (mode_ == kTimeAttack || mode_ == kFreeRun) {
+        const int cls = mode_ == kTimeAttack ? taClass_ : freeClass_;
+        if (cls == 0) {
+            for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3, 0}, 1});
+        } else if (cls == 1) {
+            for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + 1, i * 3 + 2}, 2});
+        } else {
+            for (int i = 18; i < kCarCount; ++i) carItems_.push_back({{i, 0}, 1});
+        }
     } else {
         for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3, 0}, 1});
         for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + 1, i * 3 + 2}, 2});
@@ -1014,6 +1205,7 @@ void Game::carSelectFrame() {
             invalidateCarSlots();
             audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
             if (mode_ == kGrandPrix) toGp();
+            else if (mode_ == kFreeRun) toCarClass();
             else toCourses(false);
         }
         return;
@@ -1025,6 +1217,8 @@ void Game::carSelectFrame() {
         csFade_ = csOut_ <= 60 ? csOut_ * 127 / 60 : 128;
         if (csOut_ >= 80) {
             const int chosen = carItems_[size_t(csAt_)].carId[csEngAt_];
+            csFadeState_ = kCsLive;
+            csOut_ = 0;
             r_.clearCars(1);
             r_.clearEngines();
             invalidateCarSlots();
@@ -1034,7 +1228,7 @@ void Game::carSelectFrame() {
                 if (!keep()) saveFailed_ = true;
                 if (!startGp()) { toMenu(); notice(kDataError, kSetup); }
             } else {
-                if (!select(pendingCourse_, chosen, variant_)) { toMenu(); notice(kDataError, kSetup); return; }
+                if (!select(pendingCourse_, chosen, variant_, mode_ == kFreeRun ? pendingTime_ : -1)) { toMenu(); notice(kDataError, kSetup); return; }
                 v_.engine.manual = manual_;
                 if (!keep()) saveFailed_ = true;
                 startDrive();
@@ -1273,10 +1467,13 @@ void Game::menu(const Input& in) {
         if (ok || in.back) { beep(kBack); toScreen(after_); }
         break;
     case kGpSelect:
+    case kTaClass:
     case kPickCourse:
+    case kTimeOfDay:
+    case kCarClass:
     case kCarSelect:
         // Taken by its frame.
-        for (Input* k : {&pickKeys_, &gpKeys_, &csKeys_}) {
+        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &csKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
             k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
             k->next |= in.next;
@@ -1356,6 +1553,18 @@ void Game::menuHud() {
     case kGpSelect:
         menus_.grandPrix(gpView_, Menus::Team{name_, 99, 0});
         break;
+    case kTaClass: {
+        Menus::TaClass v;
+        v.count = taCount_;
+        v.moved = taMoved_;
+        v.cls = taClass_;
+        v.classes = kTaClasses;
+        v.frame = menuFrame_;
+        v.fade = taFade_;
+        v.info = taInfo_;
+        menus_.taClass(v, Menus::Team{name_, 99, 0});
+        break;
+    }
     case kPickCourse: {
         Menus::Courses v;
         v.list = pickList_;
@@ -1370,6 +1579,29 @@ void Game::menuHud() {
         std::copy(fastest_[cls][k], fastest_[cls][k] + 3, v.sectors);
         v.player = name_;
         menus_.courses(v);
+        break;
+    }
+    case kTimeOfDay: {
+        Menus::TimeOfDay v;
+        v.course = pendingCourse_;
+        v.at = todAt_;
+        v.was = todWas_;
+        v.count = todCount_;
+        v.fade = todFade_;
+        v.info = 26;
+        menus_.timeOfDay(v, Menus::Team{name_, 99, 0});
+        break;
+    }
+    case kCarClass: {
+        Menus::CarClass v;
+        v.count = ccCount_;
+        v.cls = ccClass_;
+        v.was = ccWas_;
+        v.classes = kTaClasses;
+        v.frame = menuFrame_;
+        v.fade = ccFade_;
+        v.info = 20;
+        menus_.carClass(v, Menus::Team{name_, 99, 0});
         break;
     }
     case kCarSelect: {
@@ -1421,7 +1653,14 @@ void Game::update(const Input& in, float seconds) {
             if (resume_ == Race) playSong();
         } else if (in.accept && chosen_ == Hud::kCancel) { state_ = resume_; beep(kBack); }
         else if (in.accept && chosen_ == Hud::kRestart) { beep(kChoose); gpResult_ = kGpRacing; resetRace(); startDrive(); }
-        else if (in.accept) { beep(kChoose); entries_.clear(); toMenu(); }
+        else if (in.accept) {
+            beep(kChoose);
+            entries_.clear();
+            rivals_.clear();
+            gpResult_ = kGpRacing;
+            toMenu();
+            if (menus_.ready() && screen_ != kSetup) toModes(kModes);
+        }
     } else if (state_ == Finished) {
         if (in.accept || in.start) startReplay();
     } else if (in.start) {
@@ -1691,9 +1930,7 @@ void Game::raceHud() {
         display_.sector(sector_, sectorFrame_);
     display_.wrongWay(wrongFrame_);
     const State s = state_ == Paused ? resume_ : state_;
-    // The original's own signs for these were not found among its pictures.
-    if (s == Countdown) display_.title(std::to_string(std::min(3, int(std::ceil(countdown_)))), 230, 0.16f, 0x785a0080);
-    else if (s == Race && total_ < 1) display_.title("GO", 230, 0.16f, 0xf0eeee80);
+    if (s == Countdown || s == Race) display_.countdown(countdownFrame_);
     else if (s == Finished && !rivals_.empty()) {
         display_.title("FINISH", 200, 0.1f, 0xf0eeee80);
         // This game's own words: whether the Grand Prix goes on.

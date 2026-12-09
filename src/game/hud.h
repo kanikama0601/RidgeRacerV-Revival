@@ -42,10 +42,11 @@ public:
     void raceInfo(int qualify, int frame);
     void sector(const Sector& s, int frame);          // 0 to kSectorFrames
     void wrongWay(int frame);                         // 0 to kWrongWayFrames
+    void countdown(int frame);                        // 1 to kCountdownFrames - 1 (original's F_256f68)
     void pause(int frame, int chosen, int chosenFor, const std::string& note);
     void replay(int frame, int lap, int laps, const char* camera);
     void title(const std::string& s, float y, float scale, uint32_t colour);  // in the large letters
-    static constexpr int kSectorFrames = 360, kWrongWayFrames = 120;
+    static constexpr int kSectorFrames = 360, kWrongWayFrames = 120, kCountdownFrames = 283;
     enum { kCancel, kSound, kRestart, kExit, kPauseItems };
 
 private:

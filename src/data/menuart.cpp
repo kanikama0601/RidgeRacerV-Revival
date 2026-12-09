@@ -101,7 +101,7 @@ bool MenuArt::load(Disc& disc, Page& page) {
         !upload(disc, kPanel, 1, panel) || !upload(disc, kGuide, sizeof kGuide / sizeof kGuide[0], guide) || !upload(disc, kInfo, 1, info))
         return false;
     auto from = [&](int sprite) -> const GsMem& {
-        return sprite >= 17 && sprite <= 24 ? emblems : sprite == 27 ? panel : sprite >= 71 && sprite <= 81 ? guide : menu;
+        return (sprite >= 17 && sprite <= 24) || (sprite >= 96 && sprite <= 98) ? emblems : sprite == 27 ? panel : sprite >= 71 && sprite <= 81 ? guide : menu;
     };
 
     // What goes in the page, with where it comes from.

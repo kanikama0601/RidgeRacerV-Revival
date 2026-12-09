@@ -50,6 +50,14 @@ constexpr uint32_t kSelectGp = 0x32ab40, kSelectClass = 0x32ab58, kClassNotes[2]
                    kQualifyLine = 0x32ad30;
 constexpr int kRingFile = 764;
 constexpr int kGpMessages = 1;  // the part of bundle 526 its screen takes for its information (F_281f58)
+// SELECT T.A. CLASS (F_280840): the classes' names (9 letters each), title, heading, notes.
+constexpr uint32_t kTaClassNames = 0x32cb20, kSelectTaClass = 0x32cb40, kTaSelectClass = 0x32cb58,
+                   kTaClassNotes[3] = {0x32cb68, 0x32cbb8, 0x32cc08};
+constexpr int kTaMessages = 3;  // part 3 of bundle 526 (F_2827f8)
+// SELECT Time of Day (F_2792a0) & SELECT Car Class (F_280340) for Free Run.
+constexpr uint32_t kSelectTimeOfDay = 0x32c398, kCarClassNames = 0x32cad0, kSelectCarClass = 0x32cb08;
+constexpr int kTodSprite = 43, kTodWordSprite = 44, kCarClassSprite = 96;
+constexpr int kFreeRunMessages = 4;  // part 4 of bundle 526 (F_282d78)
 // SELECT YOUR CAR: entries, bodies, engines, transmission gear counts & labels, and strings.
 constexpr uint32_t kCarEntries = 0x303848, kCarBodies = 0x303990, kCarEngines = 0x303b88, kGearCounts = 0x32ae40;
 constexpr uint32_t kSelectCar = 0x32ae30, kCarLen = 0x32ae60, kCarWidth = 0x32ae78, kCarTrans = 0x32ae90, kCarSpeed = 0x32aea8;
@@ -666,7 +674,7 @@ uint32_t Menus::less(uint32_t colour, int by) const {
 std::string Menus::word(uint32_t address) const {
     const uint8_t* p = words_ ? words_->table(address) : nullptr;
     std::string w;
-    for (; p && *p && w.size() < 64; ++p) w += char(*p);
+    for (; p && *p && w.size() < 128; ++p) w += char(*p);
     return w;
 }
 
@@ -896,6 +904,24 @@ bool Menus::slotted(int course) {
     r_.updateHudPage(Renderer::kMenuCourse, coursePage_);
     if (!ok) return false;
     slot_[s] = course;
+    slotUsed_[s] = ++slotClock_;
+    return true;
+}
+
+bool Menus::slottedTime(int time) {
+    const int key = 7 + time;
+    for (int s = 0; s < 2; ++s)
+        if (slot_[s] == key) { slotUsed_[s] = ++slotClock_; return true; }
+    const int s = slotUsed_[0] <= slotUsed_[1] ? 0 : 1;
+    slot_[s] = -1;
+    const int y = s * kSlotHeight;
+    std::fill(coursePage_.px.begin() + std::ptrdiff_t(y) * kCoursePage, coursePage_.px.begin() + std::ptrdiff_t(y + kSlotHeight) * kCoursePage, 0u);
+    const uint8_t* p = sprites_ + 24 * kTodSprite;
+    auto at = [&](int k) { return int(int16_t(u16(p + 8 + 2 * k))); };
+    const bool ok = MenuArt::copyPart(coursePictures_, 21 + time, u64(p), at(2), at(3), at(4), at(5), coursePage_, 0, y);
+    r_.updateHudPage(Renderer::kMenuCourse, coursePage_);
+    if (!ok) return false;
+    slot_[s] = key;
     slotUsed_[s] = ++slotClock_;
     return true;
 }
@@ -1261,6 +1287,149 @@ void Menus::grandPrix(const GrandPrix& g, const Team& t) {
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
     guide(g.guide);
     info(g.info, kGpMessages);
+    team(t);
+}
+
+// ---- Time Attack's SELECT T.A. CLASS (F_280840) ----
+
+void Menus::taClass(const TaClass& ta, const Team& t) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight(), wide = right - left;
+    tiles_ = ta.frame;
+    hold();
+    if (ta.fade > 0) rect(left, 0, wide, 448, uint32_t(ta.fade));
+    say(0, left + 16, 67, word(kSelectTaClass), 251, f2i(127.f - ease(ta.count, 60, 127)));
+    const int fade = f2i(127.f - inAndOut(ta.count, 60, 100, 160, 127));
+    auto centred = [&](int font, float y, const std::string& s) {
+        const int half = width(font, s) / 2;
+        say(font, float(320 - half), y, s, 251, fade);
+        say(font, float(322 - half), y + 2, s, 246, fade);
+    };
+    centred(0, 98, word(kTaSelectClass));
+    centred(5, 120, word(kTaClassNotes[0]));
+    centred(5, 132, word(kTaClassNotes[1]));
+    centred(5, 144, word(kTaClassNotes[2]));
+    const int lift = (3 - ta.classes) * 16;
+    const int moving = f2i(127.f - ease(ta.moved, 18, 127));
+    const uint32_t white = less(less(colour(251), moving), fade);
+    auto className = [&](int k) { return word(kTaClassNames + uint32_t(9 * k)); };
+    const int half = f2i(ease(ta.moved, 18, float(width(0, className(ta.cls)) / 2)));
+    const float y = float(lift + 160 + 32 * ta.cls);
+    sprite(84, float(308 - half), y, white, float(2 * half + 14));
+    sprite(88, float(half + 322), y, white);
+    for (int k = 0; k < ta.classes; ++k) {
+        const std::string s = className(k);
+        const float x = float(320 - width(0, s) / 2), ty = float(lift + 164 + 32 * k);
+        text(0, x, ty, s, less(colour(k == ta.cls ? 248 : 251), fade));
+        text(0, x + 2, ty + 2, s, less(colour(246), fade));
+    }
+    const int reach = f2i(ease(ta.count, 30, 130));
+    const uint32_t rule = less(colour(243), fade);
+    line(float(320 - reach), 114, float(reach + 320), 114, rule, rule);
+    gpBackground(1, 0);
+    release();
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(2);
+    info(ta.info, kTaMessages);
+    team(t);
+}
+
+// ---- Free Run's SELECT Time of Day (F_2792a0) ----
+
+void Menus::timeOfDay(const TimeOfDay& tod, const Team& t) {
+    if (!ready()) return;
+    const uint8_t* row = courseTable_ + 36 * (tod.course % 7);
+    const int timeCount = std::clamp(int(row[18]), 1, 3);
+    int times[3] = {0, 1, 2};
+    for (int k = 0; k < timeCount; ++k) times[k] = row[19 + k];
+    const int curTime = times[std::clamp(tod.at, 0, timeCount - 1)];
+    const int wasTime = times[std::clamp(tod.was, 0, timeCount - 1)];
+    slottedTime(wasTime);
+    slottedTime(curTime);
+
+    side(Centre);
+    const float left = screenLeft(), right = screenRight(), wide = right - left;
+    hold();
+    if (tod.fade > 0) rect(left, 0, wide, 448, uint32_t(tod.fade));
+    text(1, 174, 86, word(kSelectTimeOfDay), colour(251));
+
+    static constexpr int kSlotX[5] = {0, 86, 212, 338, 424};
+    auto drawSlot = [&](int slotIdx, int tm) {
+        const float bx = float(kSlotX[slotIdx]);
+        int ringBy = 96, wordAlpha = 0x20;
+        if (tm == curTime) {
+            ringBy = f2i(96.f - ease(tod.count, 20, 96));
+            wordAlpha = 0x20 + f2i(ease(tod.count, 20, 96));
+        } else if (tm == wasTime) {
+            ringBy = f2i(ease(tod.count, 20, 96));
+            wordAlpha = 0x80 + f2i(ease(tod.count, 20, -96));
+        }
+        const uint32_t rc = less(colour(243), ringBy), rc2 = less(rc, 26);
+        ring(3, bx + 107.f, 204.f, 1.0f, rc);
+        ring(3, bx + 107.f, 204.f, 1.01f, rc2);
+        ring(3, bx + 107.f, 204.f, 0.99f, rc2);
+        sprite(kTodWordSprite + tm, bx + 28.f, 191.f, 0x80808000u | uint32_t(wordAlpha));
+    };
+    if (timeCount == 1) drawSlot(2, times[0]);
+    else if (timeCount == 2) { drawSlot(1, times[0]); drawSlot(3, times[1]); }
+    else { drawSlot(0, times[0]); drawSlot(2, times[1]); drawSlot(4, times[2]); }
+
+    const uint32_t lines = colour(128);
+    for (int y = 0; y < 448; y += 4) line(left, float(y), right, float(y), lines, lines);
+    auto drawPhoto = [&](int tm, int alpha) {
+        if (alpha <= 0) return;
+        const int s = slot_[0] == 7 + tm ? 0 : slot_[1] == 7 + tm ? 1 : -1;
+        if (s < 0) return;
+        newCall();
+        across(Renderer::kMenuCourse, -1, -1, 640, 448, 0, float(s * kSlotHeight), kCoursePage, kCoursePage, 0x80808000u | uint32_t(alpha));
+    };
+    drawPhoto(curTime, f2i(ease(tod.count, 20, 80)));
+    drawPhoto(wasTime, f2i(80.f - ease(tod.count, 20, 80)));
+    release();
+
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(1);
+    info(tod.info, kFreeRunMessages);
+    team(t);
+}
+
+// ---- Free Run's SELECT Car Class (F_280340) ----
+
+void Menus::carClass(const CarClass& cc, const Team& t) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight(), wide = right - left;
+    hold();
+    if (cc.fade > 0) rect(left, 0, wide, 448, uint32_t(cc.fade));
+    text(7, 24, 76, word(kSelectCarClass), colour(251));
+    auto className = [&](int k) { return word(kCarClassNames + uint32_t(12 * k)); };
+    for (int k = 0; k < cc.classes; ++k) text(6, 46, float(106 + 32 * k), className(k), colour(k == cc.cls ? 248 : 251));
+    sprite(95, 14, float(106 + 32 * cc.cls), colour(251));
+    const uint32_t pillCol = less(colour(251), f2i(127.f - ease(cc.count, 18, 127)));
+    const int w = f2i(ease(cc.count, 18, float(width(6, className(cc.cls)))));
+    const float py = float(102 + 32 * cc.cls);
+    sprite(82, 34, py, pillCol, float(w + 12));
+    sprite(86, float(w + 46), py, pillCol);
+    static constexpr int kCarX[3] = {50, 46, 29};
+    const int inX = kCarX[cc.cls] + 640 + f2i(ease(cc.count, 20, -640));
+    const int inA = f2i(ease(cc.count, 20, 127));
+    if (inA > 0) sprite(kCarClassSprite + cc.cls, float(inX), 158, 0x80808000u | uint32_t(inA));
+    const int outX = kCarX[cc.was] + f2i(ease(cc.count, 20, -640));
+    const int outA = f2i(127.f - ease(cc.count, 20, 127));
+    if (outA > 0) sprite(kCarClassSprite + cc.was, float(outX), 158, 0x80808000u | uint32_t(outA));
+    const uint32_t lines = colour(128);
+    for (int y = 0; y < 448; y += 4) line(left, float(y), right, float(y), lines, lines);
+    rect(left, 0, wide, 448, colour(129));
+    tiles(cc.frame);
+    release();
+
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(2);
+    info(cc.info, kFreeRunMessages);
     team(t);
 }
 
