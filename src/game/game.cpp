@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "data/bytes.h"
+#include "game/ease.h"
 
 namespace rrv {
 namespace {
@@ -26,9 +27,10 @@ constexpr float kCountdown = 239 / 60.f;
 
 // ---- Music: entries of R5.ALL, and loudness of 65536 ----
 // The groups the original sets its sounds' loudness by.
-constexpr float kEffects = 0xb17b / 65536.f, kMusic = 0xb53b / 65536.f;
+// (kMusicLevel: Game's own kMusic, an option, would be found before it in Game's code.)
+constexpr float kEffects = 0xb17b / 65536.f, kMusicLevel = 0xb53b / 65536.f;
 struct Tune { const char* name; int file, level; };
-const Tune kMenuTune{"", 3, 0xcb66}, kCountTune{"", 37, 0xffff};
+const Tune kMenuTune{"", 3, 0xcb66}, kCarTune{"", 4, 0xc340}, kCountTune{"", 37, 0xffff};
 const Tune kSongs[] = {
     {"FOGBOUND", 5, 0xb055}, {"DRFTDVL", 6, 0xd8ef}, {"DAREDEVIL", 7, 0xd2ff}, {"EUPHORIA", 8, 0xffff}, {"SAMURAI ROCKET", 9, 0xcb58},
     {"RARE HERO 2000", 10, 0xb4c4}, {"PARIS", 11, 0xd03e}, {"TSUI TSUI", 12, 0xd34f}, {"BURNOUT", 13, 0xa4e4}, {"ELECTROGRIDE", 14, 0xffff},
@@ -40,7 +42,14 @@ const int kCourseSong[] = {4, 5, 8, 5, 2, 0, 0};  // the original's choice for d
 constexpr float kRest = 1;  // seconds for a car to settle on its springs
 
 // The executable's words, by address: the modes and what they are, the main menu's.
-constexpr uint32_t kSelectMode = 0x32b9a8, kModeNames = 0x32b9d0, kExitName = 0x32b9c0, kModeNotes = 0x32ba78, kExitNote = 0x32ba40;
+constexpr uint32_t kSelectMode = 0x32b9a8, kExitName = 0x32b9c0, kExitNote = 0x32ba40;
+// SELECT GAME MODE: its choices' names, and the two lines that tell of each.
+constexpr uint32_t kFactoryNames = 0x32b6b0, kFactoryNotes = 0x32b6e8, kFactoryNotes2 = 0x32b870;
+// SELECT RACE MODE: its title, and the second line telling of each mode (EXIT's first).
+constexpr uint32_t kSelectRaceMode = 0x32bd60, kModeNotes2 = 0x32bc00;
+// The modes SELECT RACE MODE offers at first, which are those played here.
+constexpr int kRaceList[] = {0, 2, 4};  // Grand Prix, Time Attack, Free Run; then EXIT
+constexpr int kRaceItems = int(sizeof kRaceList / sizeof kRaceList[0]) + 1;
 constexpr uint32_t kMainMenuWord = 0x32c228, kOptionWord = 0x32b6d8, kExitWord = 0x32b6e0, kBackNote = 0x32b6e8 + 6 * 56;
 // The Grand Prix: per GP, the course of each race, its time of day, and the place that
 // must be reached to go on (0: no such race); the laps of every race of a GP.
@@ -319,8 +328,9 @@ void Game::clockSectors() {
 
 void Game::toMenu() {
     state_ = Menu;
+    menus_.resetPanel();
     resetRace();
-    if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusic);
+    if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
 }
 
 void Game::startDrive() {
@@ -331,7 +341,7 @@ void Game::startDrive() {
 void Game::playSong() {
     if (song_ > kSongCount) { audio_.music.play(-1, 0); return; }
     const Tune& t = kSongs[song_ ? song_ - 1 : kCourseSong[courseId_]];
-    audio_.music.play(t.file, float(t.level) / 65536 * kMusic);
+    audio_.music.play(t.file, float(t.level) / 65536 * kMusicLevel);
 }
 
 // One frame of sound, after the car's.
@@ -449,7 +459,7 @@ void Game::step(const Controls& given) {
         return;
     }
     if (state_ == Paused) { ++pauseFrame_; ++chosenFor_; }
-    if (state_ == Menu) ++screenFrame_;
+    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); carSelectFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -656,8 +666,7 @@ void Game::afterRace() {
         entries_.clear();
         rivals_.clear();
         toMenu();
-        screen_ = kGpSelect;
-        screenFrame_ = 0;
+        toGp();
         return;
     }
     toMenu();
@@ -668,6 +677,500 @@ void Game::afterRace() {
 void Game::toScreen(Screen s) {
     screen_ = s;
     screenFrame_ = 0;
+}
+
+void Game::toModes(Screen s) {
+    toScreen(s);
+    modeChoice_ = modeState_ = modeCounter_ = 0;
+    modeFade_ = 128;
+}
+
+// What the original's two mode screens count each frame: SELECT GAME MODE's black lifts by
+// 4 of 128 while it comes in, its picture held at the start; then the picture runs, every
+// second frame one of its 60.
+void Game::modesFrame() {
+    ++menuFrame_;
+    if (screen_ != kModes && screen_ != kRaceModes) return;
+    if (screen_ == kModes && modeState_ == 0) {
+        modeFade_ -= 4;
+        if (modeFade_ <= 0) modeState_ = 1;
+        modeCounter_ = 0;
+    }
+    // A race mode taken: the black rises by 4 of 128 a frame over all of SELECT RACE MODE, from
+    // the frame it is taken (F_25a210); the frame after it is whole, the next screen begins.
+    if (screen_ == kRaceModes && modeState_ == 2) {
+        if (modeOut_ == 128) {
+            if (mode_ == kGrandPrix) toGp();
+            else if (mode_ == kTimeAttack || mode_ == kFreeRun) toCourses(true);
+            else toScreen(kSetup);
+            return;
+        }
+        modeOut_ += 4;
+    }
+    if (modeCounter_ != 0x77) ++modeCounter_;
+}
+
+void Game::toCourses(bool first) {
+    toScreen(kPickCourse);
+    pickState_ = pickPage_ = pickPageWas_ = pickCount_ = pickPageCount_ = 0;
+    pickIn_ = pickFade_ = 0x80;
+    pickOut_ = 0;
+    pickKeys_ = {};
+    pickChosen_ = false;
+    if (first) pickAt_ = 0;
+    pickWas_ = pickAt_;
+}
+
+// As the original's F_279800, before the screen is drawn: the black lifts by 4 of 0x80 a
+// frame, the counts held; then up and down move the choice (F_24d868, round past the ends),
+// or else, once the page has shown 18 frames, left and right turn it; the choice is taken or
+// left only 18 frames after it moved, and the screen goes black again by 4 a frame. Then the
+// drawing counts its frames.
+void Game::coursesFrame() {
+    if (screen_ != kPickCourse) return;
+    const Input in = pickKeys_;
+    pickKeys_ = {};
+    const int n = int(pickList_.size());
+    pickFade_ = 0;
+    if (pickState_ == 0) {
+        pickCount_ = pickPageCount_ = 18;
+        pickIn_ -= 4;
+        pickFade_ = pickIn_;
+        if (pickIn_ == 0) { pickIn_ = 0x80; pickState_ = 1; }
+    }
+    if (pickState_ == 1) {
+        if (pickCount_ >= 18 && n >= 2 && (in.down || in.up)) {
+            pickWas_ = pickAt_;
+            pickAt_ = in.down ? (pickAt_ == n - 1 ? 0 : pickAt_ + 1) : (pickAt_ == 0 ? n - 1 : pickAt_ - 1);
+            pickCount_ = 0;
+            beep(kMove);
+        } else if (mode_ != kFreeRun && pickPageCount_ >= 18 && (in.right || in.left)) {
+            pickPageWas_ = pickPage_;
+            pickPage_ = in.right ? (pickPage_ == 3 ? 0 : pickPage_ + 1) : (pickPage_ == 0 ? 3 : pickPage_ - 1);
+            pickPageCount_ = 0;
+            beep(kPage);
+        }
+    }
+    auto live = [&] { return pickCount_ >= 18 && pickState_ == 1; };
+    if (pickState_ == 2 || (live() && (in.accept || in.start))) {
+        if (pickState_ == 1) beep(kChoose);
+        pickOut_ += 4;
+        pickFade_ = pickOut_;
+        pickState_ = 2;
+        if (pickOut_ == 0x80) {
+            pickOut_ = 0;
+            pendingCourse_ = pickList_[size_t(pickAt_)] % 7;
+            pickChosen_ = true;
+            toCarSelect();
+            return;
+        }
+    }
+    if (pickState_ == 3 || (live() && in.back)) {
+        if (pickState_ == 1) beep(kBack);
+        pickOut_ += 4;
+        pickFade_ = pickOut_;
+        pickState_ = 3;
+        if (pickOut_ == 0x80) {
+            pickOut_ = 0;
+            // Back to SELECT RACE MODE, coming in again, at TIME ATTACK or FREE RUN.
+            toModes(kRaceModes);
+            while (raceMode() != mode_) ++modeChoice_;
+            return;
+        }
+    }
+    ++pickCount_;
+    ++pickPageCount_;
+}
+
+// SELECT GRAND PRIX, from its start: the original's F_265800 with its black at the top.
+void Game::toGp() {
+    toScreen(kGpSelect);
+    gpState_ = gpCount_ = gpMoved_ = gpOut_ = gpClass_ = 0;
+    gpFadeState_ = 0;
+    gpIn_ = 0x80;
+    gpGoing_ = 0;
+    gpKeys_ = {};
+    gpView_ = {};
+}
+
+// As the original's F_265800, then the counting of F_262508 (its drawing is Menus::grandPrix):
+// while the black lifts the classes are held at the first; once the rounds have been taken 60
+// frames the black falls again, and the GP begins with the car.
+void Game::gpFrame() {
+    if (screen_ != kGpSelect) return;
+    const Input in = gpKeys_;
+    gpKeys_ = {};
+    const bool accept = in.accept || in.start;
+    Menus::GrandPrix& v = gpView_;
+    v.fade = 0;
+    if (gpFadeState_ == 0) {
+        gpIn_ -= 4;
+        v.fade = gpIn_;
+        if (gpIn_ == 0) { gpIn_ = 0x80; gpFadeState_ = 1; }
+        gpOut_ = gpClass_ = gpState_ = gpMoved_ = 0;
+    }
+    if (gpFadeState_ == 2 || gpOut_ == 60) {
+        gpGoing_ += 4;
+        v.fade = gpGoing_;
+        gpFadeState_ = 2;
+        if (gpGoing_ == 0x80) {
+            gpGoing_ = 0;
+            gpAt_ = 0;
+            toCarSelect();
+            return;
+        }
+    }
+    const bool live = gpFadeState_ == 1;
+    auto locked = [&](int series) { return !gpPlayable(series + 1); };
+    v.classCount = -1;
+    switch (gpState_) {
+    case 0:
+    case 1:
+        // The classes.
+        v.view = 0;
+        v.guide = 2;
+        if (live && in.back) {
+            beep(kBack);
+            if (gpState_ == 0) {
+                // Back to SELECT RACE MODE, at GRAND PRIX.
+                toModes(kRaceModes);
+                while (raceMode() != kGrandPrix) ++modeChoice_;
+                return;
+            }
+            gpState_ = gpCount_ = 0;
+        }
+        gpInfo_ = gpCount_ < 60 ? 1 : gpClass_ + 2;
+        if (gpState_ == 1 || (gpCount_ >= 20 && live && accept)) {
+            if (gpState_ == 0) { beep(kChoose); gpState_ = 1; gpCount_ = 100; }
+            // Its GP, once "CLASS" is in, or at once when asked.
+            if (gpCount_ == 160 || (gpCount_ != 100 && live && accept)) { gpMoved_ = 18; gpState_ = 2; gpCount_ = 160; gpSeries_ = 0; }
+            v.classCount = gpCount_;
+        }
+        if (gpState_ == 0 && (in.up || in.down)) {
+            gpClass_ = (gpClass_ + (in.down ? 1 : 0) + (in.up ? kGpClasses : 0)) % (kGpClasses + 1);
+            gpMoved_ = 0;
+            beep(kMove);
+        }
+        ++gpMoved_;
+        if (gpCount_ != 80) ++gpCount_;
+        break;
+    case 2:
+    case 3:
+        // The class's GP; EXTRA's message is said again once the series has turned or the
+        // notice of one shut has been shown 120 frames.
+        v.view = 2;
+        v.guide = gpClass_ == 1 ? 2 : 12;
+        if (gpClass_ == 0) gpInfo_ = 6;
+        else if (gpClass_ == 1) { if (gpTimer_++ == 0) gpInfo_ = 11 * gpSeries_ + 13; }
+        else gpInfo_ = 50;
+        if (gpState_ == 3 || (gpCount_ >= 181 && accept)) {
+            if (gpClass_ == 1 && locked(gpSeries_)) {
+                beep(kNotice);
+                gpInfo_ = 5;
+                gpTimer_ = -120;
+            } else {
+                if (gpState_ == 2) {
+                    gpCount_ = 300;
+                    gp_ = gpClass_ == 0 ? 0 : gpClass_ == 2 ? 5 : gpSeries_ + 1;
+                    gpState_ = 3;
+                }
+                if (gpCount_ == 400 || (accept && gpCount_ >= 321)) { gpCount_ = 400; gpState_ = 4; }
+            }
+        }
+        if (live && in.back) { beep(kBack); gpCount_ = gpState_ = 0; }
+        ++gpMoved_;
+        if (gpCount_ != 299) ++gpCount_;
+        if (gpCount_ == 301) beep(kWhoosh);
+        // EXTRA's series turn, round past the ends, once its GP is in.
+        if (gpClass_ == 1 && gpState_ == 2 && gpCount_ >= 220) {
+            if (in.down) { gpDir_ = 1; gpMoved_ = 0; gpTimer_ = 0; gpSeries_ = (gpSeries_ + 1) % 4; beep(kMove); }
+            if (in.up) { gpMoved_ = 0; gpDir_ = -1; gpSeries_ = (gpSeries_ + 3) % 4; gpTimer_ = 0; beep(kMove); }
+        }
+        break;
+    default: {
+        // Its rounds. Down goes on to the next; each round's message is said once it is in.
+        v.view = 4;
+        v.guide = gp_ == 4 ? 12 : 18;
+        if (gpOut_ > 0 || accept) {
+            if (gpOut_ == 0) beep(kOpen);
+            gpState_ = 5;
+            ++gpOut_;
+        }
+        if (gpOut_ == 0 && in.back) { beep(kBack); gpCount_ = 160; gpState_ = 2; gpTimer_ = -1; }
+        ++gpCount_;
+        if (gpCount_ == 520) beep(kRound);
+        if (gpCount_ >= 500)
+            for (int k = 0; k < (gp_ == 4 ? 1 : 4); ++k) {
+                const int at = gp_ == 4 ? (gpCount_ + 1120 < 1701 ? 0 : 1700) : Menus::roundPhase(gpCount_, k);
+                if (at % 500 == 70 && k == 0 && gpState_ == 4) beep(kRound);
+                if (at >= 1581) gpInfo_ = gpClass_ == 0 ? k + 9 : gpClass_ == 2 ? k + 51 : 11 * gpSeries_ + k + 16;
+            }
+        if (in.down && gpCount_ % 500 < 421) gpCount_ = gpCount_ - gpCount_ % 500 + 420;
+        break;
+    }
+    }
+    v.count = gpCount_;
+    v.moved = gpMoved_;
+    v.out = gpOut_;
+    v.cls = gpClass_;
+    v.classes = kGpClasses;
+    v.series = gpSeries_;
+    v.dir = gpDir_;
+    for (int k = 0; k < 4; ++k) v.locked[k] = locked(k);
+    v.gp = gp_;
+    v.frame = menuFrame_;
+    v.info = gpInfo_;
+}
+
+void Game::invalidateCarSlots() {
+    for (ShowroomSlot& s : carSlots_) s = {};
+}
+
+int Game::showroomCarSlot(int item) {
+    if (item < 0 || item >= int(carItems_.size())) return -1;
+    const int model = modelOf(carItems_[size_t(item)].carId[0]);
+    for (int s = 0; s < kShowroomSlots; ++s)
+        if (carSlots_[s].model == model && carSlots_[s].variant == variant_) {
+            carSlots_[s].stamp = ++csClock_;
+            return s + 1;
+        }
+    int best = 0;
+    for (int s = 1; s < kShowroomSlots; ++s)
+        if (carSlots_[s].stamp < carSlots_[best].stamp) best = s;
+    Car c;
+    if (!c.load(disc_, model, variant_, line_)) return -1;
+    r_.setCar(c, best + 1);
+    const float midZ = (f32(&c.info[0x28]) + f32(&c.info[0x48])) * 0.5f;
+    carSlots_[best] = {model, variant_, ++csClock_, f32(&c.info[0x60]) - c.wheelPos[0].y, midZ};
+    return best + 1;
+}
+
+void Game::toCarSelect() {
+    if (!menus_.ready()) { toScreen(kSetup); return; }
+    if (!showroomLoaded_) {
+        if (!showroom_.load(disc_)) { toScreen(kSetup); return; }
+        r_.setShowroom(showroom_);
+        showroomLoaded_ = true;
+    }
+    if (line_.empty() && !disc_.load(kCourses[0].line, line_)) { toScreen(kSetup); return; }
+
+    carItems_.clear();
+    if (mode_ == kGrandPrix) {
+        const int off = gpClass_ == 0 ? 0 : gp_ == 4 ? 2 : 1;
+        for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + off, 0}, 1});
+    } else {
+        for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3, 0}, 1});
+        for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + 1, i * 3 + 2}, 2});
+        for (int i = 18; i < kCarCount; ++i) carItems_.push_back({{i, 0}, 1});
+    }
+    invalidateCarSlots();
+    r_.clearCars(1);
+    r_.clearEngines();
+
+    csAt_ = 0;
+    csEngAt_ = 0;
+    for (int i = 0; i < int(carItems_.size()); ++i)
+        for (int e = 0; e < carItems_[size_t(i)].engines; ++e)
+            if (carItems_[size_t(i)].carId[e] == carId_) { csAt_ = i; csEngAt_ = 0; }
+
+    csPhase_ = 0;
+    csCount_ = 0;
+    csConfirmCount_ = 0;
+    csTransAnim_ = manual_ ? 16 : 0;
+    csFadeState_ = kCsIntro;
+    csFade_ = 128;
+    csSceneFade_ = 128;
+    csOut_ = 0;
+    csInfo_ = 63;
+    csGuide_ = 1;
+    csCamZ_ = float(csAt_) * 200.f - 1800.f;
+    csCamPitch_ = -kPi * 0.5f;
+    csCamDistOff_ = -73.6f;
+    csKeys_ = {};
+    toScreen(kCarSelect);
+    audio_.music.play(kCarTune.file, float(kCarTune.level) / 65536 * kMusicLevel);
+}
+
+void Game::carSelectFrame() {
+    if (screen_ != kCarSelect || carItems_.empty()) return;
+    const Input in = csKeys_;
+    csKeys_ = {};
+    const bool accept = in.accept || in.start;
+    const int n = int(carItems_.size());
+    const uint8_t* entries = disc_.table(0x303848);
+    const uint8_t* engines = disc_.table(0x303b88);
+    if (!entries || !engines) return;
+
+    auto entryBody = [&](int e) { return int(u16(entries + uint32_t(e) * 12)); };
+    auto entryEngine = [&](int e) { return int(u16(entries + uint32_t(e) * 12 + 2)); };
+
+    // Confirm transitions and fades.
+    if (csFadeState_ == kCsFadeBack) {
+        csOut_ += 4;
+        csFade_ = csOut_;
+        if (csOut_ >= 128) {
+            r_.clearCars(1);
+            r_.clearEngines();
+            invalidateCarSlots();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            if (mode_ == kGrandPrix) toGp();
+            else toCourses(false);
+        }
+        return;
+    }
+    if (csFadeState_ == kCsFadeRace) {
+        ++csCount_;
+        ++csOut_;
+        csCamDistOff_ = ease(csOut_, 120, 150.f) - 32.f;
+        csFade_ = csOut_ <= 60 ? csOut_ * 127 / 60 : 128;
+        if (csOut_ >= 80) {
+            const int chosen = carItems_[size_t(csAt_)].carId[csEngAt_];
+            r_.clearCars(1);
+            r_.clearEngines();
+            invalidateCarSlots();
+            if (mode_ == kGrandPrix) {
+                if (!select(gpRace_[gp_][0].course, chosen, variant_)) { toMenu(); notice(kDataError, kSetup); return; }
+                v_.engine.manual = manual_;
+                if (!keep()) saveFailed_ = true;
+                if (!startGp()) { toMenu(); notice(kDataError, kSetup); }
+            } else {
+                if (!select(pendingCourse_, chosen, variant_)) { toMenu(); notice(kDataError, kSetup); return; }
+                v_.engine.manual = manual_;
+                if (!keep()) saveFailed_ = true;
+                startDrive();
+            }
+        }
+        return;
+    }
+
+    const int curEntry = carItems_[size_t(csAt_)].carId[csEngAt_];
+    const int curBody = entryBody(curEntry);
+    const int curEngine = entryEngine(curEntry);
+
+    if (csFadeState_ == kCsFadeConfirm) {
+        ++csCount_;
+        csOut_ += 4;
+        csFade_ = csOut_;
+        if (csOut_ >= 128) {
+            csPhase_ = 3;
+            csConfirmCount_ = 0;
+            csCamPitch_ = -0.2f;
+            csCamDistOff_ = -32.f;
+            csCamZ_ = float(csAt_) * 200.f - 1800.f;
+            csInfo_ = 65;
+            csGuide_ = 12;
+            csFadeState_ = kCsConfirmIn;
+            csOut_ = 128;
+        }
+        return;
+    }
+    if (csFadeState_ == kCsFadeTrans) {
+        ++csCount_;
+        csOut_ += 4;
+        csFade_ = csOut_;
+        if (csOut_ >= 128) {
+            csPhase_ = 2;
+            csCamPitch_ = -0.2458f;
+            csCamDistOff_ = 12.4f;
+            csFadeState_ = kCsTransIn;
+            csOut_ = 128;
+        }
+        return;
+    }
+
+    if (csPhase_ == 3) {
+        ++csCount_;
+        csCamDistOff_ = -32.f;
+        csInfo_ = 65;
+        csGuide_ = 12;
+        if (csFadeState_ == kCsConfirmIn) {
+            csOut_ -= 4;
+            csFade_ = std::max(0, csOut_);
+            if (csOut_ <= 0) csFadeState_ = kCsConfirmLive;
+        } else if (csFadeState_ == kCsConfirmLive) {
+            if (accept) { beep(kOpen); csFadeState_ = kCsFadeRace; csOut_ = 0; }
+            else if (in.back) { beep(kBack); csFadeState_ = kCsFadeTrans; csOut_ = 0; }
+        }
+        return;
+    }
+
+    // Phases 0..2: intro & main showroom.
+    ++csCount_;
+    if (csFadeState_ == kCsIntro) {
+        csFade_ = csCount_ < 60 ? (60 - csCount_) * 127 / 60 : 0;
+        if (csCount_ >= 60) { csFadeState_ = kCsLive; csFade_ = 0; }
+    } else if (csFadeState_ == kCsTransIn) {
+        csOut_ -= 4;
+        csFade_ = std::max(0, csOut_);
+        if (csOut_ <= 0) { csFadeState_ = kCsLive; csFade_ = 0; }
+    }
+    if (csCount_ < 90) csSceneFade_ = 128;
+    else if (csSceneFade_ > 0) csSceneFade_ = std::max(0, csSceneFade_ - 4);
+
+    if (csCount_ < 90) {
+        csCamPitch_ = -kPi * 0.5f;
+        csCamDistOff_ = -73.6f;
+    } else if (csCount_ < 180) {
+        csCamDistOff_ = ease(csCount_ - 90, 70, 86.f) - 73.6f;
+        csCamPitch_ = ease(csCount_ - 90, 70, 1.565f) - kPi * 0.5f - ease(csCount_ - 160, 20, 0.03f);
+    } else if (csCount_ < 810) {
+        csCamPitch_ = 1.565f - kPi * 0.5f - 0.03f - ease(csCount_ - 270, 540, 0.21f);
+    }
+
+    const float goalZ = csPhase_ == 0 ? float(csAt_) * 200.f - 1800.f : float(csAt_ + csEngAt_) * 200.f - 1800.f;
+    csCamZ_ += (goalZ - csCamZ_) / (csCount_ < 270 ? 20.f : 8.f);
+
+    if (csPhase_ == 0) {
+        for (int i = std::max(0, csAt_ - 2); i <= std::min(n - 1, csAt_ + 2); ++i) showroomCarSlot(i);
+        csInfo_ = csCount_ < 270 ? 63 : curBody + 1;
+        csGuide_ = 1;
+        if (csFadeState_ == kCsLive && csCount_ >= 270) {
+            if (in.left && csAt_ > 0) { --csAt_; beep(kMove); }
+            else if (in.right && csAt_ + 1 < n) { ++csAt_; beep(kMove); }
+            if (in.next) { variant_ = (variant_ + 1) % Car::kVariants; invalidateCarSlots(); beep(kMove); }
+            if (accept) {
+                const ShowroomItem& it = carItems_[size_t(csAt_)];
+                for (int i = 0; i < it.engines; ++i) {
+                    Car::Part part;
+                    Page tex;
+                    if (Car::loadEngine(disc_, entryEngine(it.carId[i]), part, tex)) r_.setEngine(part, tex, i);
+                }
+                csEngAt_ = 0;
+                csPhase_ = 1;
+                beep(kChoose);
+            } else if (in.back) {
+                beep(kBack);
+                csFadeState_ = kCsFadeBack;
+                csOut_ = 0;
+            }
+        }
+    } else if (csPhase_ == 1) {
+        const int ne = carItems_[size_t(csAt_)].engines;
+        csInfo_ = curEntry + 22;
+        csGuide_ = ne >= 2 ? 1 : 12;
+        if (csFadeState_ == kCsLive) {
+            if (ne >= 2 && in.left && csEngAt_ > 0) { --csEngAt_; beep(kMove); }
+            else if (ne >= 2 && in.right && csEngAt_ + 1 < ne) { ++csEngAt_; beep(kMove); }
+            if (accept) { csTransAnim_ = manual_ ? 16 : 0; csPhase_ = 2; beep(kChoose); }
+            else if (in.back) { csPhase_ = 0; beep(kBack); }
+        }
+    } else if (csPhase_ == 2) {
+        const int transType = int(int8_t(engines[size_t(curEngine) * 46 + 36]));
+        csInfo_ = transType * 2 + 49 + (manual_ ? 1 : 0);
+        csGuide_ = 2;
+        if (csFadeState_ == kCsLive) {
+            if (in.up && manual_) { manual_ = false; beep(kMove); }
+            else if (in.down && !manual_) { manual_ = true; beep(kMove); }
+            if (accept) { beep(kChoose); csFadeState_ = kCsFadeConfirm; csOut_ = 0; }
+            else if (in.back) { csPhase_ = 1; beep(kBack); }
+        }
+        if (manual_ && csTransAnim_ < 16) ++csTransAnim_;
+        else if (!manual_ && csTransAnim_ > 0) --csTransAnim_;
+    }
+}
+
+Game::Mode Game::raceMode() const {
+    return modeChoice_ < kRaceItems - 1 ? Mode(kRaceList[modeChoice_]) : kModeExit;
 }
 
 void Game::notice(uint32_t words, Screen after) {
@@ -704,26 +1207,63 @@ void Game::menu(const Input& in) {
         const bool on[Menus::kTopItems] = {true, savedRead_, false, saveFile_.enabled(), true};
         if (!on[topChoice_]) { beep(kNotice); break; }
         beep(kChoose);
-        if (topChoice_ == Menus::kNewEntry) { select(0, 0, 0); toScreen(kModes); }
-        else if (topChoice_ == Menus::kContinue) { restore(); toScreen(kModes); }
+        if (topChoice_ == Menus::kNewEntry) { select(0, 0, 0); menus_.resetPanel(); toModes(kModes); }
+        else if (topChoice_ == Menus::kContinue) { restore(); menus_.resetPanel(); toModes(kModes); }
         else if (topChoice_ == Menus::kLoad) loadSave();
-        else { optionChoice_ = 0; toScreen(kOptions); }
+        else { optionChoice_ = 0; optionsFrom_ = kTop; toScreen(kOptions); }
         break;
     }
+    // As the original: nothing is taken while the screen comes in; left and right only once
+    // the picture has run 20 frames; triangle goes to EXIT, and from EXIT leaves.
     case kModes:
-        move(modeChoice_, kModes_);
-        if (in.back || (ok && modeChoice_ == kModeExit)) { beep(kBack); toScreen(kTop); }
-        else if (ok && modeChoice_ == kGrandPrix && gpRead_) { beep(kChoose); mode_ = kGrandPrix; toScreen(kGpSelect); }
-        else if (ok && modeChoice_ != kTimeAttack && modeChoice_ != kFreeRun) beep(kNotice);  // these need rivals not yet here
-        else if (ok) { beep(kChoose); mode_ = Mode(modeChoice_); toScreen(kSetup); }
+        if (modeState_ != 1) break;
+        if (modeCounter_ >= 20 && (in.left || in.right)) {
+            modeChoice_ = (modeChoice_ + (in.right ? 1 : kFactory_ - 1)) % kFactory_;
+            modeCounter_ = 0;
+            beep(kMove);
+        }
+        if (ok && modeChoice_ != kRace && modeChoice_ != kOption && modeChoice_ != kFactoryExit) beep(kNotice);  // DESIGN, GARAGE, RECORD and SAVE are not here yet
+        else if (ok) {
+            beep(kChoose);
+            if (modeChoice_ == kRace) toModes(kRaceModes);
+            else if (modeChoice_ == kOption) { optionChoice_ = 0; optionsFrom_ = kModes; toScreen(kOptions); }
+            else toScreen(kTop);
+        } else if (in.back) {
+            beep(kBack);
+            if (modeChoice_ != kFactoryExit) { modeChoice_ = kFactoryExit; modeCounter_ = 0; }
+            else toScreen(kTop);
+        }
         break;
+    case kRaceModes: {
+        if (modeState_ == 0 && modeCounter_ >= 20) modeState_ = 1;
+        if (modeState_ != 1) break;
+        if (modeCounter_ >= 20 && (in.left || in.right)) {
+            modeChoice_ = (modeChoice_ + (in.right ? 1 : kRaceItems - 1)) % kRaceItems;
+            modeCounter_ = 0;
+            beep(kMove);
+        }
+        const Mode m = raceMode();
+        // EXIT goes back to SELECT GAME MODE as it is, at RACE, without coming in again.
+        auto leave = [&] { toModes(kModes); modeState_ = 1; };
+        if (ok && m == kModeExit) { beep(kChoose); leave(); }
+        else if (ok && m == kGrandPrix && !gpRead_) beep(kNotice);
+        else if (ok) { beep(kChoose); mode_ = m; modeState_ = 2; modeOut_ = 0; }
+        else if (in.back) {
+            beep(kBack);
+            if (m != kModeExit) { modeChoice_ = kRaceItems - 1; modeCounter_ = 0; }
+            else leave();
+        }
+        break;
+    }
     case kOptions: {
         move(optionChoice_, kOptions_);
         const int by = in.right || (in.accept && optionChoice_ != kOptionExit) ? 1 : in.left ? -1 : 0;
         if (in.back || (ok && optionChoice_ == kOptionExit)) {
             beep(kBack);
-            if (keep()) toScreen(kTop);
-            else notice(kSaveFailed, kTop);
+            // Back to SELECT GAME MODE as the original comes back to it: from its start.
+            if (optionsFrom_ == kModes) toModes(kModes);
+            else toScreen(kTop);
+            if (!keep()) notice(kSaveFailed, screen_);
         } else if (by && optionChoice_ == kGearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
         else if (by && optionChoice_ == kMusic) { song_ = (song_ + by + kSongCount + 2) % (kSongCount + 2); beep(kMove); }
         else if (by && optionChoice_ == kView) { cam_ ^= 1; beep(kMove); }
@@ -733,26 +1273,29 @@ void Game::menu(const Input& in) {
         if (ok || in.back) { beep(kBack); toScreen(after_); }
         break;
     case kGpSelect:
-        move(gpChoice_, kGps + 1);
-        if (in.back || (ok && gpChoice_ == kGps)) { beep(kBack); toScreen(kModes); }
-        else if (ok && !gpPlayable(gpChoice_)) beep(kNotice);
-        else if (ok) {
-            beep(kChoose);
-            gp_ = gpChoice_;
-            gpAt_ = 0;
-            select(gpRace_[gp_][0].course, carId_, variant_);
-            toScreen(kSetup);
+    case kPickCourse:
+    case kCarSelect:
+        // Taken by its frame.
+        for (Input* k : {&pickKeys_, &gpKeys_, &csKeys_}) {
+            k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
+            k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
+            k->next |= in.next;
         }
         break;
     case kSetup: {
         if (saveFailed_) { saveFailed_ = false; notice(kSaveFailed, kSetup); break; }
-        // A Grand Prix's courses are its own.
-        const bool gp = mode_ == kGrandPrix;
-        int c = gp ? courseId_ : courseId_ + (in.right ? 1 : 0) - (in.left ? 1 : 0), k = carId_ + (in.down ? 1 : 0) - (in.up ? 1 : 0);
+        // A Grand Prix's courses are its own; a time attack's was chosen before.
+        const bool gp = mode_ == kGrandPrix, fixed = gp || (mode_ == kTimeAttack && pickChosen_);
+        int c = fixed ? courseId_ : courseId_ + (in.right ? 1 : 0) - (in.left ? 1 : 0), k = carId_ + (in.down ? 1 : 0) - (in.up ? 1 : 0);
         const int v = in.next ? (variant_ + 1) % Car::kVariants : variant_;
         if (c != courseId_ || k != carId_ || v != variant_) { select(c, k, v); beep(kMove); }
         if (in.gearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
-        if (in.back && menus_.ready()) { beep(kBack); toScreen(gp ? kGpSelect : kModes); }
+        if (in.back && menus_.ready()) {
+            beep(kBack);
+            if (gp) toGp();
+            else if (mode_ == kTimeAttack) toCourses(false);
+            else toModes(kRaceModes);
+        }
         else if (ok && gp) { beep(kChoose); if (!startGp()) { toMenu(); notice(kDataError, kSetup); } }
         else if (ok) { beep(kChoose); startDrive(); }
         break;
@@ -766,16 +1309,39 @@ std::string Game::songName() const {
 
 void Game::menuHud() {
     switch (screen_) {
-    case kTop: {
-        const bool on[Menus::kTopItems] = {true, savedRead_, false, saveFile_.enabled(), true};
-        menus_.top(screenFrame_, topChoice_, on);
+    case kTop:
+        menus_.top(screenFrame_, topChoice_);
         break;
-    }
-    case kModes: {
-        std::vector<Menus::Item> items;
-        for (int i = 0; i < kModes_; ++i)
-            items.push_back({disc_.text(i == kModeExit ? kExitName : kModeNames + uint32_t(16 * i)), "", (i == kGrandPrix && gpRead_) || i == kTimeAttack || i == kFreeRun || i == kModeExit});
-        menus_.list(disc_.text(kSelectMode), items, modeChoice_, disc_.text(modeChoice_ == kModeExit ? kExitNote : kModeNotes + uint32_t(56 * modeChoice_)));
+    case kModes:
+    case kRaceModes: {
+        // The team: its name, the original's number and colours for a new one, no distance yet.
+        const Menus::Team team{name_, 99, 0};
+        Menus::Modes m;
+        m.counter = modeCounter_;
+        m.frame = menuFrame_;
+        if (screen_ == kModes) {
+            const uint32_t k = uint32_t(modeChoice_);
+            m.title = disc_.text(kSelectMode);
+            m.name = disc_.text(kFactoryNames + 8 * k);
+            m.notes[0] = disc_.text(kFactoryNotes + 56 * k);
+            m.notes[1] = disc_.text(kFactoryNotes2 + 44 * k);
+            m.clip = modeChoice_;
+            m.fade = modeState_ == 0 ? modeFade_ : 0;
+            m.info = 32 + modeChoice_;
+        } else {
+            // EXIT is the original's eighth, after its seven modes, before them in its tables.
+            const Mode mode = raceMode();
+            const uint32_t k = mode == kModeExit ? 0 : uint32_t(mode) + 1;
+            m.title = disc_.text(kSelectRaceMode);
+            m.name = disc_.text(kExitName + 16 * k);
+            m.notes[0] = disc_.text(kExitNote + 56 * k);
+            m.notes[1] = disc_.text(kModeNotes2 + 44 * k);
+            m.clip = mode == kModeExit ? 6 : mode + 7;
+            m.swap = mode == kModeExit;
+            m.info = 40 + mode;
+            m.out = modeState_ == 2 ? modeOut_ : 0;
+        }
+        menus_.modes(m, team);
         break;
     }
     case kOptions: {
@@ -787,23 +1353,49 @@ void Game::menuHud() {
     case kMessage:
         menus_.message(disc_.text(after_ == kSetup ? kSelectMode : kMainMenuWord), disc_.text(notice_));
         break;
-    case kGpSelect: {
-        // The original's GP menu was not followed; these words are this game's own.
-        std::vector<Menus::Item> items;
-        for (int g = 0; g < kGps; ++g) {
-            char b[32];
-            std::snprintf(b, sizeof b, "%d RACE%s  %d LAPS", gpRaces(g), gpRaces(g) == 1 ? "" : "S", gpLapTable_[g]);
-            items.push_back({"GP " + std::to_string(g + 1), b, gpPlayable(g)});
-        }
-        items.push_back({disc_.text(kExitWord), "", true});
-        std::string note;
-        if (gpChoice_ < kGps) {
-            for (int k = 0; k < gpRaces(gpChoice_); ++k) note += std::string(k ? " / " : "") + kCourses[gpRace_[gpChoice_][k].course].name;
-            if (!gpPlayable(gpChoice_)) note = "ITS COURSES RUN BACKWARDS: NOT YET PLAYABLE";
+    case kGpSelect:
+        menus_.grandPrix(gpView_, Menus::Team{name_, 99, 0});
+        break;
+    case kPickCourse: {
+        Menus::Courses v;
+        v.list = pickList_;
+        v.at = pickAt_, v.was = pickWas_, v.page = pickPage_, v.pageWas = pickPageWas_;
+        v.count = pickCount_, v.pageCount = pickPageCount_, v.frame = menuFrame_, v.fade = pickFade_;
+        v.freeRun = mode_ == kFreeRun;
+        // The records shown are of the class of the car last chosen.
+        const int k = pickList_[size_t(pickAt_)] % 7, cls = recordClass();
+        v.recordClass = cls;
+        v.lap = recordsRead_ && records_[cls][k] < display_.art().record[cls][k] ? records_[cls][k] : -1;
+        v.total = saved_.total[cls][k];
+        std::copy(fastest_[cls][k], fastest_[cls][k] + 3, v.sectors);
+        v.player = name_;
+        menus_.courses(v);
+        break;
+    }
+    case kCarSelect: {
+        if (carItems_.empty()) break;
+        const ShowroomItem& item = carItems_[size_t(csAt_)];
+        Menus::CarSelect v;
+        v.phase = csPhase_;
+        v.count = csCount_;
+        v.transAnim = csTransAnim_;
+        v.fade = csFade_;
+        v.entry = item.carId[csEngAt_];
+        if (csPhase_ == 0) {
+            v.prevEntry = csAt_ > 0 ? carItems_[size_t(csAt_ - 1)].carId[0] : -1;
+            v.nextEntry = csAt_ + 1 < int(carItems_.size()) ? carItems_[size_t(csAt_ + 1)].carId[0] : -1;
         } else {
-            note = disc_.text(kBackNote);
+            v.prevEntry = item.engines >= 2 && csEngAt_ > 0 ? item.carId[csEngAt_ - 1] : -1;
+            v.nextEntry = item.engines >= 2 && csEngAt_ + 1 < item.engines ? item.carId[csEngAt_ + 1] : -1;
         }
-        menus_.list(disc_.text(kModeNames), items, gpChoice_, note);
+        v.numItems = int(carItems_.size());
+        v.numEngines = item.engines;
+        v.manual = manual_;
+        v.fadePanel = csFadeState_ == kCsIntro || csFadeState_ == kCsFadeRace || csFadeState_ == kCsFadeBack;
+        v.sceneFade = csPhase_ == 0 && csCount_ >= 90 ? csSceneFade_ : 0;
+        v.info = csInfo_;
+        v.guide = csGuide_;
+        menus_.carSelect(v);
         break;
     }
     case kSetup:
@@ -865,6 +1457,20 @@ Camera Game::viewFrom(Vec3 eye, Vec3 at, Vec3 up, float zoom) const {
 Camera Game::camera() const {
     Camera c;
     const Vec3 ahead{0, 0, 1};
+    if (state_ == Menu && screen_ == kCarSelect) {
+        const float yaw = csCount_ < 270 ? -kPi * 0.5f : wrapPi(float(csCount_ - 270) / 3.f * (kPi / 180.f) - kPi * 0.5f);
+        const float cp = std::cos(csCamPitch_), sp = std::sin(csCamPitch_), cy = std::cos(yaw), sy = std::sin(yaw);
+        // RotY(yaw) * RotX(pitch) in PS2 disc space (Y down, Z forward), converted to metres.
+        auto spin = [&](Vec3 v) -> Vec3 {
+            const Vec3 rx{v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp};
+            return {rx.x * cy + rx.z * sy, rx.y, -rx.x * sy + rx.z * cy};
+        };
+        const Vec3 base{0, 0, csCamZ_ / 16.f};
+        const Vec3 eye = base + spin(Vec3{0, -8.f, -87.6f + csCamDistOff_} * (1 / 16.f));
+        const Vec3 fwd = spin({0, 0, 1});
+        const Vec3 up = spin({0, -1, 0});
+        return viewFrom(eye, eye + fwd * 10.f, up, 512.f);
+    }
     if (state_ == Menu) {
         const Vec3 mid = toView(v_.pos + v_.toWorld * Vec3{0, 0.3f, 0});
         c.eye = mid + Vec3{std::sin(orbit_) * 5.2f, 1.5f, std::cos(orbit_) * 5.2f};
@@ -950,9 +1556,80 @@ void Game::drawRivals(const Camera& view) {
 
 void Game::draw() {
     const Camera view = camera();
-    r_.begin(view, frame_);
-    // The menus before the course and car stand on their own.
-    if (state_ == Menu && screen_ != kSetup) {
+    if (state_ == Menu && screen_ == kCarSelect) {
+        r_.begin(view, frame_, true);
+        if (csPhase_ == 0 && csCount_ < 90) {
+            r_.endEffects();
+            r_.beginHud();
+            hud();
+            r_.endHud();
+            return;
+        }
+        auto showLight = [](float d0, float a) {
+            CarLight l;
+            const Vec3 dir[3] = {{0.1f, 1.f, 0.1f}, {1.f, 0.3f, -1.f}, {-0.2f, 0.4f, -0.1f}};
+            const Vec3 col[3] = {{d0, d0, d0}, {0.15f, 0.15f, 0.1f}, {0.1f, 0.1f, 0.1f}};
+            for (int k = 0; k < 3; ++k) { l.to[k] = toView(norm(dir[k]) * -1); l.colour[k] = col[k]; }
+            l.ambient = {a, a, a};
+            return l;
+        };
+        const CarLight litCar = showLight(0.9f, 0.4f), litMir = showLight(0.3f, 0.1f), litEng = showLight(0.9f, 0.15f);
+        const int n = int(carItems_.size());
+        if (csPhase_ == 0 || csPhase_ == 3) {
+            const int from = csPhase_ == 3 ? csAt_ : std::max(0, csAt_ - 2);
+            const int to = csPhase_ == 3 ? csAt_ : std::min(n - 1, csAt_ + 2);
+            for (int i = from; i <= to; ++i) {
+                const float z = (-1800.f + float(i) * 200.f) / 16.f;
+                r_.drawSpotlight(toView({0, 0, z}), 4 * 13.6f / 16.f);
+            }
+            for (int i = from; i <= to; ++i) {
+                const int slot = showroomCarSlot(i);
+                if (slot < 1) continue;
+                const float z = (-1800.f + float(i) * 200.f) / 16.f;
+                const ShowroomSlot& sl = carSlots_[slot - 1];
+                CarPose p;
+                p.world = basis({0, 0, 1}, {0, 1, 0}, {-1, 0, 0}, {-sl.midZ, sl.wheelY, -z});
+                p.light = litCar;
+                p.reflection = {0, 0, 0, 1, 2, false};
+                p.envMap = 1;
+                r_.drawCar(p, slot);
+                if (std::abs(i - csAt_) <= 1) {
+                    p.mirrored = true;
+                    p.light = litMir;
+                    r_.drawCar(p, slot);
+                }
+            }
+        } else {
+            const int ne = csAt_ < n ? carItems_[size_t(csAt_)].engines : 0;
+            for (int i = 0; i < ne; ++i) {
+                const float z = (-1800.f + float(csAt_ + i) * 200.f) / 16.f;
+                r_.drawSpotlight(toView({0, 0, z}), 4 * 13.6f / 16.f);
+            }
+            for (int i = 0; i < ne; ++i) {
+                const float z = (-1800.f + float(csAt_ + i) * 200.f) / 16.f;
+                const Mat4 rot = basis({0, 0, 1}, {0, 1, 0}, {-1, 0, 0}, {});
+                const Mat4 world = basis({0, 0, 0.28f}, {0, 0.28f, 0}, {-0.28f, 0, 0}, toView({0, -17.f / 16.f, z}));
+                r_.drawEngine(world, rot, litEng, 1.f, i);
+            }
+        }
+        if (csPhase_ < 3) {
+            const int baseArch = int(csCamZ_ / 150.f);
+            for (int s2 = 0; s2 < 15; ++s2) {
+                const float archZ = float((s2 + baseArch) * 150 - 1050);
+                const int dist = std::abs(int((archZ - csCamZ_) / 8.4f));
+                if (dist < 128) r_.drawArch(-archZ / 16.f, float(dist / 2) / 128.f);
+            }
+        }
+        r_.endEffects();
+        r_.beginHud();
+        hud();
+        r_.endHud();
+        return;
+    }
+    // The menus before the course and car stand on their own, on black.
+    const bool alone = state_ == Menu && screen_ != kSetup;
+    r_.begin(view, frame_, alone);
+    if (alone) {
         r_.endEffects();
         r_.beginHud();
         hud();

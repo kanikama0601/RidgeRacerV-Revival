@@ -1,7 +1,9 @@
-// The menus before a race. The main menu is drawn as the original draws it; the screens
-// after it, which the original builds around rivals and a career this game does not
-// have, are laid out here from the main menu's own parts.
+// The menus before a race. The main menu, the choice of mode, Time Attack's SELECT COURSE and
+// SELECT GRAND PRIX are drawn as the original draws them; the options and the notices, whose
+// screens the original builds around a career this game does not have, are laid out here from
+// the main menu's own parts.
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -19,7 +21,82 @@ public:
 
     enum { kNewEntry, kContinue, kVs, kLoad, kOption, kTopItems };
     // `frame`: since the menu came up, for the words that run up its foot.
-    void top(int frame, int chosen, const bool enabled[kTopItems]);
+    void top(int frame, int chosen);
+
+    // SELECT GAME MODE and SELECT RACE MODE: a moving picture of the choice between two
+    // arrows, with the team above and the information panel below.
+    struct Modes {
+        std::string title, name, notes[2];
+        int clip = 0;              // the picture: one of bundle 682's
+        bool swap = false;         // with red and green swapped, as for leaving
+        int counter = 0;           // frames since the picture began; it shows every second one
+        int frame = 0;             // of the menus, for the tiles behind
+        int fade = 0;              // black over the choice while it comes in, 0x80 = all
+        int info = 0;              // the information's message
+        int out = 0;               // black over all of it while it goes, 0x80 = all
+    };
+    struct Team { std::string name; int number = 0; uint32_t metres = 0; };
+    void modes(const Modes& m, const Team& t);
+    // The information and the buttons under it begin again, as when the menus are entered.
+    void resetPanel();
+
+    // Time Attack's SELECT COURSE, as the original draws it (F_277cd8, F_277890); Free Run
+    // shows only the lap length (F_2791b8).
+    struct Courses {
+        std::vector<int> list;   // the courses to choose from, the original's numbers; 7 on: backwards
+        int at = 0, was = 0;     // in the list: the one chosen and the one before
+        int page = 0, pageWas = 0;          // of the information, the same
+        int count = 0, pageCount = 0;       // frames since each changed
+        int frame = 0;                      // of the menus, for the tiles behind
+        int fade = 0;                       // black over it all, 0x80 = all
+        bool freeRun = false;               // F_2791b8: lap length only, no records or pages
+        // The records of the course chosen, in its class: the player's own where they are better
+        // than the disc's (-1: none), under the player's name; the sectors of the fastest lap.
+        int recordClass = 0, lap = -1, total = -1, sectors[3] = {};
+        std::string player;
+    };
+    void courses(const Courses& c);
+
+    // SELECT GRAND PRIX, as the original draws it (F_262508): the classes, then a class's GP
+    // with its sponsors, then its rounds one after another. What it shows is counted by the
+    // game as the original counts it, frame by frame.
+    struct GrandPrix {
+        int view = 0;       // what is drawn: 0 the classes, 2 the GP, 4 its rounds
+        int count = 0;      // frames, as the original counts them on each
+        int classCount = -1;  // the count "CLASS" comes in by as a class is taken; -1: not shown
+        int moved = 0;      // frames since the choice moved
+        int out = 0;        // frames since the GP was taken, darkening it
+        int cls = 0;        // STANDARD, EXTRA, MAXIMUM
+        int classes = 2;    // how many classes there are after STANDARD
+        int series = 0;     // of EXTRA's four
+        int dir = 1;        // the way EXTRA's series last turned: 1 down, -1 up
+        bool locked[4] = {};  // EXTRA's series that cannot be entered
+        int gp = 0;         // the GP: BASIS, EXTRA's four, MAXIMUM's
+        int frame = 0;      // of the menus, for the tiles behind
+        int fade = 0;       // black over it all but the panel and the team, 0x80 = all
+        int info = 0, guide = 0;  // the information's message, the buttons under it
+    };
+    void grandPrix(const GrandPrix& g, const Team& t);
+    // Where in its turn a GP's round is, on the original's count: each is shown for 500 frames,
+    // fading in from 1540 and out by 80.
+    static int roundPhase(int count, int round) { return ((4 - round) * 500 + count + 1120) % 2000; }
+
+    // SELECT YOUR CAR (F_266ef0, F_268b88): car, engine, transmission and OK confirmation.
+    struct CarSelect {
+        int phase = 0;         // 0 car, 1 engine, 2 transmission, 3 confirmation
+        int count = 0;         // frames on phases 0..2 (intro < 270)
+        int transAnim = 0;     // 0..16 for AT/MT crossfade
+        int fade = 0;          // black over HUD & 3D (see fadePanel), 0x80 = all
+        int sceneFade = 0;     // black over 3D scene only (behind HUD & title), 0x80 = all
+        int entry = 0;         // index into table 0x303848 (0..21)
+        int prevEntry = -1;    // -1: "----"
+        int nextEntry = -1;    // -1: "----"
+        int numItems = 1;      // cars in the carousel
+        int numEngines = 1;    // 1 or 2 engines for the selected body
+        bool manual = false, fadePanel = true;
+        int info = 63, guide = 1;
+    };
+    void carSelect(const CarSelect& c);
 
     struct Item { std::string name, value; bool enabled = true; };
     void list(const std::string& label, const std::vector<Item>& items, int chosen, const std::string& note);
@@ -28,20 +105,106 @@ public:
 private:
     enum Side { Left, Centre, Right };
     void side(Side s);
-    void quad(float x, float y, float w, float h, float u, float v, float uw, float vh, uint32_t colour);
-    void sprite(int id, float x, float y, uint32_t colour, float w = -1);
+    void quad(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float uw, float vh, float pw, float ph, uint32_t colour);
+    void quad(float x, float y, float w, float h, float u, float v, float uw, float vh, uint32_t colour) {
+        quad(Renderer::kMenu, x, y, w, h, u, v, uw, vh, MenuArt::kW, MenuArt::kH, colour);
+    }
+    // `du`: from further along the texture than the sprite's own place.
+    void sprite(int id, float x, float y, uint32_t colour, float w = -1, float du = 0);
+    // A picture that fills the original's width, out to a wider screen's sides: its first and
+    // last columns stretched there, as the GS draws past a clamped texture's edge.
+    void across(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float pw, float ph, uint32_t colour);
+    float screenLeft() const { return -x_ / scaleX_; }  // the screen's sides, on the original's
+    float screenRight() const;                          // 640 wide one
     float text(int font, float x, float y, const std::string& s, uint32_t colour);
+    int width(int font, const std::string& s) const;  // as the original measures, with any font's steps
     void plate(int body, int end, float x, float y, float to);
     void header(const std::string& label);
     void backdrop();
     void quiet(const std::string& s, float x, float y8, int alpha);  // the small grey words, on eighths
+    // Plain shapes, coloured at each corner.
+    void triangle(const float* xy, const uint32_t* colours);
+    void line(float x0, float y0, float x1, float y1, uint32_t c0, uint32_t c1);
+    void rect(float x, float y, float w, float h, uint32_t colour);
+    uint32_t colour(int i) const;  // of the original's table of colours
+    // The parts of the choice of mode.
+    void tiles(int frame);
+    void picture(int clip, int frame, bool swap);
+    void arrow(float x, float y, float size, int dir, uint32_t colour);
+    void team(const Team& t);
+    void logo(const std::string& name, float x, float y, float scale);
+    // `part`: of the bundle of messages, as the screen has chosen it (F_250c48); SELECT GRAND
+    // PRIX has its own.
+    void info(int message, int part = 0);
+    void guide(int kind);
+    void buttons(int kind, uint32_t colour, uint32_t lines);
+
+    // While a screen is drawn in the original's order its calls are held, then given out last
+    // first: the original puts each call before those already in its list of drawing.
+    void put(Renderer::HudPage page, const Renderer::HudCorner* c, int n);
+    void hold() { holding_ = true; }
+    void release();
+    void newCall() { newCall_ = true; }
+    uint32_t less(uint32_t colour, int by) const;  // F_2582e0: the alpha `by` lower
+    std::string word(uint32_t address) const;      // as the executable has it, with its codes
+    // SELECT COURSE's parts.
+    struct Rank { std::string name; int ms = 0; };
+    void ranking(const Courses& c, int course, Rank* lap, Rank* total) const;
+    void courseInfo(const Courses& c, int course);
+    void courseRow(const Courses& c, int row, int course, float left);
+    void pill(int body, int cap, int half, float y, float left, uint32_t colour);  // F_24c818 and its cap
+    void coursePictures(const Courses& c);
+    void vignette(int rx, int ry, int cx, int cy);
+    bool slotted(int course);  // its pictures in the page; loaded if they were not
+    void slotSprite(int id, int course, float x, float y, uint32_t colour);
+    std::string courseName(int course) const;
+    // SELECT GRAND PRIX and SELECT YOUR CAR's parts.
+    void strips(const std::vector<uint8_t>& font, int g, float x, float y, float scale, uint32_t c243);  // F_258d98
+    void ring(int g, float x, float y, float scale, uint32_t c243) { newCall(); strips(ringFont_, g, x, y, scale, c243); }
+    float vectorWidth(const std::string& s, float scale) const;  // -2 * F_259a98
+    void vectorText(const std::string& s, float x, float y, float scale, uint32_t c243);
+    void carBoxes(const CarSelect& c, float rx);
+    void squeezed(int id, float x, float y, int column, int row, int height, uint32_t colour);  // F_24c688
+    void say(int font, float x, float y, const std::string& s, int colour, int by);  // F_276548: of the table, `by` less
+    void boxes(uint32_t c243, uint32_t c246);  // F_262140
+    void gpBackground(int mark, int t);         // F_262248
+    void gpClasses(const GrandPrix& g);
+    void gpCard(const GrandPrix& g);
+    void gpRounds(const GrandPrix& g);
+    std::string gpName(int k) const;  // of the table of GP names, the career's first five on
 
     Renderer& r_;
     MenuArt art_;
+    std::vector<Renderer::HudCorner> heldCorners_;
+    struct Held { Renderer::HudPage page; size_t from; };
+    std::vector<Held> held_;
+    bool holding_ = false, newCall_ = false;
+    const Disc* words_ = nullptr;           // the executable's words and tables
+    const uint8_t* cells_ = nullptr;        // every font's sizes
+    const uint8_t* sprites_ = nullptr;      // the original's table of pictures
+    const uint8_t* courseTable_ = nullptr;  // each course's name, lengths
+    std::vector<uint8_t> coursePictures_;   // bundle 681: each course's name, plan, view
+    Page coursePage_;                       // two courses' pictures
+    int slot_[2] = {-1, -1}, slotUsed_[2] = {0, 0}, slotClock_ = 0;
+    int tiles_ = 0;                         // the frame SELECT GRAND PRIX's tiles turn by
     std::string title_, mainMenu_;
     std::vector<std::string> ticker_;
     float titleEnd_ = 0, labelEnd_ = 0;  // from the end of the words to the end of their plate
     float scaleX_ = 1, scaleY_ = 1, x_ = 0;
+    const uint8_t* advances_ = nullptr;     // every font's steps
+    const uint8_t* glyphSteps_ = nullptr;   // the information's letters'
+    const uint8_t* logoSteps_ = nullptr;    // the team's name's
+    std::vector<uint8_t> colours_, clips_, logoFont_, messages_, ringFont_;
+    std::vector<uint32_t> teamColours_;     // the three lines under the team's name
+    std::string guideWords_[4];             // ": Select", "Button : OK.", "Button : Cancel.", ": Next"
+    std::string nameFormat_, numberFormat_, distanceWord_, kmWord_;
+    Page picture_;
+    int pictureClip_ = -1, pictureFrame_ = -1;
+    bool pictureSwap_ = false;
+    // The information's typing and the buttons' change, kept from frame to frame as the
+    // original keeps them.
+    int infoMessage_ = -1, infoPart_ = 0, infoShown_ = 0, infoSpeed_ = 11;
+    int guideWanted_ = 0, guideShown_ = 0, guideStep_ = 9;
 };
 
 }  // namespace rrv

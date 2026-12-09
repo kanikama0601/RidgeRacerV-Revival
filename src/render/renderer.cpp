@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdio>
 
+#include "data/showroom.h"
 #include "render/font.h"
 #include "render/gl.h"
 
@@ -100,6 +101,22 @@ attribute vec3 aPos; uniform vec4 uMvp[4];
 void main() { gl_Position = uMvp[0] * aPos.x + uMvp[1] * aPos.y + uMvp[2] * aPos.z + uMvp[3]; })";
 const char* kShadowFs = GLSL "void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 0.5); }";
 
+const char* kShowroomVs = GLSL R"(
+attribute vec3 aPos; attribute vec2 aUv; attribute vec4 aCol;
+uniform vec4 uMvp[4]; uniform float uFade;
+varying vec2 vUv; varying vec4 vCol;
+void main() {
+    gl_Position = uMvp[0] * aPos.x + uMvp[1] * aPos.y + uMvp[2] * aPos.z + uMvp[3];
+    vUv = aUv;
+    vCol = vec4(aCol.rgb, max(aCol.a * 1.992 - uFade, 0.0));
+})";
+const char* kShowroomFs = GLSL R"(
+uniform sampler2D uTex; uniform vec4 uTint; varying vec2 vUv; varying vec4 vCol;
+void main() {
+    vec4 t = texture2D(uTex, vUv);
+    gl_FragColor = vec4(t.rgb * vCol.rgb * uTint.rgb, clamp(t.a * vCol.a * uTint.a, 0.0, 1.0));
+})";
+
 // A shader that can discard turns off the Vita's hidden surface removal, so only
 // what has holes uses one. uCut: the alpha to part at, and 1 to keep what is above.
 const char* kSolidFs = WORLD_FS("", "");
@@ -176,7 +193,7 @@ unsigned Renderer::compile(const char* vs, const char* fs) {
     if (vs != kShadowVs) {
         glBindAttribLocation(p, aUv, "aUv");
         glBindAttribLocation(p, aCol, "aCol");
-        if (vs != kPointVs) glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
+        if (vs != kPointVs && vs != kShowroomVs) glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
         if (vs == kMirrorVs) {
             glBindAttribLocation(p, aMirror, "aMirror");
             glBindAttribLocation(p, aFrom, "aFrom");
@@ -232,11 +249,20 @@ bool Renderer::init(int width, int height) {
     shadow_ = compile(kShadowVs, kShadowFs);
     if (!shadow_) return false;
     uShadowMvp_ = glGetUniformLocation(shadow_, "uMvp");
+    showroom_ = compile(kShowroomVs, kShowroomFs);
+    if (!showroom_) return false;
+    uShowMvp_ = glGetUniformLocation(showroom_, "uMvp");
+    uShowFade_ = glGetUniformLocation(showroom_, "uFade");
+    uShowTint_ = glGetUniformLocation(showroom_, "uTint");
+    glUseProgram(showroom_);
+    glUniform1i(glGetUniformLocation(showroom_, "uTex"), 0);
     glow_ = compile(kPointVs, kPointFs);
     puff_ = compile(kPuffVs, kPuffFs);
     if (!glow_ || !puff_) return false;
     glUseProgram(puff_);
     glUniform1i(glGetUniformLocation(puff_, "uTex"), 0);
+    whiteTex_ = makeTexture({1, 1, false, {0xffffffffu}}, false);
+    blankTex_ = makeTexture({1, 1, false, {0u}}, false);
     glActiveTexture(GL_TEXTURE0);
     return true;
 }
@@ -385,7 +411,7 @@ void Renderer::useWorld(Look look, const Mat4& world, Vec3 right, bool fog) {
     if (w.frame >= 0) glUniform1f(w.frame, float(frame_ % 360));
 }
 
-void Renderer::begin(const Camera& cam, int frame) {
+void Renderer::begin(const Camera& cam, int frame, bool black) {
     stats = {};
     frame_ = frame;
     view_ = lookAt(cam.eye, cam.at, cam.up);
@@ -406,7 +432,8 @@ void Renderer::begin(const Camera& cam, int frame) {
     planes_[3] = norm(f * ty - u);
 
     glViewport(0, 0, w_, h_);
-    glClearColor(haze_.x, haze_.y, haze_.z, 1);
+    if (black) glClearColor(0, 0, 0, 1);
+    else glClearColor(haze_.x, haze_.y, haze_.z, 1);
     glDepthMask(GL_TRUE);
     glClearStencil(0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
@@ -526,16 +553,19 @@ void Renderer::drawCourse(const std::vector<uint16_t>& blocks) {
     glDisable(GL_BLEND);
 }
 
-void Renderer::placeCar(const Mat4& world) {
-    const Mat4 mvp = vp_ * world;
+void Renderer::placeCar(const Mat4& world, bool mirrored, const Mat4* turnMat) {
+    Mat4 mw = world;
+    if (mirrored) { mw.m[1] = -mw.m[1]; mw.m[5] = -mw.m[5]; mw.m[9] = -mw.m[9]; mw.m[13] = -mw.m[13]; }
+    const Mat4 mvp = vp_ * mw;
     glUniform4fv(car_.mvp, 4, mvp.m);
-    const float turn[9] = {world.m[0], world.m[1], world.m[2], world.m[4], world.m[5], world.m[6], world.m[8], world.m[9], world.m[10]};
+    const Mat4& tm = turnMat ? *turnMat : world;
+    const float turn[9] = {tm.m[0], tm.m[1], tm.m[2], tm.m[4], tm.m[5], tm.m[6], tm.m[8], tm.m[9], tm.m[10]};
     glUniform3fv(car_.turn, 3, turn);
 }
 
-void Renderer::drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex) {
+void Renderer::drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex, bool mirrored) {
     if (!r.count) return;
-    placeCar(world);
+    placeCar(world, mirrored);
     bindCar(p.vbo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p.ibo);
     glBindTexture(GL_TEXTURE_2D, tex);
@@ -554,8 +584,141 @@ void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, cons
         if (!p.lamps[k].count || pose.lamps[k] <= 0) continue;
         const float on = pose.lamps[k] * 1.992f;
         glUniform3f(car_.tint, on, on, on);
-        drawRange(p, p.lamps[k], world, tex);
+        drawRange(p, p.lamps[k], world, tex, pose.mirrored);
     }
+}
+
+void Renderer::setShowroom(const ShowroomArt& s) {
+    if (showroomEnv_[0]) glDeleteTextures(2, showroomEnv_);
+    if (spotlightTex_) glDeleteTextures(1, &spotlightTex_);
+    if (archVbo_) glDeleteBuffers(1, &archVbo_);
+    showroomEnv_[0] = makeTexture(s.carEnv, false);
+    showroomEnv_[1] = makeTexture(s.engineEnv, false);
+    spotlightTex_ = makeTexture(s.spotlight, false);
+    glGenBuffers(1, &archVbo_);
+    glBindBuffer(GL_ARRAY_BUFFER, archVbo_);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(s.arches.size() * sizeof(ArchVertex)), s.arches.data(), GL_STATIC_DRAW);
+    archCount_ = int(s.arches.size());
+}
+
+void Renderer::setEngine(const Car::Part& part, const Page& tex, int slot) {
+    if (slot < 0 || slot >= 2) return;
+    EngineGpu& e = engines_[slot];
+    if (e.part.vbo) { glDeleteBuffers(1, &e.part.vbo); glDeleteBuffers(1, &e.part.ibo); e.part = {}; }
+    if (e.tex) { glDeleteTextures(1, &e.tex); e.tex = 0; }
+    upload(e.part, part);
+    e.tex = makeTexture(tex, false);
+}
+
+void Renderer::clearEngines() {
+    for (EngineGpu& e : engines_) {
+        if (e.part.vbo) { glDeleteBuffers(1, &e.part.vbo); glDeleteBuffers(1, &e.part.ibo); e.part = {}; }
+        if (e.tex) { glDeleteTextures(1, &e.tex); e.tex = 0; }
+    }
+}
+
+void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrength) {
+    glUseProgram(car_.id);
+    float to[9], light[12];
+    for (int k = 0; k < 3; ++k) {
+        const Vec3 d = l.to[k], c = l.colour[k];
+        to[k * 3] = d.x; to[k * 3 + 1] = d.y; to[k * 3 + 2] = d.z;
+        light[k * 3] = c.x; light[k * 3 + 1] = c.y; light[k * 3 + 2] = c.z;
+    }
+    light[9] = l.ambient.x; light[10] = l.ambient.y; light[11] = l.ambient.z;
+    glUniform3fv(car_.to, 3, to);
+    glUniform3fv(car_.light, 4, light);
+    glUniform4f(car_.road, 1, 0, 0, 1);
+    glUniform4f(car_.band, 0, 0, 0, 1);
+    glUniform1f(car_.glow, 1);
+    glUniform1f(car_.strength, mirrorStrength);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, showroomEnv_[envIndex]);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, blankTex_);
+    glActiveTexture(GL_TEXTURE0);
+}
+
+void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot) {
+    if (slot < 0 || slot >= 2 || !engines_[slot].tex || !engines_[slot].part.count) return;
+    const EngineGpu& e = engines_[slot];
+    bindShowroom(light, 1, mirrorStrength);
+    glUniform3f(car_.tint, 1, 1, 1);
+    glUniform1f(car_.mirrorByAlpha, 0);
+    glUniform2f(car_.cut, 0.1f, 1);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_CULL_FACE);
+    placeCar(world, false, &rot);
+    bindCar(e.part.vbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e.part.ibo);
+    glBindTexture(GL_TEXTURE_2D, e.tex);
+    glDrawElements(GL_TRIANGLES, GLsizei(e.part.count), GL_UNSIGNED_SHORT, nullptr);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    glDisable(GL_BLEND);
+    ++stats.draws;
+    stats.triangles += int(e.part.count / 3);
+}
+
+void Renderer::drawSpotlight(Vec3 centre, float halfSize) {
+    if (!spotlightTex_) return;
+    struct SpotVertex { float x, y, z, u, v; uint8_t r, g, b, a; };
+    const float y = 0.48f / 16.f;
+    const SpotVertex q[4] = {
+        {centre.x - halfSize, y, centre.z - halfSize, 0, 0, 255, 255, 255, 128},
+        {centre.x + halfSize, y, centre.z - halfSize, 1, 0, 255, 255, 255, 128},
+        {centre.x - halfSize, y, centre.z + halfSize, 0, 1, 255, 255, 255, 128},
+        {centre.x + halfSize, y, centre.z + halfSize, 1, 1, 255, 255, 255, 128},
+    };
+    const SpotVertex tris[6] = {q[0], q[1], q[2], q[2], q[1], q[3]};
+    glUseProgram(showroom_);
+    glUniform4fv(uShowMvp_, 4, vp_.m);
+    glUniform1f(uShowFade_, 0);
+    glUniform4f(uShowTint_, 40 / 128.f, 147 / 128.f, 177 / 128.f, 64 / 128.f);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDisableVertexAttribArray(aSide);
+    glEnableVertexAttribArray(aPos);
+    glEnableVertexAttribArray(aUv);
+    glEnableVertexAttribArray(aCol);
+    glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, sizeof(SpotVertex), &tris[0].x);
+    glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(SpotVertex), &tris[0].u);
+    glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(SpotVertex), &tris[0].r);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glBindTexture(GL_TEXTURE_2D, spotlightTex_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    ++stats.draws;
+    stats.triangles += 2;
+}
+
+void Renderer::drawArch(float zMetres, float fadeAlpha01) {
+    if (!archVbo_ || archCount_ <= 0) return;
+    // Rotated -pi/2 about Y so the arch spans across the X axis and faces along Z.
+    const Mat4 mvp = vp_ * basis({0, 0, 1}, {0, 1, 0}, {-1, 0, 0}, {0, 0, zMetres});
+    glUseProgram(showroom_);
+    glUniform4fv(uShowMvp_, 4, mvp.m);
+    glUniform1f(uShowFade_, fadeAlpha01);
+    glUniform4f(uShowTint_, 1, 1, 1, 1);
+    glBindBuffer(GL_ARRAY_BUFFER, archVbo_);
+    glDisableVertexAttribArray(aSide);
+    glEnableVertexAttribArray(aPos);
+    glEnableVertexAttribArray(aUv);
+    glEnableVertexAttribArray(aCol);
+    glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, sizeof(ArchVertex), offset(offsetof(ArchVertex, x)));
+    glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(ArchVertex), offset(offsetof(ArchVertex, x)));
+    glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ArchVertex), offset(offsetof(ArchVertex, r)));
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glBindTexture(GL_TEXTURE_2D, whiteTex_);
+    glDrawArrays(GL_TRIANGLES, 0, archCount_);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    ++stats.draws;
+    stats.triangles += archCount_ / 3;
 }
 
 // In the original's order: what shows through the windows has to be there before the
@@ -563,29 +726,34 @@ void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, cons
 void Renderer::drawCar(const CarPose& pose, int slot) {
     if (slot < 0 || size_t(slot) >= cars_.size() || !cars_[size_t(slot)].tex[0]) return;
     const CarGpu& g = cars_[size_t(slot)];
-    glUseProgram(car_.id);
-    float to[9], light[12];
-    for (int k = 0; k < 3; ++k) {
-        const Vec3 d = pose.light.to[k], c = pose.light.colour[k];
-        to[k * 3] = d.x; to[k * 3 + 1] = d.y; to[k * 3 + 2] = d.z;
-        light[k * 3] = c.x; light[k * 3 + 1] = c.y; light[k * 3 + 2] = c.z;
-    }
-    light[9] = pose.light.ambient.x; light[10] = pose.light.ambient.y; light[11] = pose.light.ambient.z;
-    glUniform3fv(car_.to, 3, to);
-    glUniform3fv(car_.light, 4, light);
-
     const Reflection& m = pose.reflection;
-    const int band = std::max(m.scenery, 1) - 1;
-    const float c = std::cos(m.heading) * 128 / 126, s = std::sin(m.heading) * 128 / 126, width = band ? 256.f : 128.f;
-    glUniform4f(car_.road, c, -s, s, c);
-    glUniform4f(car_.band, 128 / width, m.scroll / width, m.across * 0.25f, m.scenery > 1 ? 1.f : 0.f);
-    glUniform1f(car_.glow, m.glowing ? 1.f : 0.f);
-    const float mirror = m.scenery ? m.strength : 0;
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, sky_);
-    glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, scenery_[band]);
-    glActiveTexture(GL_TEXTURE0);
+    float mirror = m.scenery ? m.strength : 0;
+    if (pose.envMap > 0 && pose.envMap <= 2) {
+        bindShowroom(pose.light, pose.envMap - 1, mirror);
+    } else {
+        glUseProgram(car_.id);
+        float to[9], light[12];
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 d = pose.light.to[k], c = pose.light.colour[k];
+            to[k * 3] = d.x; to[k * 3 + 1] = d.y; to[k * 3 + 2] = d.z;
+            light[k * 3] = c.x; light[k * 3 + 1] = c.y; light[k * 3 + 2] = c.z;
+        }
+        light[9] = pose.light.ambient.x; light[10] = pose.light.ambient.y; light[11] = pose.light.ambient.z;
+        glUniform3fv(car_.to, 3, to);
+        glUniform3fv(car_.light, 4, light);
+        const int band = std::max(m.scenery, 1) - 1;
+        const float c = std::cos(m.heading) * 128 / 126, s = std::sin(m.heading) * 128 / 126, width = band ? 256.f : 128.f;
+        glUniform4f(car_.road, c, -s, s, c);
+        glUniform4f(car_.band, 128 / width, m.scroll / width, m.across * 0.25f, m.scenery > 1 ? 1.f : 0.f);
+        glUniform1f(car_.glow, m.glowing ? 1.f : 0.f);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, sky_);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, scenery_[band]);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    const bool mir = pose.mirrored;
+    if (mir) glFrontFace(GL_CCW);
 
     Mat4 wheel[4], hub[4], moved[2];
     for (int i = 0; i < 4; ++i) {
@@ -610,18 +778,18 @@ void Renderer::drawCar(const CarPose& pose, int slot) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);  // glass is one-sided, all else is seen from both
-    drawPart(g.glass, pose.world, g.tex[kFrame]);
-    for (int i = 0; i < 2; ++i) drawPart(g.moving[i].glass, moved[i], g.tex[kFrame]);
+    drawRange(g.glass, {0, uint32_t(g.glass.count)}, pose.world, g.tex[kFrame], mir);
+    for (int i = 0; i < 2; ++i) drawRange(g.moving[i].glass, {0, uint32_t(g.moving[i].glass.count)}, moved[i], g.tex[kFrame], mir);
     glDisable(GL_CULL_FACE);
     glUniform1f(car_.strength, mirror);
     glUniform2f(car_.cut, 0.5f, 1);
-    drawPart(g.body, pose.world, g.tex[kBody]);
-    for (int i = 0; i < 2; ++i) drawPart(g.moving[i].part, moved[i], g.tex[kBody]);
+    drawRange(g.body, {0, uint32_t(g.body.count)}, pose.world, g.tex[kBody], mir);
+    for (int i = 0; i < 2; ++i) drawRange(g.moving[i].part, {0, uint32_t(g.moving[i].part.count)}, moved[i], g.tex[kBody], mir);
     glUniform2f(car_.cut, 0.1f, 1);
-    drawPart(g.inside, pose.world, g.tex[kDetail]);
-    for (int i = 0; i < 4; ++i) drawPart(g.hub[i], hub[i], g.tex[kDetail]);
+    drawRange(g.inside, {0, uint32_t(g.inside.count)}, pose.world, g.tex[kDetail], mir);
+    for (int i = 0; i < 4; ++i) drawRange(g.hub[i], {0, uint32_t(g.hub[i].count)}, hub[i], g.tex[kDetail], mir);
     glUniform1f(car_.mirrorByAlpha, 1);
-    for (int i = 0; i < 4; ++i) drawPart(g.wheel[i], wheel[i], g.tex[kWheels]);
+    for (int i = 0; i < 4; ++i) drawRange(g.wheel[i], {0, uint32_t(g.wheel[i].count)}, wheel[i], g.tex[kWheels], mir);
     glUniform1f(car_.mirrorByAlpha, 0);
 
     glDepthMask(GL_FALSE);
@@ -635,14 +803,15 @@ void Renderer::drawCar(const CarPose& pose, int slot) {
     // As in the original, what lets more than half through hides nothing by its depth: the
     // lamps shine through their lenses.
     glUniform2f(car_.cut, 0.1f, 0.5f);
-    drawRange(g.body, g.body.covers, pose.world, g.tex[kBody]);
-    for (int i = 0; i < 2; ++i) drawRange(g.moving[i].part, g.moving[i].part.covers, moved[i], g.tex[kBody]);
+    drawRange(g.body, g.body.covers, pose.world, g.tex[kBody], mir);
+    for (int i = 0; i < 2; ++i) drawRange(g.moving[i].part, g.moving[i].part.covers, moved[i], g.tex[kBody], mir);
     glUniform2f(car_.cut, 0, 1);
     glEnable(GL_CULL_FACE);
-    drawPart(g.glass, pose.world, g.tex[kPanes]);
-    for (int i = 0; i < 2; ++i) drawPart(g.moving[i].glass, moved[i], g.tex[kPanes]);
+    drawRange(g.glass, {0, uint32_t(g.glass.count)}, pose.world, g.tex[kPanes], mir);
+    for (int i = 0; i < 2; ++i) drawRange(g.moving[i].glass, {0, uint32_t(g.moving[i].glass.count)}, moved[i], g.tex[kPanes], mir);
     glDisable(GL_CULL_FACE);
-    drawShadow(pose, g);
+    if (mir) glFrontFace(GL_CW);
+    if (!mir) drawShadow(pose, g);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 }
@@ -855,6 +1024,12 @@ void Renderer::setHudPage(HudPage page, const Page& p) {
     if (page != kBar) return;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+}
+
+void Renderer::updateHudPage(HudPage page, const Page& p) {
+    if (!hudTex_[page]) { setHudPage(page, p); return; }
+    glBindTexture(GL_TEXTURE_2D, hudTex_[page]);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, p.w, p.h, GL_RGBA, GL_UNSIGNED_BYTE, p.px.data());
 }
 
 void Renderer::beginHud() {
