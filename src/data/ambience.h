@@ -26,7 +26,9 @@ struct Reflection {
 
 class Ambience {
 public:
-    bool load(Disc& disc, int course, int points);
+    bool load(Disc& disc, int course, int points, int time = -1);
+    static int defaultTime(int course);
+    static bool validTime(int course, int time);
 
     CarLight light(const Road& road, int point, const Road::Place& at) const;
     Reflection reflection(const Road& road, int point, const Road::Place& at, float metres) const;

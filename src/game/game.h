@@ -35,7 +35,7 @@ public:
     bool open(const std::string& discPath, const std::string& savePath = {});
     const std::string& error() const { return error_; }
 
-    bool select(int course, int car, int variant = 0);  // loads and puts the car on the grid
+    bool select(int course, int car, int variant = 0, int time = -1);  // loads and puts the car on the grid
     // Straight to choosing the course and car of a time attack, past the menus before.
     void skipMenus() { screen_ = kSetup; mode_ = kTimeAttack; }
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
@@ -61,7 +61,7 @@ private:
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kCarSelect };
+    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order; those with rivals other than the Grand Prix
@@ -79,6 +79,10 @@ private:
     void gpFrame();          // what it does each frame
     void toTaClass();        // SELECT T.A. CLASS, from its start
     void taClassFrame();     // what it does each frame
+    void toTimeOfDay();      // SELECT Time of Day, from its start
+    void timeOfDayFrame();   // what it does each frame
+    void toCarClass();       // SELECT Car Class, from its start
+    void carClassFrame();    // what it does each frame
     void toCarSelect();      // SELECT YOUR CAR, from its start
     void carSelectFrame();   // what it does each frame
     void invalidateCarSlots();
@@ -199,6 +203,11 @@ private:
     bool taClassChosen_ = false;
     static constexpr int kTaClasses = 3;  // STANDARD, EXTRA, DUEL
     Input taKeys_;
+    // Free Run's SELECT Time of Day (F_279a90) and SELECT Car Class (F_2806e8).
+    int todState_ = 0, todAt_ = 0, todWas_ = 0, todCount_ = 0, todIn_ = 0x80, todOut_ = 0, todFade_ = 0x80;
+    Input todKeys_;
+    int ccState_ = 0, ccClass_ = 0, ccWas_ = 0, ccCount_ = 20, ccIn_ = 0x80, ccOut_ = 0, ccFade_ = 0x80, freeClass_ = 0;
+    Input ccKeys_;
     bool pickChosen_ = false;   // the car is then chosen for the course chosen there
     // SELECT YOUR CAR: showroom cars, engine slots, camera and state machine.
     struct ShowroomItem { int carId[2] = {}; int engines = 1; };
@@ -211,7 +220,7 @@ private:
     ShowroomSlot carSlots_[kShowroomSlots];
     int csPhase_ = 0, csCount_ = 0, csConfirmCount_ = 0, csAt_ = 0, csEngAt_ = 0, csTransAnim_ = 0;
     CsFade csFadeState_ = kCsIntro;
-    int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, csClock_ = 0, pendingCourse_ = 0;
+    int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, csClock_ = 0, pendingCourse_ = 0, pendingTime_ = 0;
     float csCamZ_ = -1800, csCamPitch_ = -kPi * 0.5f, csCamDistOff_ = -73.6f;
     Input csKeys_;
     uint32_t notice_ = 0;  // the executable's words shown by kMessage
@@ -242,7 +251,7 @@ private:
     Vehicle v_;
     std::string error_;
     State state_ = Menu, resume_ = Race;
-    int courseId_ = -1, carId_ = -1, model_ = -1, variant_ = 0, lap_ = 0, cam_ = 0, shift_ = 0;
+    int courseId_ = -1, courseTime_ = -1, carId_ = -1, model_ = -1, variant_ = 0, lap_ = 0, cam_ = 0, shift_ = 0;
     bool manual_ = false, go_ = false;
     float acc_ = 0, time_ = 0, last_ = 0, best_ = 0, total_ = 0, countdown_ = 0, orbit_ = 0, fps_ = 60;
     Vec3 view_;       // the following camera's pitch and yaw, on the disc's axes

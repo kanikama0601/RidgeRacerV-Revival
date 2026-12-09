@@ -10,18 +10,22 @@
 namespace rrv {
 namespace {
 
-// From the original's tables, per course.
+// From the original's tables, per course and time of day (0 DAY, 1 EVENING, 2 NIGHT; 0: unavailable).
 struct Look {
     int lights, mirror;        // files
     float r, g, b, near, far;  // haze; distances in 1/16 m
 };
-const Look kLooks[] = {
-    {449, 262, 110, 150, 170, 800, 12000}, {452, 262, 110, 150, 180, 600, 12000},
-    {454, 261, 110, 150, 170, 600, 12000}, {457, 262, 140, 200, 225, 800, 11000},
-    {460, 265, 17, 23, 19, 2000, 15000},   {461, 264, 110, 100, 85, 800, 10000},
-    {463, 264, 110, 100, 90, 600, 28000},
+const Look kLooks[7 * 3] = {
+    {449, 262, 110, 150, 170, 800, 12000}, {450, 264, 110, 100, 85, 800, 10000}, {451, 266, 17, 23, 19, 2000, 12000},
+    {452, 262, 110, 150, 180, 600, 12000}, {453, 264, 110, 100, 90, 700, 10000}, {0, 0, 0, 0, 0, 0, 0},
+    {454, 261, 110, 150, 170, 600, 12000}, {455, 263, 110, 100, 90, 600, 10000}, {456, 267, 7, 13, 5, 2000, 12100},
+    {457, 262, 140, 200, 225, 800, 11000}, {458, 264, 110, 100, 90, 800, 11000}, {0, 0, 0, 0, 0, 0, 0},
+    {459, 261, 110, 150, 190, 600, 15000}, {0, 0, 0, 0, 0, 0, 0}, {460, 265, 17, 23, 19, 2000, 15000},
+    {0, 0, 0, 0, 0, 0, 0}, {461, 264, 110, 100, 85, 800, 10000}, {462, 268, 7, 13, 5, 2000, 12000},
+    {0, 0, 0, 0, 0, 0, 0}, {463, 264, 110, 100, 90, 600, 28000}, {0, 0, 0, 0, 0, 0, 0},
 };
-constexpr int kNight = 4;
+constexpr int kDefaultTime[7] = {0, 0, 0, 0, 2, 1, 1};
+constexpr int kNight = 2;
 
 struct Span { int from, to, scenery; };
 constexpr int kEnd = 1 << 20;
@@ -42,12 +46,21 @@ Vec3 mixed(Vec3 a, Vec3 b, float t) { return a + (b - a) * t; }
 
 }  // namespace
 
-bool Ambience::load(Disc& disc, int course, int points) {
-    if (course < 0 || course >= int(sizeof kLooks / sizeof kLooks[0])) return false;
-    const Look& look = kLooks[course];
+int Ambience::defaultTime(int course) {
+    return course >= 0 && course < 7 ? kDefaultTime[course] : 0;
+}
+
+bool Ambience::validTime(int course, int time) {
+    return course >= 0 && course < 7 && time >= 0 && time < 3 && kLooks[course * 3 + time].lights != 0;
+}
+
+bool Ambience::load(Disc& disc, int course, int points, int time) {
+    if (course < 0 || course >= 7) return false;
+    if (!validTime(course, time)) time = kDefaultTime[course];
+    const Look& look = kLooks[course * 3 + time];
     course_ = course;
     points_ = points;
-    night = course == kNight;
+    night = time == kNight;
     fog = Vec3{look.r, look.g, look.b} * (1 / 255.f);
     fogNear = look.near / 16;
     fogFar = look.far / 16;

@@ -93,6 +93,29 @@ public:
     };
     void taClass(const TaClass& ta, const Team& t);
 
+    // Free Run's SELECT Time of Day (F_2792a0): DAY, EVENING, NIGHT.
+    struct TimeOfDay {
+        int course = 0;   // 0..6
+        int at = 0;       // index into course's available times (0..count-1)
+        int was = 0;      // previous index
+        int count = 0;    // frames since choice changed
+        int fade = 0;     // black over it all but panel and team, 0x80 = all
+        int info = 26;    // message index in part 4 of bundle 526
+    };
+    void timeOfDay(const TimeOfDay& tod, const Team& t);
+
+    // Free Run's SELECT Car Class (F_280340): STANDARD, EXTRA, DUEL with side-profile cars.
+    struct CarClass {
+        int count = 20;   // frames since choice changed
+        int cls = 0;      // 0 STANDARD, 1 EXTRA, 2 DUEL
+        int was = 0;      // previously chosen class (for slide-out animation)
+        int classes = 3;  // number of classes shown (1..3)
+        int frame = 0;    // of the menus, for the tiles behind
+        int fade = 0;     // black over it all but panel and team, 0x80 = all
+        int info = 20;    // message index in part 4 of bundle 526
+    };
+    void carClass(const CarClass& cc, const Team& t);
+
     // SELECT YOUR CAR (F_266ef0, F_268b88): car, engine, transmission and OK confirmation.
     struct CarSelect {
         int phase = 0;         // 0 car, 1 engine, 2 transmission, 3 confirmation
@@ -168,6 +191,7 @@ private:
     void coursePictures(const Courses& c);
     void vignette(int rx, int ry, int cx, int cy);
     bool slotted(int course);  // its pictures in the page; loaded if they were not
+    bool slottedTime(int time);  // time-of-day backdrop photo in coursePage_
     void slotSprite(int id, int course, float x, float y, uint32_t colour);
     std::string courseName(int course) const;
     // SELECT GRAND PRIX and SELECT YOUR CAR's parts.

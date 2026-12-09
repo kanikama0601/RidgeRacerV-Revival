@@ -110,14 +110,15 @@ bool Game::restore() {
     return select(saved_.course, saved_.car, saved_.variant >= 0 && saved_.variant < Car::kVariants ? saved_.variant : 0);
 }
 
-bool Game::select(int course, int car, int variant) {
+bool Game::select(int course, int car, int variant, int time) {
     course = (course + kCourseCount) % kCourseCount;
     car = (car + kCarCount) % kCarCount;
+    if (!Ambience::validTime(course, time)) time = Ambience::defaultTime(course);
     std::vector<uint8_t> buf;
-    if (course != courseId_) {
+    if (course != courseId_ || time != courseTime_) {
         course_ = Course{};
-        if (!disc_.load(kCourses[course].line, line_) || !road_.load(line_, course) || !ambience_.load(disc_, course, int(road_.points.size())) ||
-            !cameras_.load(disc_, course) || !disc_.load(kCourses[course].geometry, buf) || !course_.load(buf)) {
+        if (!disc_.load(kCourses[course].line, line_) || !road_.load(line_, course) || !ambience_.load(disc_, course, int(road_.points.size()), time) ||
+            !cameras_.load(disc_, course) || !disc_.load(41 + course * 3 + time, buf) || !course_.load(buf)) {
             error_ = std::string("cannot load ") + kCourses[course].name;
             return false;
         }
@@ -142,6 +143,7 @@ bool Game::select(int course, int car, int variant) {
             applySave();
         }
         courseId_ = course;
+        courseTime_ = time;
     }
     const int model = modelOf(car);
     if (model != model_ || variant != variant_) {
@@ -460,7 +462,7 @@ void Game::step(const Controls& given) {
         return;
     }
     if (state_ == Paused) { ++pauseFrame_; ++chosenFor_; }
-    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); carSelectFrame(); }
+    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); carSelectFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -764,7 +766,8 @@ void Game::coursesFrame() {
             pickOut_ = 0;
             pendingCourse_ = pickList_[size_t(pickAt_)] % 7;
             pickChosen_ = true;
-            toCarSelect();
+            if (mode_ == kFreeRun) toTimeOfDay();
+            else toCarSelect();
             return;
         }
     }
@@ -989,6 +992,116 @@ void Game::taClassFrame() {
     if (taCount_ != 80) ++taCount_;
 }
 
+void Game::toTimeOfDay() {
+    toScreen(kTimeOfDay);
+    todState_ = todAt_ = todWas_ = 0;
+    todCount_ = 20;
+    todIn_ = todFade_ = 0x80;
+    todOut_ = 0;
+    todKeys_ = {};
+}
+
+// Free Run's SELECT Time of Day (F_279a90): fade in, move left/right over the course's
+// available times of day, then fade out to SELECT Car Class (or back to SELECT COURSE).
+void Game::timeOfDayFrame() {
+    if (screen_ != kTimeOfDay) return;
+    const Input in = todKeys_;
+    todKeys_ = {};
+    const bool accept = in.accept || in.start;
+    const uint8_t* row = disc_.table(0x304068 + uint32_t(36 * (pendingCourse_ % 7)));
+    const int timeCount = row ? std::clamp(int(row[18]), 1, 3) : 1;
+    todFade_ = 0;
+    if (todState_ == 0) {
+        todIn_ -= 4;
+        todFade_ = todIn_;
+        if (todIn_ == 0) {
+            todIn_ = 0x80;
+            todState_ = 1;
+        }
+    } else if (todState_ == 1) {
+        if (todCount_ >= 20 && timeCount >= 2 && (in.left || in.right)) {
+            todWas_ = todAt_;
+            todAt_ = (todAt_ + (in.right ? 1 : timeCount - 1)) % timeCount;
+            todCount_ = 0;
+            beep(kMove);
+        }
+        if (todCount_ >= 20 && accept) {
+            beep(kChoose);
+            pendingTime_ = row ? row[19 + todAt_] : 0;
+            todState_ = 2;
+        } else if (todCount_ >= 20 && in.back) {
+            beep(kBack);
+            todState_ = 3;
+        }
+    } else {
+        todOut_ += 4;
+        todFade_ = todOut_;
+        if (todOut_ == 0x80) {
+            todOut_ = 0;
+            if (todState_ == 2) toCarClass();
+            else toCourses(false);
+            return;
+        }
+    }
+    ++todCount_;
+}
+
+void Game::toCarClass() {
+    toScreen(kCarClass);
+    ccState_ = ccClass_ = ccWas_ = 0;
+    ccCount_ = 20;
+    ccIn_ = ccFade_ = 0x80;
+    ccOut_ = 0;
+    ccKeys_ = {};
+}
+
+// Free Run's SELECT Car Class (F_2806e8): fade in, move up/down over STANDARD / EXTRA / DUEL,
+// then fade out to SELECT YOUR CAR (or back to SELECT Time of Day).
+void Game::carClassFrame() {
+    if (screen_ != kCarClass) return;
+    const Input in = ccKeys_;
+    ccKeys_ = {};
+    const bool accept = in.accept || in.start;
+    ccFade_ = 0;
+    if (ccState_ == 0) {
+        ccIn_ -= 4;
+        ccFade_ = ccIn_;
+        if (ccIn_ == 0x7c) {
+            ccClass_ = ccWas_ = 0;
+            ccCount_ = 20;
+        }
+        if (ccIn_ == 0) {
+            ccIn_ = 0x80;
+            ccState_ = 1;
+        }
+    } else if (ccState_ == 1) {
+        if (ccCount_ >= 20 && (in.up || in.down)) {
+            ccWas_ = ccClass_;
+            ccClass_ = (ccClass_ + (in.down ? 1 : kTaClasses - 1)) % kTaClasses;
+            ccCount_ = 0;
+            beep(kMove);
+        }
+        if (accept) {
+            beep(kChoose);
+            freeClass_ = ccClass_;
+            ccState_ = 2;
+        } else if (in.back) {
+            beep(kBack);
+            ccState_ = 3;
+        }
+    } else {
+        ccOut_ += 4;
+        ccFade_ = ccOut_;
+        if (ccOut_ == 0x80) {
+            ccOut_ = 0;
+            if (ccState_ == 2) toCarSelect();
+            else toTimeOfDay();
+            return;
+        }
+    }
+    ++ccCount_;
+}
+
 void Game::invalidateCarSlots() {
     for (ShowroomSlot& s : carSlots_) s = {};
 }
@@ -1025,10 +1138,11 @@ void Game::toCarSelect() {
     if (mode_ == kGrandPrix) {
         const int off = gpClass_ == 0 ? 0 : gp_ == 4 ? 2 : 1;
         for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + off, 0}, 1});
-    } else if (mode_ == kTimeAttack) {
-        if (taClass_ == 0) {
+    } else if (mode_ == kTimeAttack || mode_ == kFreeRun) {
+        const int cls = mode_ == kTimeAttack ? taClass_ : freeClass_;
+        if (cls == 0) {
             for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3, 0}, 1});
-        } else if (taClass_ == 1) {
+        } else if (cls == 1) {
             for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + 1, i * 3 + 2}, 2});
         } else {
             for (int i = 18; i < kCarCount; ++i) carItems_.push_back({{i, 0}, 1});
@@ -1089,6 +1203,7 @@ void Game::carSelectFrame() {
             invalidateCarSlots();
             audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
             if (mode_ == kGrandPrix) toGp();
+            else if (mode_ == kFreeRun) toCarClass();
             else toCourses(false);
         }
         return;
@@ -1109,7 +1224,7 @@ void Game::carSelectFrame() {
                 if (!keep()) saveFailed_ = true;
                 if (!startGp()) { toMenu(); notice(kDataError, kSetup); }
             } else {
-                if (!select(pendingCourse_, chosen, variant_)) { toMenu(); notice(kDataError, kSetup); return; }
+                if (!select(pendingCourse_, chosen, variant_, mode_ == kFreeRun ? pendingTime_ : -1)) { toMenu(); notice(kDataError, kSetup); return; }
                 v_.engine.manual = manual_;
                 if (!keep()) saveFailed_ = true;
                 startDrive();
@@ -1350,9 +1465,11 @@ void Game::menu(const Input& in) {
     case kGpSelect:
     case kTaClass:
     case kPickCourse:
+    case kTimeOfDay:
+    case kCarClass:
     case kCarSelect:
         // Taken by its frame.
-        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &csKeys_}) {
+        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &csKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
             k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
             k->next |= in.next;
@@ -1458,6 +1575,29 @@ void Game::menuHud() {
         std::copy(fastest_[cls][k], fastest_[cls][k] + 3, v.sectors);
         v.player = name_;
         menus_.courses(v);
+        break;
+    }
+    case kTimeOfDay: {
+        Menus::TimeOfDay v;
+        v.course = pendingCourse_;
+        v.at = todAt_;
+        v.was = todWas_;
+        v.count = todCount_;
+        v.fade = todFade_;
+        v.info = 26;
+        menus_.timeOfDay(v, Menus::Team{name_, 99, 0});
+        break;
+    }
+    case kCarClass: {
+        Menus::CarClass v;
+        v.count = ccCount_;
+        v.cls = ccClass_;
+        v.was = ccWas_;
+        v.classes = kTaClasses;
+        v.frame = menuFrame_;
+        v.fade = ccFade_;
+        v.info = 20;
+        menus_.carClass(v, Menus::Team{name_, 99, 0});
         break;
     }
     case kCarSelect: {
