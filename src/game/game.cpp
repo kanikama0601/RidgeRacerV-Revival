@@ -316,6 +316,7 @@ int Game::gapMs(int frames) {
 }
 
 void Game::clockSectors() {
+    if (mode_ == kFreeRun) return;
     if (!rivals_.empty()) { clockGaps(); return; }
     if (lap_ < 1 || sectorAt_ > 1) return;
     const int n = int(road_.points.size()), past = kPoints[courseId_][sectorAt_] - v_.point;  // numbers fall on the way
@@ -495,7 +496,7 @@ void Game::step(const Controls& given) {
             if (lap_ > 3) std::rotate(lapMs_, lapMs_ + 1, lapMs_ + 3);  // a free run's last three
             lapMs_[std::min(lap_, 3) - 1] = ms;
             int* fastest = fastest_[recordClass()][courseId_];
-            if (sectorAt_ == 2 && !replay_ && rivals_.empty()) {
+            if (sectorAt_ == 2 && !replay_ && rivals_.empty() && mode_ != kFreeRun) {
                 sectorMs_[2] = ms - sectorFrom_;
                 sector_ = {3, sectorMs_[2], fastest[2]};
                 sectorFrame_ = 0;
@@ -1897,38 +1898,42 @@ void Game::raceHud() {
         display_.replay(replayFrame_, std::max(1, lap_), laps(), kViews[replayView_]);
         return;
     }
-    Hud::Times t;
-    t.lap = std::max(1, lap_);
-    t.laps = laps();
-    std::copy(lapMs_, lapMs_ + 3, t.lapTime);
-    if (state_ != Finished && lap_ > 0) t.lapTime[std::min(lap_, 3) - 1] = milliseconds(time_);
-    if (total_ > 0) t.total = milliseconds(total_);
-    t.record = records_[recordClass()][courseId_];
-    if (!rivals_.empty()) {
-        t.place = state_ == Finished ? finishPlace_ : place_;
-        t.cars = int(rivals_.size()) + 1;
-    }
-    display_.times(t);
-    if (rivals_.empty()) {
-        display_.map({v_.pos, v_.rot.y});
-    } else {
-        // On the map, the first of the rivals: the leader, or leading, the second.
-        const Vehicle* other = nullptr;
-        for (const Rival& r : rivals_)
-            if (!other || r.car.distCm > other->distCm) other = &r.car;
-        const Hud::Place o{other->pos, other->rot.y};
-        display_.map({v_.pos, v_.rot.y}, &o);
+    if (mode_ != kFreeRun) {
+        Hud::Times t;
+        t.lap = std::max(1, lap_);
+        t.laps = laps();
+        std::copy(lapMs_, lapMs_ + 3, t.lapTime);
+        if (state_ != Finished && lap_ > 0) t.lapTime[std::min(lap_, 3) - 1] = milliseconds(time_);
+        if (total_ > 0) t.total = milliseconds(total_);
+        t.record = records_[recordClass()][courseId_];
+        if (!rivals_.empty()) {
+            t.place = state_ == Finished ? finishPlace_ : place_;
+            t.cars = int(rivals_.size()) + 1;
+        }
+        display_.times(t);
+        if (rivals_.empty()) {
+            display_.map({v_.pos, v_.rot.y});
+        } else {
+            // On the map, the first of the rivals: the leader, or leading, the second.
+            const Vehicle* other = nullptr;
+            for (const Rival& r : rivals_)
+                if (!other || r.car.distCm > other->distCm) other = &r.car;
+            const Hud::Place o{other->pos, other->rot.y};
+            display_.map({v_.pos, v_.rot.y}, &o);
+        }
     }
     display_.meter({v_.engine.tacho, v_.engine.gear, int(v_.kmh()), manual_, lamps_[kHeadLamp] > 0});
-    // A Grand Prix shows the Pac-Man section display, behind first; otherwise the sector-time panel.
-    // On that count, on the first lap before its first section line, the race information.
-    if (!rivals_.empty()) {
-        if (sectorFrame_ >= 0 && lap_ == 1 && nextGate_[0] == 0) display_.raceInfo(gpRace_[gp_][gpAt_].qualify, sectorFrame_);
-        else if (sectorFrame_ >= 0) display_.section(gapMs_, name_, false, sectorFrame_);
-        else display_.section(leadMs_, name_, true, leadFrame_);
-    } else
-        display_.sector(sector_, sectorFrame_);
-    display_.wrongWay(wrongFrame_);
+    if (mode_ != kFreeRun) {
+        // A Grand Prix shows the Pac-Man section display, behind first; otherwise the sector-time panel.
+        // On that count, on the first lap before its first section line, the race information.
+        if (!rivals_.empty()) {
+            if (sectorFrame_ >= 0 && lap_ == 1 && nextGate_[0] == 0) display_.raceInfo(gpRace_[gp_][gpAt_].qualify, sectorFrame_);
+            else if (sectorFrame_ >= 0) display_.section(gapMs_, name_, false, sectorFrame_);
+            else display_.section(leadMs_, name_, true, leadFrame_);
+        } else
+            display_.sector(sector_, sectorFrame_);
+        display_.wrongWay(wrongFrame_);
+    }
     const State s = state_ == Paused ? resume_ : state_;
     if (s == Countdown || s == Race) display_.countdown(countdownFrame_);
     else if (s == Finished && !rivals_.empty()) {
@@ -1975,14 +1980,16 @@ void Game::hud() {
         r_.text(W - 252 * s, H - 68 * s, 6 * s, b, amber);
         r_.rect(W - 252 * s, H - 20 * s, 220 * s, 8 * s, dim);
         r_.rect(W - 252 * s, H - 20 * s, 220 * s * clampf(v_.engine.rpm / spec_.maxRpm, 0, 1), 8 * s, v_.engine.rpm > v_.spec.shiftUp[v_.engine.gear] ? 0xff3020ff : amber);
-        std::snprintf(b, sizeof b, "LAP %d/%d", std::max(1, lap_), laps());
-        r_.text(24 * s, 20 * s, 4 * s, b, white);
-        if (!rivals_.empty()) {
-            std::snprintf(b, sizeof b, "POS %d/%d", state_ == Finished ? finishPlace_ : place_, int(rivals_.size()) + 1);
-            r_.text(24 * s, 60 * s, 4 * s, b, amber);
+        if (mode_ != kFreeRun) {
+            std::snprintf(b, sizeof b, "LAP %d/%d", std::max(1, lap_), laps());
+            r_.text(24 * s, 20 * s, 4 * s, b, white);
+            if (!rivals_.empty()) {
+                std::snprintf(b, sizeof b, "POS %d/%d", state_ == Finished ? finishPlace_ : place_, int(rivals_.size()) + 1);
+                r_.text(24 * s, 60 * s, 4 * s, b, amber);
+            }
+            r_.text(W - 200 * s, 20 * s, 4 * s, clock(time_), white);
+            if (best_ > 0) r_.text(W - 200 * s, 56 * s, 3 * s, clock(best_), amber);
         }
-        r_.text(W - 200 * s, 20 * s, 4 * s, clock(time_), white);
-        if (best_ > 0) r_.text(W - 200 * s, 56 * s, 3 * s, clock(best_), amber);
         if (state_ == Countdown) {
             std::snprintf(b, sizeof b, "%d", std::min(3, int(std::ceil(countdown_))));
             r_.text(W / 2 - 30 * s, H / 3, 12 * s, b, amber);
