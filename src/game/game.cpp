@@ -332,6 +332,7 @@ void Game::toMenu() {
     state_ = Menu;
     menus_.resetPanel();
     resetRace();
+    audio_.music.setFade(1);
     if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
 }
 
@@ -674,6 +675,7 @@ void Game::afterRace() {
         return;
     }
     toMenu();
+    if (menus_.ready() && screen_ != kSetup) toModes(kModes);
 }
 
 // ---- The menus ----
@@ -1215,6 +1217,8 @@ void Game::carSelectFrame() {
         csFade_ = csOut_ <= 60 ? csOut_ * 127 / 60 : 128;
         if (csOut_ >= 80) {
             const int chosen = carItems_[size_t(csAt_)].carId[csEngAt_];
+            csFadeState_ = kCsLive;
+            csOut_ = 0;
             r_.clearCars(1);
             r_.clearEngines();
             invalidateCarSlots();
@@ -1649,7 +1653,14 @@ void Game::update(const Input& in, float seconds) {
             if (resume_ == Race) playSong();
         } else if (in.accept && chosen_ == Hud::kCancel) { state_ = resume_; beep(kBack); }
         else if (in.accept && chosen_ == Hud::kRestart) { beep(kChoose); gpResult_ = kGpRacing; resetRace(); startDrive(); }
-        else if (in.accept) { beep(kChoose); entries_.clear(); toMenu(); }
+        else if (in.accept) {
+            beep(kChoose);
+            entries_.clear();
+            rivals_.clear();
+            gpResult_ = kGpRacing;
+            toMenu();
+            if (menus_.ready() && screen_ != kSetup) toModes(kModes);
+        }
     } else if (state_ == Finished) {
         if (in.accept || in.start) startReplay();
     } else if (in.start) {
