@@ -23,6 +23,13 @@ void Music::play(int file, float level, bool loop, int pair) {
     read_ = written_ = 0;
 }
 
+void Music::setPair(int pair) {
+    std::lock_guard<std::mutex> g(lock_);
+    if (pair_ == pair) return;
+    pair_ = pair;
+    written_ = read_;
+}
+
 void Music::setFade(float f) {
     std::lock_guard<std::mutex> g(lock_);
     fade_ = f;
@@ -53,11 +60,14 @@ bool Music::pump() {
     if (!good) n = 0;
     fresh_.resize(n * kPieceFrames * 2);
     for (size_t p = 0; p < n; ++p)
-        for (size_t side = 0; side < 2; ++side)
+        for (size_t c = 0; c < channels; ++c)
             for (size_t b = 0; b < kPiece / 16; ++b) {
                 int16_t s[28];
-                decodeAdpcm(&packed_[(p * channels + base + side) * kPiece + b * 16], s, before_[side][0], before_[side][1]);
-                for (size_t i = 0; i < 28; ++i) fresh_[((p * kPiece / 16 + b) * 28 + i) * 2 + side] = s[i];
+                decodeAdpcm(&packed_[(p * channels + c) * kPiece + b * 16], s, before_[c][0], before_[c][1]);
+                if (c >= base && c < base + 2) {
+                    const size_t side = c - base;
+                    for (size_t i = 0; i < 28; ++i) fresh_[((p * kPiece / 16 + b) * 28 + i) * 2 + side] = s[i];
+                }
             }
     next_ += n;
 

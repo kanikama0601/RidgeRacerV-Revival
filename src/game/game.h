@@ -7,6 +7,7 @@
 #include "data/ambience.h"
 #include "data/car.h"
 #include "data/course.h"
+#include "data/courseintro.h"
 #include "data/disc.h"
 #include "data/road.h"
 #include "data/showroom.h"
@@ -57,11 +58,11 @@ public:
     static constexpr float kStep = Vehicle::kDt;
 
 private:
-    enum State { Menu, Countdown, Race, Finished, Paused };
+    enum State { Menu, PreRace, Countdown, Race, Finished, Paused };
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect };
+    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order; those with rivals other than the Grand Prix
@@ -85,6 +86,12 @@ private:
     void carClassFrame();    // what it does each frame
     void toCarSelect();      // SELECT YOUR CAR, from its start
     void carSelectFrame();   // what it does each frame
+    void toCourseIntro();
+    void courseIntroFrame();
+    void startCountdown();
+    int introDefaultBgm() const;
+    int introDefaultSpline() const;
+    int introLogoIndex() const;
     void invalidateCarSlots();
     int showroomCarSlot(int item);
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
@@ -123,7 +130,7 @@ private:
     int gpRaces(int gp) const;
     bool gpPlayable(int gp) const;
     bool startGp();                   // its first race
-    bool loadRace();                  // the course and rivals of race gpRace_
+    bool loadRace(bool drive = true);  // the course and rivals of race gpRace_
     bool loadRivals();
     void newSeeds();
     void stepRivals(Vehicle::Phase phase);
@@ -223,6 +230,12 @@ private:
     int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, csClock_ = 0, pendingCourse_ = 0, pendingTime_ = 0;
     float csCamZ_ = -1800, csCamPitch_ = -kPi * 0.5f, csCamDistOff_ = -73.6f;
     Input csKeys_;
+    CourseIntroData courseIntro_;
+    int ciFrame_ = 0, ciSpline_ = 0, ciBgm_ = 2, ciBgmWas_ = 2, ciBgmCount_ = 12, ciBgmBar_ = 0, ciFade_ = 0;
+    bool ciStarting_ = false, ciHasLogo_ = false, ciReverse_ = false;
+    Input ciKeys_;
+    int preRaceFrame_ = 0, preRaceWhite_ = 0, preRaceAudioTimer_ = 0;
+    bool preRaceSkipping_ = false, cameFromPreRace_ = false;
     uint32_t notice_ = 0;  // the executable's words shown by kMessage
     bool saveFailed_ = false;  // after a race: said when back in the menus
     int records_[3][7] = {}, fastest_[3][7][3] = {};  // since the game was started

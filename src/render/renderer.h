@@ -64,7 +64,12 @@ public:
     // scale (RRGGBBAA, 0x80 = 1.0). Places are in pixels of the screen.
     // kMenuPicture: a menu's moving picture, sent again whenever it changes; kMenuCourse: the
     // pictures of the courses a menu shows, likewise.
-    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kHudPages };
+    void setCourseIntro(const struct CourseIntroData& intro);
+    void resetCourseIntro();
+    void clearCourseIntro();
+    void drawCourseIntro(int splineIndex, int frame, bool reverse, float alpha);
+
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kHudPages };
     // `in`: what of the page may show, so that the picture next to it does not.
     struct HudCorner { float x, y, u, v; uint32_t colour; float in[4]; };
     void setHudPage(HudPage page, const Page& p);
@@ -139,6 +144,20 @@ private:
     EngineGpu engines_[2];
     unsigned showroom_ = 0, showroomEnv_[2] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
+    const struct CourseIntroData* intro_ = nullptr;
+    unsigned introRoadVbo_ = 0, introMarkerVbo_ = 0, introBuildingVbo_ = 0;
+    int introRoadCount_ = 0;
+    unsigned introMesh_ = 0;
+    int uIntroMvp_ = -1, uIntroFog_ = -1, uIntroTint_ = -1, uIntroAlpha_ = -1;
+    int introFogNear_ = 0, introFogScale_ = 0;
+#ifndef __vita__
+    unsigned introFbo_[2] = {}, introTex_[2] = {}, introSceneFbo_ = 0, introSceneTex_ = 0, introDepth_ = 0;
+    unsigned introBlit_ = 0;
+    int uIntroBlitTint_ = -1;
+    int introPing_ = 0;
+    bool introClearPending_ = true;
+    void ensureIntroFbo();
+#endif
     unsigned sky_ = 0, scenery_[3] = {};
     struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow; } car_{};
     Vec3 haze_;         // colour

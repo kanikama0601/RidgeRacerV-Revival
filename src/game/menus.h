@@ -133,11 +133,25 @@ public:
     };
     void carSelect(const CarSelect& c);
 
+    // Course Introduction (F_265c50, F_27d7b0, F_24e9c8, F_2b5238).
+    struct CourseIntro {
+        int frame = 0, bgm = 2, bgmWas = 2, bgmCount = 12, bgmBarFrame = 0;
+        int course = 0, time = 0, mode = 0, gp = 0, round = 0, taClass = 0, fade = 0;
+        bool reverse = false, hasLogo = false;
+    };
+    void courseIntro(const CourseIntro& c);
+    void setIntroLogo(const Page& logo);
+    static int bgmRowForTrack(const Disc& disc, int trackNo);
+    std::string songLabel(int bgm) const;
+
     struct Item { std::string name, value; bool enabled = true; };
     void list(const std::string& label, const std::vector<Item>& items, int chosen, const std::string& note);
     void message(const std::string& label, const std::string& text);
 
 private:
+    std::vector<uint8_t> introFont_, introPos_;
+    void stripsRotX(int g, float xCenter, float gx, float gy, float gscale, float rotRad, uint32_t colour);
+    void introVectorWord(int entryIdx, float xCenter, float rotRad, uint32_t colour);
     enum Side { Left, Centre, Right };
     void side(Side s);
     void quad(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float uw, float vh, float pw, float ph, uint32_t colour);

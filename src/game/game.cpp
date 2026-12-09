@@ -118,7 +118,7 @@ bool Game::select(int course, int car, int variant, int time) {
     if (course != courseId_ || time != courseTime_) {
         course_ = Course{};
         if (!disc_.load(kCourses[course].line, line_) || !road_.load(line_, course) || !ambience_.load(disc_, course, int(road_.points.size()), time) ||
-            !cameras_.load(disc_, course) || !disc_.load(41 + course * 3 + time, buf) || !course_.load(buf)) {
+            !cameras_.load(disc_, course, time) || !disc_.load(41 + course * 3 + time, buf) || !course_.load(buf)) {
             error_ = std::string("cannot load ") + kCourses[course].name;
             return false;
         }
@@ -338,7 +338,24 @@ void Game::toMenu() {
 }
 
 void Game::startDrive() {
+    if (cameras_.hasIntro()) {
+        state_ = PreRace;
+        preRaceFrame_ = 0;
+        preRaceWhite_ = 0;
+        preRaceAudioTimer_ = 0;
+        preRaceSkipping_ = false;
+        cameFromPreRace_ = true;
+        audio_.music.play(23 + courseId_ * 2 + (ciReverse_ ? 1 : 0), kEffects, false);
+        return;
+    }
+    cameFromPreRace_ = false;
+    startCountdown();
+}
+
+void Game::startCountdown() {
     state_ = Countdown;
+    countdown_ = kCountdown;
+    countdownFrame_ = 0;
     audio_.music.play(kCountTune.file, float(kCountTune.level) / 65536 * kEffects, false);
 }
 
@@ -351,6 +368,13 @@ void Game::playSong() {
 // One frame of sound, after the car's.
 void Game::hear() {
     // All comes in at the countdown, and goes three seconds after the finish.
+    if (state_ == PreRace) {
+        fade_ = 0;
+        audio_.voices.setLevel(0);
+        if (preRaceAudioTimer_ > 0) audio_.music.setFade(preRaceAudioTimer_ > 10 ? float(preRaceAudioTimer_ - 10) / 100.f : 0.f);
+        else audio_.music.setFade(1.f);
+        return;
+    }
     fade_ = state_ == Countdown ? std::min(1.f, (kCountdown - countdown_) * 4) : state_ == Finished && !replay_ ? clampf(1 - (finished_ * 60 - 180) / 50, 0, 1) : 1;
     audio_.voices.setLevel(kEffects * fade_);
     audio_.music.setFade(fade_);
@@ -464,7 +488,32 @@ void Game::step(const Controls& given) {
         return;
     }
     if (state_ == Paused) { ++pauseFrame_; ++chosenFor_; }
-    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); carSelectFrame(); }
+    if (state_ == PreRace) {
+        ++preRaceFrame_;
+        cameras_.stepIntro();
+        c = {};
+        drive(Vehicle::Grid);
+        if (!preRaceSkipping_ && cameras_.introEndFrame() > 0 && preRaceFrame_ > cameras_.introEndFrame() - 120) {
+            preRaceSkipping_ = true;
+            preRaceWhite_ = 1;
+            preRaceAudioTimer_ = 110;
+        }
+        if (preRaceAudioTimer_ > 0) {
+            --preRaceAudioTimer_;
+            if (preRaceAudioTimer_ == 1) audio_.music.play(-1, 0);
+        }
+        if (preRaceSkipping_) {
+            ++preRaceWhite_;
+            if (preRaceWhite_ > 120) {
+                audio_.music.setFade(1.f);
+                startCountdown();
+                return;
+            }
+        }
+        hear();
+        return;
+    }
+    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); carSelectFrame(); courseIntroFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -625,15 +674,15 @@ bool Game::startGp() {
     return loadRace();
 }
 
-bool Game::loadRace() {
-    if (!select(gpRace_[gp_][gpAt_].course, carId_, variant_)) return false;
+bool Game::loadRace(bool drive) {
+    if (!select(gpRace_[gp_][gpAt_].course, carId_, variant_, gpRace_[gp_][gpAt_].time)) return false;
     newSeeds();
     gpResult_ = kGpRacing;
     finishPlace_ = 0;
     if (!loadRivals()) { error_ = "cannot load the rivals"; entries_.clear(); return false; }
     state_ = Countdown;  // so that the race is set up with its rivals
     resetRace();
-    startDrive();
+    if (drive) startDrive();
     return true;
 }
 
@@ -667,7 +716,10 @@ void Game::afterRace() {
         const GpResult r = gpResult_;
         if (r == kGpNext) {
             ++gpAt_;
-            if (loadRace()) return;
+            if (loadRace(false)) {
+                toCourseIntro();
+                return;
+            }
         }
         entries_.clear();
         rivals_.clear();
@@ -1224,15 +1276,20 @@ void Game::carSelectFrame() {
             r_.clearEngines();
             invalidateCarSlots();
             if (mode_ == kGrandPrix) {
-                if (!select(gpRace_[gp_][0].course, chosen, variant_)) { toMenu(); notice(kDataError, kSetup); return; }
+                if (!select(gpRace_[gp_][0].course, chosen, variant_, gpRace_[gp_][0].time)) { toMenu(); notice(kDataError, kSetup); return; }
                 v_.engine.manual = manual_;
                 if (!keep()) saveFailed_ = true;
-                if (!startGp()) { toMenu(); notice(kDataError, kSetup); }
+                gpAt_ = 0;
+                gpLaps_ = gpLapTable_[gp_];
+                if (!loadRace(false)) { toMenu(); notice(kDataError, kSetup); return; }
+                toCourseIntro();
             } else {
                 if (!select(pendingCourse_, chosen, variant_, mode_ == kFreeRun ? pendingTime_ : -1)) { toMenu(); notice(kDataError, kSetup); return; }
                 v_.engine.manual = manual_;
                 if (!keep()) saveFailed_ = true;
-                startDrive();
+                entries_.clear();
+                rivals_.clear();
+                toCourseIntro();
             }
         }
         return;
@@ -1473,8 +1530,9 @@ void Game::menu(const Input& in) {
     case kTimeOfDay:
     case kCarClass:
     case kCarSelect:
+    case kCourseIntro:
         // Taken by its frame.
-        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &csKeys_}) {
+        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &csKeys_, &ciKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
             k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
             k->next |= in.next;
@@ -1631,6 +1689,25 @@ void Game::menuHud() {
         menus_.carSelect(v);
         break;
     }
+    case kCourseIntro: {
+        Menus::CourseIntro v;
+        v.frame = ciFrame_;
+        v.bgm = ciBgm_;
+        v.bgmWas = ciBgmWas_;
+        v.bgmCount = ciBgmCount_;
+        v.bgmBarFrame = ciBgmBar_;
+        v.course = courseId_;
+        v.time = courseTime_;
+        v.mode = mode_ == kGrandPrix ? 0 : mode_ == kTimeAttack ? 2 : 3;
+        v.gp = gp_;
+        v.round = gpAt_;
+        v.taClass = taClass_;
+        v.fade = ciFade_;
+        v.reverse = ciReverse_;
+        v.hasLogo = ciHasLogo_;
+        menus_.courseIntro(v);
+        break;
+    }
     case kSetup:
         break;
     }
@@ -1642,6 +1719,12 @@ void Game::update(const Input& in, float seconds) {
     else if (in.camera) cam_ ^= 1;
     if (replay_ && state_ != Paused) {
         if (in.accept || in.start) afterRace();
+    } else if (state_ == PreRace) {
+        if ((in.start || in.accept) && !preRaceSkipping_ && preRaceFrame_ >= 30) {
+            preRaceSkipping_ = true;
+            preRaceWhite_ = 1;
+            preRaceAudioTimer_ = 110;
+        }
     } else if (state_ == Menu) {
         menu(in);
     } else if (state_ == Paused) {
@@ -1718,6 +1801,11 @@ Camera Game::camera() const {
         c.fovY = 0.7f;
         return c;
     }
+    if (state_ == PreRace) {
+        const View w = cameras_.introView(preRaceFrame_, v_, road_);
+        const Vec3 f = norm(w.at - w.eye), right = norm(cross({0, 1, 0}, f)), down = cross(f, right);
+        return viewFrom(w.eye, w.at, down * -std::cos(w.roll) + right * std::sin(w.roll), w.zoom);
+    }
     // Going the wrong way, the original's replay stays behind the car.
     if (replay_ && replayView_ < 2 && !(v_.alongRoad && v_.speed > 5)) {
         const View w = cameras_.view(replayView_, v_, road_);
@@ -1749,7 +1837,8 @@ void Game::visibleBlocks() {
     blocks_.clear();
     std::fill(mark_.begin(), mark_.end(), uint8_t(0));
     const Camera c = camera();
-    const int section = course_.sectionOf(road_.find(toView(c.eye), v_.point), int(road_.points.size()));
+    const int near = state_ == PreRace ? road_.nearest(toView(c.eye)) : road_.find(toView(c.eye), v_.point);
+    const int section = course_.sectionOf(near, int(road_.points.size()));
     const Vec3 d = c.at - c.eye;
     const int octant = int(std::floor(std::atan2(d.x, -d.z) / (kPi / 4) + 0.5f));
     for (int k = -1; k <= 1; ++k)
@@ -1867,6 +1956,15 @@ void Game::draw() {
         return;
     }
     // The menus before the course and car stand on their own, on black.
+    if (state_ == Menu && screen_ == kCourseIntro) {
+        if (ciFrame_ >= 461) r_.drawCourseIntro(ciSpline_, ciFrame_, ciReverse_, 1.f - float(ciFade_) / 128.f);
+        else r_.begin(view, frame_, true);
+        r_.endEffects();
+        r_.beginHud();
+        hud();
+        r_.endHud();
+        return;
+    }
     const bool alone = state_ == Menu && screen_ != kSetup;
     r_.begin(view, frame_, alone);
     if (alone) {
@@ -1878,7 +1976,7 @@ void Game::draw() {
     }
     visibleBlocks();
     r_.drawCourse(blocks_);
-    if (cam_ == 0 || state_ == Menu || replay_) {
+    if (cam_ == 0 || state_ == Menu || state_ == PreRace || replay_) {
         r_.drawCar(poseOf(v_, model_, lamps_, popup_));
         drawHeadlights(view);
     }
@@ -1966,6 +2064,16 @@ void Game::hud() {
         } else {
             r_.text(W - 30 * s - 23 * 12 * s, H - 38 * s, 2 * s, mode_ == kFreeRun ? "FREE RUN" : "TIME ATTACK", amber);
         }
+    } else if (state_ == PreRace) {
+        if (preRaceFrame_ < 30) {
+            const uint32_t a = uint32_t((30 - preRaceFrame_) * 255 / 30);
+            r_.rect(0, 0, W, H, a);
+        }
+        if (preRaceWhite_ > 0) {
+            const uint32_t a = uint32_t(std::min(255, preRaceWhite_ * 255 / 120));
+            r_.rect(0, 0, W, H, 0xffffff00u | a);
+        }
+        return;
     } else if (display_.ready()) {
         raceHud();
     } else if (replay_) {
@@ -2007,6 +2115,121 @@ void Game::hud() {
     if (showStats) {
         std::snprintf(b, sizeof b, "%.1f FPS  %d DRAWS  %d TRI", double(fps_), r_.stats.draws, r_.stats.triangles);
         r_.text(24 * s, 60 * s, 2 * s, b, 0x80ff80ff);
+    }
+    if (state_ == Countdown && cameFromPreRace_) {
+        if (countdownFrame_ < 24) {
+            const uint32_t a = uint32_t((24 - countdownFrame_) * 255 / 24);
+            r_.rect(0, 0, W, H, 0xffffff00u | a);
+        } else {
+            cameFromPreRace_ = false;
+        }
+    }
+}
+
+int Game::introLogoIndex() const {
+    if (mode_ == kGrandPrix) return gp_ < 5 ? gp_ : 15;
+    if (mode_ == kTimeAttack) return 17;
+    return 20;
+}
+
+int Game::introDefaultSpline() const {
+    static const int kSplines[14] = {20, 20, 162, 59, 162, 59, 151, 20, 59, 59, 627, 283, 283, 1186};
+    const int idx = (ciReverse_ ? 7 : 0) + courseId_;
+    if (const uint8_t* tbl = disc_.table(0x32adb0)) return int(u32(tbl + size_t(idx) * 4));
+    return kSplines[idx];
+}
+
+int Game::introDefaultBgm() const {
+    static const int kSongsTbl[52] = {
+        6, 12, 8, 7, 10, 9, 14, 11, 13, 12, 15, 7, 8, 6, 13, 9, 7, 6, 6, 6, 14, 11, 10, 6, 7, 8,
+        10, 12, 13, 8, 19, 10, 8, 6, 11, 10, 6, 14, 12, 9, 11, 13, 6, 8, 6, 9, 6, 12, 6, 6, 7, 6,
+    };
+    const int s3 = mode_ == kGrandPrix ? gp_ * 4 + gpAt_ : courseId_ * 3 + courseTime_ + 31;
+    int v = kSongsTbl[std::min(51, std::max(0, s3))];
+    if (const uint8_t* tbl = disc_.table(0x30a328)) v = int(int32_t(u32(tbl + size_t(std::min(51, std::max(0, s3))) * 4)));
+    return std::min(15, std::max(0, v - 4));
+}
+
+void Game::toCourseIntro() {
+    state_ = Menu;
+    screen_ = kCourseIntro;
+    ciFrame_ = 0;
+    ciFade_ = 0;
+    ciBgmCount_ = 12;
+    ciBgmBar_ = 0;
+    ciStarting_ = false;
+    ciReverse_ = (mode_ == kGrandPrix && gp_ == 3);
+    ciKeys_ = {};
+
+    if (courseIntro_.load(disc_, courseId_, ciReverse_)) r_.setCourseIntro(courseIntro_);
+    Page logo;
+    ciHasLogo_ = loadIntroLogo(disc_, introLogoIndex(), logo);
+    if (ciHasLogo_) menus_.setIntroLogo(logo);
+
+    ciSpline_ = introDefaultSpline();
+    ciBgm_ = ciBgmWas_ = introDefaultBgm();
+    if (ciBgm_ == 0) song_ = kSongCount + 1;
+    else if (ciBgm_ == 1) song_ = 1 + kCourseSong[courseId_];
+    else {
+        const int row = Menus::bgmRowForTrack(disc_, ciBgm_ - 1);
+        song_ = row >= 6 ? std::min(kSongCount, std::max(1, row - 5)) : 1;
+    }
+
+    if (audio_.music.file() != kCarTune.file)
+        audio_.music.play(kCarTune.file, float(kCarTune.level) / 65536 * kMusicLevel, true, 0);
+    else
+        audio_.music.setPair(0);
+    audio_.music.setFade(1.f);
+}
+
+void Game::courseIntroFrame() {
+    if (state_ != Menu || screen_ != kCourseIntro) { ciKeys_ = {}; return; }
+    const Input in = ciKeys_;
+    ciKeys_ = {};
+
+    ++ciFrame_;
+    if (ciFrame_ == 460) {
+        audio_.music.setPair(1);
+        ciBgmBar_ = 0;
+    }
+    if (ciFrame_ >= 461) {
+        const int n = int(courseIntro_.spline.size());
+        if (n > 0) ciSpline_ = (ciSpline_ + n - (ciReverse_ ? -1 : 1)) % n;
+        ++ciBgmBar_;
+        if (ciBgmCount_ < 60) ++ciBgmCount_;
+        if (!ciStarting_) {
+            const int delta = (in.right || in.down) ? 1 : (in.left || in.up) ? -1 : 0;
+            if (delta != 0) {
+                ciBgmWas_ = ciBgm_;
+                ciBgm_ = (ciBgm_ + delta + 16) % 16;
+                ciBgmCount_ = 0;
+                beep(kMove);
+                if (ciBgm_ == 0) song_ = kSongCount + 1;
+                else if (ciBgm_ == 1) song_ = 1 + kCourseSong[courseId_];
+                else {
+                    const int row = Menus::bgmRowForTrack(disc_, ciBgm_ - 1);
+                    song_ = row >= 6 ? std::min(kSongCount, std::max(1, row - 5)) : 1;
+                }
+            }
+        }
+    }
+
+    const bool ok = in.accept || in.start;
+    if (!ciStarting_ && ok) {
+        beep(kChoose);
+        if (ciFrame_ < 380) ciFrame_ = 420;
+        else ciStarting_ = true;
+    }
+
+    if (ciStarting_) {
+        ciFade_ = std::min(128, ciFade_ + 4);
+        audio_.music.setFade(1.f - float(ciFade_) / 128.f);
+        if (ciFade_ >= 128) {
+            if (ciBgm_ == 1) song_ = 1 + int(uint32_t(frame_ * 1103515245u + 12345u) >> 16) % kSongCount;
+            r_.clearCourseIntro();
+            audio_.music.setFade(1.f);
+            startDrive();
+        }
     }
 }
 
