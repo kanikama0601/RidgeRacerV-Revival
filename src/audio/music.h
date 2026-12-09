@@ -1,5 +1,6 @@
-// The disc's music: pairs of 256-byte pieces, left and right, of the sound chip's packed
-// samples at 44.1 kHz. Read and unpacked a little at a time, on a thread of its own.
+// The disc's music: 256-byte ADPCM pieces at 44.1 kHz, interleaved across 2 channels
+// (512-byte groups) or 4 channels (1024-byte groups, two stereo pairs) for files 2 and 4.
+// Read and unpacked a little at a time, on a thread of its own.
 #pragma once
 #include <cstdint>
 #include <mutex>
@@ -15,7 +16,7 @@ public:
     bool open(const std::string& discPath) { return disc_.open(discPath); }
 
     // The game's thread. `file` is an entry of R5.ALL, or -1 for silence.
-    void play(int file, float level, bool loop = true);
+    void play(int file, float level, bool loop = true, int pair = 0);
     void setFade(float f);  // on top of its level
     int file() const { return file_; }
 
@@ -37,7 +38,7 @@ private:
 
     std::mutex lock_;       // for all below
     uint32_t request_ = 0;
-    int wanted_ = -1;
+    int wanted_ = -1, pair_ = 0;
     bool loop_ = true, ended_ = false;
     float level_ = 0, fade_ = 1;
     std::vector<int16_t> ring_;

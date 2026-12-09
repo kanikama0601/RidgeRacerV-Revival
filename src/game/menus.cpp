@@ -50,6 +50,10 @@ constexpr uint32_t kSelectGp = 0x32ab40, kSelectClass = 0x32ab58, kClassNotes[2]
                    kQualifyLine = 0x32ad30;
 constexpr int kRingFile = 764;
 constexpr int kGpMessages = 1;  // the part of bundle 526 its screen takes for its information (F_281f58)
+// SELECT T.A. CLASS (F_280840): the classes' names (9 letters each), title, heading, notes.
+constexpr uint32_t kTaClassNames = 0x32cb20, kSelectTaClass = 0x32cb40, kTaSelectClass = 0x32cb58,
+                   kTaClassNotes[3] = {0x32cb68, 0x32cbb8, 0x32cc08};
+constexpr int kTaMessages = 3;  // part 3 of bundle 526 (F_2827f8)
 // SELECT YOUR CAR: entries, bodies, engines, transmission gear counts & labels, and strings.
 constexpr uint32_t kCarEntries = 0x303848, kCarBodies = 0x303990, kCarEngines = 0x303b88, kGearCounts = 0x32ae40;
 constexpr uint32_t kSelectCar = 0x32ae30, kCarLen = 0x32ae60, kCarWidth = 0x32ae78, kCarTrans = 0x32ae90, kCarSpeed = 0x32aea8;
@@ -666,7 +670,7 @@ uint32_t Menus::less(uint32_t colour, int by) const {
 std::string Menus::word(uint32_t address) const {
     const uint8_t* p = words_ ? words_->table(address) : nullptr;
     std::string w;
-    for (; p && *p && w.size() < 64; ++p) w += char(*p);
+    for (; p && *p && w.size() < 128; ++p) w += char(*p);
     return w;
 }
 
@@ -1261,6 +1265,52 @@ void Menus::grandPrix(const GrandPrix& g, const Team& t) {
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
     guide(g.guide);
     info(g.info, kGpMessages);
+    team(t);
+}
+
+// ---- Time Attack's SELECT T.A. CLASS (F_280840) ----
+
+void Menus::taClass(const TaClass& ta, const Team& t) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight(), wide = right - left;
+    tiles_ = ta.frame;
+    hold();
+    if (ta.fade > 0) rect(left, 0, wide, 448, uint32_t(ta.fade));
+    say(0, left + 16, 67, word(kSelectTaClass), 251, f2i(127.f - ease(ta.count, 60, 127)));
+    const int fade = f2i(127.f - inAndOut(ta.count, 60, 100, 160, 127));
+    auto centred = [&](int font, float y, const std::string& s) {
+        const int half = width(font, s) / 2;
+        say(font, float(320 - half), y, s, 251, fade);
+        say(font, float(322 - half), y + 2, s, 246, fade);
+    };
+    centred(0, 98, word(kTaSelectClass));
+    centred(5, 120, word(kTaClassNotes[0]));
+    centred(5, 132, word(kTaClassNotes[1]));
+    centred(5, 144, word(kTaClassNotes[2]));
+    const int lift = (3 - ta.classes) * 16;
+    const int moving = f2i(127.f - ease(ta.moved, 18, 127));
+    const uint32_t white = less(less(colour(251), moving), fade);
+    auto className = [&](int k) { return word(kTaClassNames + uint32_t(9 * k)); };
+    const int half = f2i(ease(ta.moved, 18, float(width(0, className(ta.cls)) / 2)));
+    const float y = float(lift + 160 + 32 * ta.cls);
+    sprite(84, float(308 - half), y, white, float(2 * half + 14));
+    sprite(88, float(half + 322), y, white);
+    for (int k = 0; k < ta.classes; ++k) {
+        const std::string s = className(k);
+        const float x = float(320 - width(0, s) / 2), ty = float(lift + 164 + 32 * k);
+        text(0, x, ty, s, less(colour(k == ta.cls ? 248 : 251), fade));
+        text(0, x + 2, ty + 2, s, less(colour(246), fade));
+    }
+    const int reach = f2i(ease(ta.count, 30, 130));
+    const uint32_t rule = less(colour(243), fade);
+    line(float(320 - reach), 114, float(reach + 320), 114, rule, rule);
+    gpBackground(1, 0);
+    release();
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(2);
+    info(ta.info, kTaMessages);
     team(t);
 }
 

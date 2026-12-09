@@ -61,7 +61,7 @@ private:
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kPickCourse, kCarSelect };
+    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kCarSelect };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order; those with rivals other than the Grand Prix
@@ -77,6 +77,8 @@ private:
     void coursesFrame();     // what it does each frame
     void toGp();             // SELECT GRAND PRIX, from its start
     void gpFrame();          // what it does each frame
+    void toTaClass();        // SELECT T.A. CLASS, from its start
+    void taClassFrame();     // what it does each frame
     void toCarSelect();      // SELECT YOUR CAR, from its start
     void carSelectFrame();   // what it does each frame
     void invalidateCarSlots();
@@ -108,7 +110,8 @@ private:
     bool keep();          // the records and choices, to the save file
     bool restore();       // the saved course and car
     void applySave();     // over the disc's records
-    int recordClass() const { return carId_ < 18 ? carId_ % 3 : 2; }
+    int carGrade() const { return carId_ < 18 ? carId_ % 3 : 2; }
+    int recordClass() const { return mode_ == kTimeAttack && taClassChosen_ ? taClass_ : carGrade(); }
 
     // ---- The Grand Prix, from the executable's tables ----
     struct GpRace { int course = 0, time = 0, qualify = 0; };
@@ -189,6 +192,13 @@ private:
     static constexpr int kGpClasses = 2;  // after STANDARD
     Input gpKeys_;
     Menus::GrandPrix gpView_;
+    // Time Attack's SELECT T.A. CLASS (F_2827f8 state 0, F_280840): 0 fading in, 1 choosing,
+    // 2 fading out to SELECT COURSE.
+    int taState_ = 0, taCount_ = 0, taMoved_ = 0, taClass_ = 0;
+    int taIn_ = 0x80, taOut_ = 0, taFade_ = 0x80, taInfo_ = 2;
+    bool taClassChosen_ = false;
+    static constexpr int kTaClasses = 3;  // STANDARD, EXTRA, DUEL
+    Input taKeys_;
     bool pickChosen_ = false;   // the car is then chosen for the course chosen there
     // SELECT YOUR CAR: showroom cars, engine slots, camera and state machine.
     struct ShowroomItem { int carId[2] = {}; int engines = 1; };

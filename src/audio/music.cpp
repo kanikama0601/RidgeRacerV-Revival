@@ -10,11 +10,12 @@ constexpr size_t kPiece = 256, kPieceFrames = kPiece / 16 * 28;
 constexpr int kStep = 3763;  // of 4096, as the original sets it: 44.1 kHz
 }
 
-void Music::play(int file, float level, bool loop) {
+void Music::play(int file, float level, bool loop, int pair) {
     file_ = file;
     std::lock_guard<std::mutex> g(lock_);
     ++request_;
     wanted_ = file;
+    pair_ = pair;
     loop_ = loop;
     ended_ = file < 0;
     level_ = file < 0 ? 0 : level;
@@ -28,7 +29,7 @@ void Music::setFade(float f) {
 }
 
 bool Music::pump() {
-    int file;
+    int file, pair;
     bool loop;
     {
         std::lock_guard<std::mutex> g(lock_);
@@ -39,19 +40,23 @@ bool Music::pump() {
             for (auto& b : before_) b[0] = b[1] = 0;
         }
         file = wanted_;
+        pair = pair_;
         loop = loop_;
     }
-    const size_t pairs = disc_.stored(file) / (kPiece * 2);
+    const size_t channels = (file == 2 || file == 4) ? 4 : 2;  // F_2a0838: IDs 3 & 5 are 4-channel streams
+    const size_t base = channels == 4 && pair == 1 ? 2 : 0;
+    const size_t stride = kPiece * channels;
+    const size_t pairs = disc_.stored(file) / stride;
     size_t n = std::min(size_t(kPairs), pairs - std::min(pairs, next_));
-    packed_.resize(size_t(kPairs) * kPiece * 2);
-    const bool good = n > 0 && disc_.read(file, next_ * kPiece * 2, n * kPiece * 2, packed_.data());
+    packed_.resize(size_t(kPairs) * stride);
+    const bool good = n > 0 && disc_.read(file, next_ * stride, n * stride, packed_.data());
     if (!good) n = 0;
     fresh_.resize(n * kPieceFrames * 2);
     for (size_t p = 0; p < n; ++p)
         for (size_t side = 0; side < 2; ++side)
             for (size_t b = 0; b < kPiece / 16; ++b) {
                 int16_t s[28];
-                decodeAdpcm(&packed_[(p * 2 + side) * kPiece + b * 16], s, before_[side][0], before_[side][1]);
+                decodeAdpcm(&packed_[(p * channels + base + side) * kPiece + b * 16], s, before_[side][0], before_[side][1]);
                 for (size_t i = 0; i < 28; ++i) fresh_[((p * kPiece / 16 + b) * 28 + i) * 2 + side] = s[i];
             }
     next_ += n;

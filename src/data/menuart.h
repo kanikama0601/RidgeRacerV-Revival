@@ -26,11 +26,11 @@ struct MenuArt {
     // The maker emblems (file 760), the information panel and its buttons, the car selection's
     // stat labels and box (29, 110); SELECT GRAND PRIX's letters of "Round 1234", the courses'
     // names and the classes' (rows of each), its bar and its end; SELECT COURSE's arrows, mark
-    // of a rival's record, plates and marks of a course run backwards; the plates; the mark behind
-    // SELECT GRAND PRIX; the tiles behind the choice of mode; the main menu's discs, words and
+    // of a rival's record, plates and marks of a course run backwards; the plates; the marks behind
+    // SELECT GRAND PRIX and SELECT T.A. CLASS; the tiles behind the choice of mode; the main menu's discs, words and
     // maker's mark; the marks of EXTRA's four series.
     static constexpr int kSprites[] = {17, 18, 19, 20, 21, 22, 23, 24, 27, 29, 30, 31, 32, 57, 58, 59, 70, 71, 72, 73, 74, 75, 77, 79,
-                                       82, 83, 84, 85, 86, 87, 88, 89, 93, 94, 108, 110, 116, 117, 118, 119,
+                                       82, 83, 84, 85, 86, 87, 88, 89, 93, 94, 108, 109, 110, 116, 117, 118, 119,
                                        151, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163, 164, 165, 219, 220, 221, 222};
     static constexpr int kFonts[] = {0, 1, 2, 5, 6, 7, 11, 15};
     // The information's letters (file 525): 16 by 16, 32 to a row.

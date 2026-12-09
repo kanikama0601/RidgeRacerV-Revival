@@ -197,7 +197,7 @@ bool Game::keep() {
 void Game::resetRace() {
     const bool gp = mode_ == kGrandPrix && int(entries_.size()) == kRivals && state_ != Menu;
     // The draught behind another car: stronger in the slower classes.
-    const int cls = recordClass();
+    const int cls = carGrade();
     const float draft = cls == 0 ? 0.18f : cls == 1 ? 0.3f : 0.6f;
     v_.setup(spec_, car_.info.data(), model_);
     v_.engine.manual = manual_;
@@ -411,10 +411,10 @@ void Game::lampsOf(const Vehicle& v, bool folds, int grade, float* lamps, float&
 
 void Game::lamps() {
     ++frame_;
-    lampsOf(v_, car_.moving[0].kind == Car::Moving::Popup, recordClass(), lamps_, popup_);
+    lampsOf(v_, car_.moving[0].kind == Car::Moving::Popup, carGrade(), lamps_, popup_);
     // The rivals' are as the player's; their brake discs glow as the class's cars do.
     for (size_t i = 0; i < rivals_.size(); ++i)
-        lampsOf(rivals_[i].car, rivalCars_[size_t(rivalCar_[i])].moving[0].kind == Car::Moving::Popup, recordClass(), rivalLamps_[i].data(), rivalPopup_[i]);
+        lampsOf(rivals_[i].car, rivalCars_[size_t(rivalCar_[i])].moving[0].kind == Car::Moving::Popup, carGrade(), rivalLamps_[i].data(), rivalPopup_[i]);
 }
 
 void Game::step(const Controls& given) {
@@ -460,7 +460,7 @@ void Game::step(const Controls& given) {
         return;
     }
     if (state_ == Paused) { ++pauseFrame_; ++chosenFor_; }
-    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); carSelectFrame(); }
+    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); carSelectFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -570,7 +570,7 @@ void Game::newSeeds() {
 bool Game::loadRivals() {
     entries_.clear();
     std::vector<uint8_t> f;
-    if (!disc_.load(kRivalTables[recordClass()] + 7 * gp_ + courseId_, f) || f.size() < 4 + 276 * size_t(kRivals)) return false;
+    if (!disc_.load(kRivalTables[carGrade()] + 7 * gp_ + courseId_, f) || f.size() < 4 + 276 * size_t(kRivals)) return false;
     std::vector<Rival::Entry> e(kRivals);
     for (int i = 0; i < kRivals; ++i)
         if (!e[size_t(i)].load(&f[4 + 276 * size_t(i)], 276)) return false;
@@ -703,7 +703,8 @@ void Game::modesFrame() {
     if (screen_ == kRaceModes && modeState_ == 2) {
         if (modeOut_ == 128) {
             if (mode_ == kGrandPrix) toGp();
-            else if (mode_ == kTimeAttack || mode_ == kFreeRun) toCourses(true);
+            else if (mode_ == kTimeAttack) toTaClass();
+            else if (mode_ == kFreeRun) toCourses(true);
             else toScreen(kSetup);
             return;
         }
@@ -774,7 +775,11 @@ void Game::coursesFrame() {
         pickState_ = 3;
         if (pickOut_ == 0x80) {
             pickOut_ = 0;
-            // Back to SELECT RACE MODE, coming in again, at TIME ATTACK or FREE RUN.
+            if (mode_ == kTimeAttack) {
+                toTaClass();
+                return;
+            }
+            // Back to SELECT RACE MODE, coming in again, at FREE RUN.
             toModes(kRaceModes);
             while (raceMode() != mode_) ++modeChoice_;
             return;
@@ -924,6 +929,66 @@ void Game::gpFrame() {
     v.info = gpInfo_;
 }
 
+void Game::toTaClass() {
+    toScreen(kTaClass);
+    taState_ = taCount_ = taMoved_ = taClass_ = 0;
+    taIn_ = taFade_ = 0x80;
+    taOut_ = 0;
+    taInfo_ = 2;
+    taClassChosen_ = false;
+    taKeys_ = {};
+}
+
+// Time Attack's SELECT T.A. CLASS (F_2827f8 state 0, F_280840): fade in, choose among
+// STANDARD / EXTRA / DUEL, then fade out to SELECT COURSE (or back to SELECT RACE MODE).
+void Game::taClassFrame() {
+    if (screen_ != kTaClass) return;
+    const Input in = taKeys_;
+    taKeys_ = {};
+    const bool accept = in.accept || in.start;
+    taFade_ = 0;
+    if (taState_ == 0) {
+        taIn_ -= 4;
+        taFade_ = taIn_;
+        if (taIn_ == 0x7c) {
+            taMoved_ = 0;
+            taClass_ = 0;
+            taInfo_ = 2;
+        }
+        if (taIn_ == 0) {
+            taIn_ = 0x80;
+            taState_ = 1;
+        }
+    } else if (taState_ == 1) {
+        if (in.up || in.down) {
+            taClass_ = (taClass_ + (in.down ? 1 : kTaClasses - 1)) % kTaClasses;
+            taMoved_ = 0;
+            taInfo_ = taClass_ + 2;
+            beep(kMove);
+        }
+        if (accept) {
+            beep(kChoose);
+            taState_ = 2;
+        } else if (in.back) {
+            beep(kBack);
+            toModes(kRaceModes);
+            while (raceMode() != kTimeAttack) ++modeChoice_;
+            return;
+        }
+    } else {
+        taOut_ += 4;
+        taFade_ = taOut_;
+        if (taOut_ == 0x80) {
+            taOut_ = 0;
+            taClassChosen_ = true;
+            toCourses(true);
+            return;
+        }
+    }
+    ++taMoved_;
+    if (taCount_ != 80) ++taCount_;
+}
+
 void Game::invalidateCarSlots() {
     for (ShowroomSlot& s : carSlots_) s = {};
 }
@@ -960,6 +1025,14 @@ void Game::toCarSelect() {
     if (mode_ == kGrandPrix) {
         const int off = gpClass_ == 0 ? 0 : gp_ == 4 ? 2 : 1;
         for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + off, 0}, 1});
+    } else if (mode_ == kTimeAttack) {
+        if (taClass_ == 0) {
+            for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3, 0}, 1});
+        } else if (taClass_ == 1) {
+            for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + 1, i * 3 + 2}, 2});
+        } else {
+            for (int i = 18; i < kCarCount; ++i) carItems_.push_back({{i, 0}, 1});
+        }
     } else {
         for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3, 0}, 1});
         for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + 1, i * 3 + 2}, 2});
@@ -1275,10 +1348,11 @@ void Game::menu(const Input& in) {
         if (ok || in.back) { beep(kBack); toScreen(after_); }
         break;
     case kGpSelect:
+    case kTaClass:
     case kPickCourse:
     case kCarSelect:
         // Taken by its frame.
-        for (Input* k : {&pickKeys_, &gpKeys_, &csKeys_}) {
+        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &csKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
             k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
             k->next |= in.next;
@@ -1358,6 +1432,18 @@ void Game::menuHud() {
     case kGpSelect:
         menus_.grandPrix(gpView_, Menus::Team{name_, 99, 0});
         break;
+    case kTaClass: {
+        Menus::TaClass v;
+        v.count = taCount_;
+        v.moved = taMoved_;
+        v.cls = taClass_;
+        v.classes = kTaClasses;
+        v.frame = menuFrame_;
+        v.fade = taFade_;
+        v.info = taInfo_;
+        menus_.taClass(v, Menus::Team{name_, 99, 0});
+        break;
+    }
     case kPickCourse: {
         Menus::Courses v;
         v.list = pickList_;
