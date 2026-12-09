@@ -48,6 +48,10 @@ struct Car {
     // As the original picks a rival's: the livery's skin and paint files, the rims' file,
     // and the row of colours among the livery's.
     bool load(Disc& disc, int model, int livery, int rims, int colours, const std::vector<uint8_t>& line);
+
+    static constexpr int kEngines = 24;
+    // The showroom's 3D engine model (files 542..565), as one textured Car::Part.
+    static bool loadEngine(Disc& disc, int engine, Part& part, Page& tex);
 };
 
 }  // namespace rrv

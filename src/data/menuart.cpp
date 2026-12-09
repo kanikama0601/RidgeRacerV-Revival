@@ -12,6 +12,8 @@ namespace {
 struct Upload { int file, part; };
 // The plates, fonts and tiles, then the main menu's own pictures.
 const Upload kMenuFiles[] = {{515, -1}, {761, -1}};
+// The car makers' emblems, which sit in GS memory where the plates otherwise lie.
+const Upload kEmblems[] = {{760, -1}};
 // The information panel, sent again each frame before it is drawn.
 const Upload kPanel[] = {{758, -1}};
 // What the shared bundle sends just before the buttons under the panel are drawn: the
@@ -94,11 +96,13 @@ bool MenuArt::load(Disc& disc, Page& page) {
     const uint8_t* sprites = disc.table(kSpriteTable);
     const uint8_t* fonts = disc.table(kFontTable);
     if (!sprites || !fonts || !disc.table(kCells) || !disc.table(kAdvances)) return false;
-    GsMem menu, panel, guide, info;
-    if (!upload(disc, kMenuFiles, sizeof kMenuFiles / sizeof kMenuFiles[0], menu) || !upload(disc, kPanel, 1, panel) ||
-        !upload(disc, kGuide, sizeof kGuide / sizeof kGuide[0], guide) || !upload(disc, kInfo, 1, info))
+    GsMem menu, emblems, panel, guide, info;
+    if (!upload(disc, kMenuFiles, sizeof kMenuFiles / sizeof kMenuFiles[0], menu) || !upload(disc, kEmblems, 1, emblems) ||
+        !upload(disc, kPanel, 1, panel) || !upload(disc, kGuide, sizeof kGuide / sizeof kGuide[0], guide) || !upload(disc, kInfo, 1, info))
         return false;
-    auto from = [&](int sprite) -> const GsMem& { return sprite == 27 ? panel : sprite >= 71 && sprite <= 81 ? guide : menu; };
+    auto from = [&](int sprite) -> const GsMem& {
+        return sprite >= 17 && sprite <= 24 ? emblems : sprite == 27 ? panel : sprite >= 71 && sprite <= 81 ? guide : menu;
+    };
 
     // What goes in the page, with where it comes from.
     struct Piece { const GsMem* gs; uint64_t tex0; int u, v, w, h; Sprite* sprite; Font* font; bool letters; };

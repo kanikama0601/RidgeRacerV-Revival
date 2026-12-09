@@ -351,4 +351,35 @@ bool Car::load(Disc& files, int model, int variant, int rims, int colours, const
     return !body.indices.empty();
 }
 
+bool Car::loadEngine(Disc& files, int engine, Part& part, Page& tex) {
+    part = {};
+    tex = {};
+    if (engine < 0 || engine >= kEngines) return false;
+    std::vector<uint8_t> f;
+    if (!files.load(542 + engine, f) || f.size() < 12) return false;
+    const uint32_t nsec = u32(f.data()), sec0 = u32(&f[4]), sec1 = u32(&f[8]);
+    if (nsec < 2 || sec0 + 4 > f.size() || sec1 >= f.size()) return false;
+    const uint32_t nparts = u32(&f[sec0]);
+    if (sec0 + 4 + size_t(nparts) * 8 > f.size()) return false;
+
+    Strips all, none;
+    for (uint32_t i = 0; i < nparts; ++i) {
+        if (u32(&f[sec0 + 4 + size_t(i) * 8]) < 4 + nparts * 8) continue;
+        partStrips(f, sec0, i, all);
+    }
+    if (all.empty()) return false;
+
+    GsMem gs;
+    uploadSection(gs, f, 1);
+    TexturePool pool;
+    collectTextures(pool, all);
+    pool.build(gs);
+    if (pool.pages.size() != 1) return false;
+
+    emit(all, pool, none, pool, part);
+    premultiply(pool.pages[0]);
+    tex = std::move(pool.pages[0]);
+    return !part.indices.empty();
+}
+
 }  // namespace rrv

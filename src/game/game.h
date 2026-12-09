@@ -9,6 +9,7 @@
 #include "data/course.h"
 #include "data/disc.h"
 #include "data/road.h"
+#include "data/showroom.h"
 #include "game/carsound.h"
 #include "game/effects.h"
 #include "game/hud.h"
@@ -60,7 +61,7 @@ private:
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kPickCourse };
+    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kPickCourse, kCarSelect };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order; those with rivals other than the Grand Prix
@@ -76,6 +77,10 @@ private:
     void coursesFrame();     // what it does each frame
     void toGp();             // SELECT GRAND PRIX, from its start
     void gpFrame();          // what it does each frame
+    void toCarSelect();      // SELECT YOUR CAR, from its start
+    void carSelectFrame();   // what it does each frame
+    void invalidateCarSlots();
+    int showroomCarSlot(int item);
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
     void loadSave();
@@ -185,6 +190,20 @@ private:
     Input gpKeys_;
     Menus::GrandPrix gpView_;
     bool pickChosen_ = false;   // the car is then chosen for the course chosen there
+    // SELECT YOUR CAR: showroom cars, engine slots, camera and state machine.
+    struct ShowroomItem { int carId[2] = {}; int engines = 1; };
+    struct ShowroomSlot { int model = -1, variant = -1, stamp = 0; float wheelY = 0, midZ = 0; };
+    enum CsFade { kCsIntro, kCsLive, kCsFadeConfirm, kCsConfirmIn, kCsConfirmLive, kCsFadeTrans, kCsTransIn, kCsFadeRace, kCsFadeBack };
+    static constexpr int kShowroomSlots = 5;  // slots 1..5 in Renderer
+    ShowroomArt showroom_;
+    bool showroomLoaded_ = false;
+    std::vector<ShowroomItem> carItems_;
+    ShowroomSlot carSlots_[kShowroomSlots];
+    int csPhase_ = 0, csCount_ = 0, csConfirmCount_ = 0, csAt_ = 0, csEngAt_ = 0, csTransAnim_ = 0;
+    CsFade csFadeState_ = kCsIntro;
+    int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, csClock_ = 0, pendingCourse_ = 0;
+    float csCamZ_ = -1800, csCamPitch_ = -kPi * 0.5f, csCamDistOff_ = -73.6f;
+    Input csKeys_;
     uint32_t notice_ = 0;  // the executable's words shown by kMessage
     bool saveFailed_ = false;  // after a race: said when back in the menus
     int records_[3][7] = {}, fastest_[3][7][3] = {};  // since the game was started

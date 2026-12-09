@@ -50,6 +50,14 @@ constexpr uint32_t kSelectGp = 0x32ab40, kSelectClass = 0x32ab58, kClassNotes[2]
                    kQualifyLine = 0x32ad30;
 constexpr int kRingFile = 764;
 constexpr int kGpMessages = 1;  // the part of bundle 526 its screen takes for its information (F_281f58)
+// SELECT YOUR CAR: entries, bodies, engines, transmission gear counts & labels, and strings.
+constexpr uint32_t kCarEntries = 0x303848, kCarBodies = 0x303990, kCarEngines = 0x303b88, kGearCounts = 0x32ae40;
+constexpr uint32_t kSelectCar = 0x32ae30, kCarLen = 0x32ae60, kCarWidth = 0x32ae78, kCarTrans = 0x32ae90, kCarSpeed = 0x32aea8;
+constexpr uint32_t kEngineNames[4] = {0x32aec0, 0x32aed0, 0x32aee0, 0x32af50};
+constexpr uint32_t kEnginePrefix[4] = {0x32af40, 0x332810, 0x332818, 0x332820};
+constexpr uint32_t kTransNames = 0x32af10, kTransWord = 0x32af60, kDash = 0x3327e0, kAtWord = 0x3327f0, kMtWord = 0x3327f8,
+                   kExtraTag = 0x332800, kPlusWord = 0x332808, kOkWord = 0x332828;
+constexpr int kCarMessages = 9;
 
 // The original gives its colours as the GS takes them, alpha first; here red is first.
 constexpr uint32_t gs(uint32_t abgr) { return (abgr & 0xff) << 24 | (abgr >> 8 & 0xff) << 16 | (abgr >> 16 & 0xff) << 8 | abgr >> 24; }
@@ -423,16 +431,26 @@ void Menus::arrow(float x, float y, float size, int dir, uint32_t c) {
 
 // The team's name, in letters of flat strips, centred on `x`. The original measures it from
 // its second letter to past its end, with what lies before the table for that end.
-void Menus::logo(const std::string& name, float x, float y, float scale) {
-    if (name.empty()) return;
+float Menus::vectorWidth(const std::string& s, float scale) const {
     auto step = [&](int c) { return f32(logoSteps_ + 4 * (int8_t(uint8_t(c) - 33) + 1)); };
     float w = 0;
-    for (size_t i = 1; i <= name.size(); ++i) w += (step(i < name.size() ? name[i] : 0) + 90) * scale * 0.0625f;
-    x += -w * 0.5f;
-    for (size_t i = 0; i < name.size(); ++i) {
-        strips(logoFont_, int(uint8_t(name[i])) - 33, x, y, scale, colour(243));
-        if (i + 1 < name.size()) x += (step(name[i]) + step(name[i + 1]) + 180) * scale * 0.03125f;
+    for (size_t i = 1; i <= s.size(); ++i) w += (step(i < s.size() ? s[i] : 0) + 90) * scale * 0.0625f;
+    return w;
+}
+
+void Menus::vectorText(const std::string& s, float x, float y, float scale, uint32_t c243) {
+    if (s.empty()) return;
+    newCall();
+    auto step = [&](int c) { return f32(logoSteps_ + 4 * (int8_t(uint8_t(c) - 33) + 1)); };
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (uint8_t(s[i]) > 32) strips(logoFont_, int(uint8_t(s[i])) - 33, x, y, scale, c243);
+        if (i + 1 < s.size()) x += (step(s[i]) + step(s[i + 1]) + 180) * scale * 0.03125f;
     }
+}
+
+void Menus::logo(const std::string& name, float x, float y, float scale) {
+    if (name.empty()) return;
+    vectorText(name, x - vectorWidth(name, scale) * 0.5f, y, scale, colour(243));
 }
 
 // One letter of flat strips, at `x`, `y`, its sixteenths `scale` large and its height 0.92 of
@@ -694,11 +712,16 @@ void Menus::courseInfo(const Courses& c, int course) {
     static const int kRivals[2][4] = {{3, 0, 2, 1}, {4, 1, 5, 0}};
     const uint8_t* table = courseTable_ + 36 * (course % 7);
     const int length = int(int16_t(u16(table + 22)));
+    const uint32_t white = colour(251), rule = colour(243);
+    if (c.freeRun) {
+        // F_2791b8: Free Run shows only the lap length.
+        text(7, 265, 202, fill(word(kLapLength), {double(length / 1000), double(length % 1000)}), white);
+        return;
+    }
     Rank lap[5], total[5];
     ranking(c, course, lap, total);
     bool rival = false;
     for (int j = 0; c.recordClass < 2 && j < 4; ++j) rival |= kRivals[c.recordClass][j] == course;
-    const uint32_t white = colour(251), rule = colour(243);
     for (int i = 0; i < 2; ++i) {
         sprite(58 + i, float(268 + 261 * i), 294, white);
         sprite(57, float(262 + 261 * i), 288, white);
@@ -1239,6 +1262,119 @@ void Menus::grandPrix(const GrandPrix& g, const Team& t) {
     guide(g.guide);
     info(g.info, kGpMessages);
     team(t);
+}
+
+// ---- SELECT YOUR CAR (F_266ef0, F_268b88) ----
+
+void Menus::carBoxes(const CarSelect& c, float rx) {
+    const uint32_t white = colour(243), black = colour(246);
+    const std::string dash = word(kDash);
+    auto labelOf = [&](int entry) -> std::string {
+        if (entry < 0) return dash;
+        const uint8_t* row = words_->table(kCarEntries + uint32_t(entry) * 12);
+        if (c.phase == 0) return word(kCarBodies + uint32_t(u16(row)) * 24);
+        return word(kCarEngines + uint32_t(u16(row + 2)) * 46 + 1);
+    };
+    for (int s2 = 0; s2 < 2; ++s2) {
+        const int target = s2 == 0 ? c.nextEntry : c.prevEntry;
+        if (s2 == 1 && target >= 0) { newCall(); arrow(rx + 475, 48, 7, 2, white); }
+        if (s2 == 0 && target >= 0) { newCall(); arrow(rx + 615, 28, 7, 3, white); }
+        const std::string label = labelOf(target);
+        text(5, rx + float(548 - width(5, label) / 2), float(s2 * 20 + 24), label, black);
+        rect(rx + 482, float(s2 * 20 + 22), 128, 14, white);
+        rect(rx + float(480 - s2 * 20), float(s2 * 20 + 20), 152, 18, black);
+    }
+}
+
+void Menus::carSelect(const CarSelect& c) {
+    if (!ready()) return;
+    const uint8_t* entries = words_->table(kCarEntries);
+    const uint8_t* bodies = words_->table(kCarBodies);
+    const uint8_t* engines = words_->table(kCarEngines);
+    if (!entries || !bodies || !engines) return;
+    const uint8_t* ent = entries + uint32_t(c.entry) * 12;
+    const int body = int(u16(ent)), engine = int(u16(ent + 2));
+    const uint8_t* bro = bodies + uint32_t(body) * 24;
+    const uint8_t* ero = engines + uint32_t(engine) * 46;
+    const int maker = int(int8_t(c.phase == 0 ? bro[11] : ero[11]));
+    const std::string carName = word(kCarBodies + uint32_t(body) * 24);
+    const std::string engName = word(kCarEngines + uint32_t(engine) * 46 + 1);
+    const int tier = engine < 6 ? 0 : engine < 12 ? 1 : engine < 18 ? 2 : 3;
+    const int transType = int(int8_t(ero[36]));
+    const int gears = int(u32(words_->table(kGearCounts + uint32_t(transType) * 4)));
+
+    side(Centre);
+    const float left = screenLeft(), right = screenRight(), wide = right - left;
+    const float lx = left, rx = right - 640;
+
+    hold();
+    if (!c.fadePanel && c.fade > 0) rect(left, 0, wide, 448, uint32_t(c.fade));
+    if (c.phase < 3) {
+        if (c.count < 270) {
+            const int by = c.count < 32 ? 127 - (c.count << 2) : c.count < 239 ? 0 : std::min(127, (c.count - 239) << 2);
+            const std::string title = word(kSelectCar);
+            const float half = vectorWidth(title, 0.7231f) * 0.5f;
+            vectorText(title, 334.f - half, 204, 0.7231f, less(colour(243), by));
+        }
+        if (c.count >= 270) {
+            const int uiBy = c.count < 334 ? std::max(0, 127 - ((c.count - 270) << 1)) : 0;
+            const int nameBy = f2i(127.f - ease(c.count - 270, 64, 127));
+            const uint32_t s6 = less(colour(251), uiBy);
+            sprite(17 + maker, lx - 10, 6, s6);
+            sprite(29, lx, 0, s6);
+            line(lx + 180, 56, lx + 320, 56, colour(136), colour(137));
+            line(lx + 320, 56, lx + 500, 56, colour(137), 0);
+            if (c.phase == 0) {
+                vectorText(carName, lx + 200, 50, 0.6336f, less(colour(243), nameBy));
+                text(5, lx + 180, 60, fill(word(kCarLen), {double(int16_t(u16(bro + 16)))}), s6);
+                text(5, lx + 189, 70, fill(word(kCarWidth), {double(int16_t(u16(bro + 18)))}), s6);
+                text(5, lx + 194, 80, fill(word(kCarTrans), {double(gears)}), s6);
+                text(5, lx + 233, 90, fill(word(kCarSpeed), {double(int16_t(u16(ero + 40)))}), s6);
+                for (int i = 0; i < 3; ++i)
+                    rect(lx + 120, float(300 + 12 * i), float(int8_t(ero[42 + i]) * 10), 6, colour(84 + i));
+                if (c.numItems >= 2) carBoxes(c, rx);
+            } else {
+                vectorText(engName, lx + 200, 50, 0.6336f, less(colour(243), nameBy));
+                for (int i = 0; i < 3; ++i)
+                    rect(lx + 120, float(300 + 12 * i), float(int8_t(ero[42 + i]) * 10), 6, colour(84 + i));
+                if (tier < 3) text(7, lx + 180, 60, word(kEngineNames[tier]), colour(252));
+                if (c.numEngines >= 2) carBoxes(c, rx);
+            }
+            if (c.phase == 2) {
+                sprite(110, 389, float(112 + (c.manual ? 68 : 0)), colour(251));
+                const uint32_t atCol = less(colour(!c.manual ? 240 : 251), f2i(ease(c.transAnim, 16, 80)));
+                const uint32_t mtCol = less(colour(c.manual ? 240 : 251), f2i(ease(16 - c.transAnim, 16, 80)));
+                vectorText(word(kAtWord), 434, 167, 1.25f, atCol);
+                vectorText(word(kMtWord), 435, 233, 1.25f, mtCol);
+            }
+        }
+    } else {
+        // Phase 3: Confirmation (F_268b88).
+        const float carW = vectorWidth(carName, 0.6336f);
+        vectorText(carName, lx + 40, 63, 0.6336f, colour(243));
+        vectorText(carName, lx + 42, 65, 0.6336f, colour(246));
+        line(lx + 28, 65, lx + carW + 128, 65, colour(243), colour(246));
+        auto shadowed = [&](int font, float x, float y, const std::string& s, int col) {
+            say(font, x, y, s, col, 0);
+            say(font, x + 2, y + 2, s, 246, 0);
+        };
+        if (body < 12 && (body & 1)) shadowed(1, lx + carW + 10, 70, word(kExtraTag), 252);
+        shadowed(1, lx + 40, 78, word(kPlusWord), 251);
+        say(1, lx + 32, 98, word(kEnginePrefix[tier]), 248, 0);
+        shadowed(1, lx + 32, 98, word(kEngineNames[tier]), 251);
+        shadowed(0, lx + 32, 134, word(kTransWord), 251);
+        shadowed(0, lx + 222, 134, word(kTransNames + uint32_t((transType * 2 + (c.manual ? 1 : 0)) * 4)), 250);
+        sprite(110, rx + 435, 71, colour(251));
+        vectorText(word(kOkWord), rx + 480, 126, 1.25f, colour(240));
+    }
+    if (c.sceneFade > 0) rect(left, 0, wide, 448, uint32_t(c.sceneFade));
+    release();
+
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(c.guide);
+    info(c.info, kCarMessages);
+    if (c.fadePanel && c.fade > 0) rect(left, 0, wide, 448, uint32_t(c.fade));
 }
 
 }  // namespace rrv

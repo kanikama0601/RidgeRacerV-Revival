@@ -9,6 +9,8 @@
 
 namespace rrv {
 
+struct ShowroomArt;
+
 struct Camera {
     Vec3 eye, at, up{0, 1, 0};
     float fovY = 0.75f;  // vertical; a wider screen shows more at the sides
@@ -25,6 +27,8 @@ struct CarPose {
     float shadowDepth = 0;     // how far below it the shadow reaches, metres
     CarLight light;
     Reflection reflection;
+    bool mirrored = false;  // floor reflection: flips world Y and culling, keeps normals upright
+    int envMap = 0;         // 0: course ambience, 1: showroom car map, 2: showroom engine map
 };
 
 class Renderer {
@@ -35,11 +39,17 @@ public:
     void setCar(const Car& c, int slot = 0);
     void clearCars(int from);  // frees the slots from `from` on
     void setAmbience(const Ambience& a);  // the course's
+    void setShowroom(const ShowroomArt& s);
+    void setEngine(const Car::Part& part, const Page& tex, int slot);
+    void clearEngines();
 
     // `black`: the screen cleared to black, as the original's menus are, not to the course's haze.
     void begin(const Camera& cam, int frame, bool black = false);
     void drawCourse(const std::vector<uint16_t>& blocks);
     void drawCar(const CarPose& pose, int slot = 0);
+    void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot);
+    void drawSpotlight(Vec3 centre, float halfSize);
+    void drawArch(float zMetres, float fadeAlpha01);
 
     // What is added to the picture after everything solid. Places are in the world.
     void setSmoke(const Page& p);  // alpha: the puff's outline; red, green: two drifting clouds
@@ -88,9 +98,10 @@ private:
     void bindCar(unsigned vbo);
     void upload(CarPart& out, const Car::Part& p);
     void drawPart(const CarPart& p, const Mat4& world, unsigned tex);
-    void drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex);
+    void drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex, bool mirrored = false);
     void drawLamps(const CarPart& p, const Mat4& world, unsigned tex, const CarPose& pose);
-    void placeCar(const Mat4& world);
+    void placeCar(const Mat4& world, bool mirrored = false, const Mat4* turnMat = nullptr);
+    void bindShowroom(const CarLight& light, int envIndex, float mirrorStrength);
     // A lens flare as the original builds it: flat fans of twelve corners around a place.
     struct Flare { const float* at; float scale; Vec3 colour; };
     bool placeFlare(Vec3 at, float nearer, float* clip, float& distance) const;
@@ -124,6 +135,10 @@ private:
     void freeCar(CarGpu& g);
     void drawShadow(const CarPose& pose, const CarGpu& g);
     std::vector<CarGpu> cars_;
+    struct EngineGpu { CarPart part; unsigned tex = 0; };
+    EngineGpu engines_[2];
+    unsigned showroom_ = 0, showroomEnv_[2] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
+    int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
     unsigned sky_ = 0, scenery_[3] = {};
     struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow; } car_{};
     Vec3 haze_;         // colour

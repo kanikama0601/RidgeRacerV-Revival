@@ -40,7 +40,8 @@ public:
     // The information and the buttons under it begin again, as when the menus are entered.
     void resetPanel();
 
-    // Time Attack's SELECT COURSE, as the original draws it (F_277cd8, F_277890).
+    // Time Attack's SELECT COURSE, as the original draws it (F_277cd8, F_277890); Free Run
+    // shows only the lap length (F_2791b8).
     struct Courses {
         std::vector<int> list;   // the courses to choose from, the original's numbers; 7 on: backwards
         int at = 0, was = 0;     // in the list: the one chosen and the one before
@@ -48,6 +49,7 @@ public:
         int count = 0, pageCount = 0;       // frames since each changed
         int frame = 0;                      // of the menus, for the tiles behind
         int fade = 0;                       // black over it all, 0x80 = all
+        bool freeRun = false;               // F_2791b8: lap length only, no records or pages
         // The records of the course chosen, in its class: the player's own where they are better
         // than the disc's (-1: none), under the player's name; the sectors of the fastest lap.
         int recordClass = 0, lap = -1, total = -1, sectors[3] = {};
@@ -78,6 +80,23 @@ public:
     // Where in its turn a GP's round is, on the original's count: each is shown for 500 frames,
     // fading in from 1540 and out by 80.
     static int roundPhase(int count, int round) { return ((4 - round) * 500 + count + 1120) % 2000; }
+
+    // SELECT YOUR CAR (F_266ef0, F_268b88): car, engine, transmission and OK confirmation.
+    struct CarSelect {
+        int phase = 0;         // 0 car, 1 engine, 2 transmission, 3 confirmation
+        int count = 0;         // frames on phases 0..2 (intro < 270)
+        int transAnim = 0;     // 0..16 for AT/MT crossfade
+        int fade = 0;          // black over HUD & 3D (see fadePanel), 0x80 = all
+        int sceneFade = 0;     // black over 3D scene only (behind HUD & title), 0x80 = all
+        int entry = 0;         // index into table 0x303848 (0..21)
+        int prevEntry = -1;    // -1: "----"
+        int nextEntry = -1;    // -1: "----"
+        int numItems = 1;      // cars in the carousel
+        int numEngines = 1;    // 1 or 2 engines for the selected body
+        bool manual = false, fadePanel = true;
+        int info = 63, guide = 1;
+    };
+    void carSelect(const CarSelect& c);
 
     struct Item { std::string name, value; bool enabled = true; };
     void list(const std::string& label, const std::vector<Item>& items, int chosen, const std::string& note);
@@ -139,9 +158,12 @@ private:
     bool slotted(int course);  // its pictures in the page; loaded if they were not
     void slotSprite(int id, int course, float x, float y, uint32_t colour);
     std::string courseName(int course) const;
-    // SELECT GRAND PRIX's parts.
+    // SELECT GRAND PRIX and SELECT YOUR CAR's parts.
     void strips(const std::vector<uint8_t>& font, int g, float x, float y, float scale, uint32_t c243);  // F_258d98
     void ring(int g, float x, float y, float scale, uint32_t c243) { newCall(); strips(ringFont_, g, x, y, scale, c243); }
+    float vectorWidth(const std::string& s, float scale) const;  // -2 * F_259a98
+    void vectorText(const std::string& s, float x, float y, float scale, uint32_t c243);
+    void carBoxes(const CarSelect& c, float rx);
     void squeezed(int id, float x, float y, int column, int row, int height, uint32_t colour);  // F_24c688
     void say(int font, float x, float y, const std::string& s, int colour, int by);  // F_276548: of the table, `by` less
     void boxes(uint32_t c243, uint32_t c246);  // F_262140
