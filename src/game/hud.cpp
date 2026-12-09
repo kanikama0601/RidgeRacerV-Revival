@@ -465,6 +465,117 @@ void Hud::wrongWay(int frame) {
     line(0, run, 252, faded(kPale, a), faded(kPale, a));
 }
 
+void Hud::countdown(int frame) {
+    if (!ready() || frame <= 0 || frame >= kCountdownFrames) return;
+    side(Centre);
+    auto subAlpha = [](uint32_t colour, int by) -> uint32_t {
+        if (by <= 0) return colour;
+        const int a = int(colour & 255);
+        return faded(colour, float(a < by ? 0 : a - by));
+    };
+    const uint32_t cShadow = art_.colour(109), cBevel = art_.colour(110), cFront = art_.colour(111);
+
+    // The 25-segment radial ring, drawn first so the letters lie over it.
+    auto drawBar = [&](int bar, int radius, const int sub[3]) {
+        if (radius <= 0) return;
+        const float innerR = float(radius), outerR = float((radius * 4) / 3);
+        const float a0 = float(bar) * (kPi / 180.f) * 14.4f + kPi;
+        const float a1 = (float(bar) + 0.3f) * (kPi / 180.f) * 14.4f + kPi;
+        static const struct { float cx, cy; } kLayer[3] = {{328.f, 226.f}, {322.f, 222.f}, {320.f, 220.f}};
+        const uint32_t base[3] = {cShadow, cBevel, cFront};
+        auto pt = [](float cx, float cy, float a, float r) -> Vec3 {
+            return {cx + std::sin(a) * r, cy + std::cos(a) * r * 0.96f, 0};
+        };
+        for (int k = 0; k < 3; ++k) {
+            const uint32_t col = subAlpha(base[k], sub[k]);
+            if ((col & 255) == 0) continue;
+            const float cx = kLayer[k].cx, cy = kLayer[k].cy;
+            const Vec3 at[4] = {pt(cx, cy, a0, outerR), pt(cx, cy, a0, innerR), pt(cx, cy, a1, innerR), pt(cx, cy, a1, outerR)};
+            fan(at, col, 4);
+        }
+    };
+
+    if (frame < 171) {
+        const int s3 = (frame - 10) % 60;
+        for (int bar = 0; bar < 25; ++bar) {
+            const int s1 = s3 - 2 * bar;
+            if (s3 >= 56) {
+                const int t = s3 - 55;
+                const int sub[3] = {int(ease(t, 4, 38.f)), int(ease(t, 4, 127.f)), int(ease(t, 4, 127.f))};
+                drawBar(bar, 80, sub);
+            } else if (s1 >= 2) {
+                const int sub[3] = {0, 0, 0};
+                drawBar(bar, 80, sub);
+            } else if (s1 > 0) {
+                const int sub[3] = {19, 64, 64};
+                drawBar(bar, 80, sub);
+            }
+        }
+    } else {
+        const int radius = int(80.f - ease(frame - 210, 20, 80.f));
+        if (radius > 0) {
+            const int t = frame - 190;
+            const int sub[3] = {int(ease(t, 40, 38.f)), int(ease(t, 40, 127.f)), int(ease(t, 40, 127.f))};
+            for (int bar = 0; bar < 25; ++bar) drawBar(bar, radius, sub);
+        }
+    }
+
+    // The 3D-rotated vector letters, drawn back-to-front (shadow, bevel, front).
+    auto drawLetter3d = [&](char ch, float x, float y, float scale, float rx, float ry, int shear, uint32_t colour) {
+        if ((colour & 255) == 0) return;
+        const float cx = std::cos(rx), sx = std::sin(rx), cy = std::cos(ry), sy = std::sin(ry);
+        for (const HudArt::Triangle& t : art_.letter(ch)) {
+            Vec3 p[3];
+            for (int i = 0; i < 3; ++i) {
+                float px = t.p[i].x;
+                const float rawY = t.p[i].y;
+                if (shear) px -= float(int(rawY) / shear);
+                const float py = rawY * 0.92f + 260.f;
+                const float x2 = px * cy;
+                const float y2 = py * cx + px * sy * sx;
+                p[i] = {x + x2 * scale, y + y2 * scale, 0};
+            }
+            fan(p, colour, 3);
+        }
+    };
+
+    const struct { float dx, dy, full; uint32_t base; } kTextLayer[3] = {
+        {8.f, 6.f, 38.f, cShadow},
+        {2.f, 2.f, 127.f, cBevel},
+        {0.f, 0.f, 127.f, cFront},
+    };
+
+    if (frame < 210) {
+        if (frame < 45) return;
+        const int d = (frame - 45) / 60, s3 = (frame - 45) % 60;
+        if (s3 <= 0 || s3 >= 47) return;
+        const char ch = char('3' - d);
+        const float baseX = ch == '1' ? 310.f : 314.f, baseY = 220.f, scale = 2.2f / 16.f;
+        const float rx = (ease(s3, 20, 10.f) - 10.f) * (kPi / 180.f);
+        const float ry = ease(s3, 20, 90.f) * (kPi / 180.f) - kPi * 0.5f;
+        for (int s0 = 0; s0 < 3; ++s0) {
+            const float fade = inAndOut(s3, 20, 30, 47, kTextLayer[s0].full);
+            const uint32_t col = subAlpha(kTextLayer[s0].base, int(kTextLayer[s0].full - fade));
+            drawLetter3d(ch, baseX + kTextLayer[s0].dx, baseY + kTextLayer[s0].dy, scale, rx, ry, 4, col);
+        }
+    } else {
+        const int s4 = frame - 210, s7 = frame - 270, s6 = frame - 267;
+        if (s4 <= 0 || s4 >= 72) return;
+        const float scale = (ease(s4, 25, 10.f) + ease(s7, 12, 10.f)) * 0.28f / 16.f;
+        const float rx = ease(s6, 12, 60.f) * (kPi / 180.f);
+        const float lwSp = art_.letterWidth(' '), lwG = art_.letterWidth('G'), lwO = art_.letterWidth('O');
+        const float x0 = 321.f - ((lwSp + 90.f) * 2.f + (lwG + 90.f) + (lwO + 90.f) + (545.f + 90.f)) * scale * 0.5f;
+        const float xG = x0 + ((lwSp + lwSp + 180.f) * 2.f + (lwSp + lwG + 180.f)) * scale * 0.5f;
+        const float xO = xG + (lwG + lwO + 180.f) * scale * 0.5f;
+        for (int s0 = 0; s0 < 3; ++s0) {
+            const float fade = inAndOut(s4, 25, 35, 72, kTextLayer[s0].full);
+            const uint32_t col = subAlpha(kTextLayer[s0].base, int(kTextLayer[s0].full - fade));
+            drawLetter3d('G', xG + kTextLayer[s0].dx, 220.f + kTextLayer[s0].dy, scale, rx, 0.f, 0, col);
+            drawLetter3d('O', xO + kTextLayer[s0].dx, 220.f + kTextLayer[s0].dy, scale, rx, 0.f, 0, col);
+        }
+    }
+}
+
 void Hud::pause(int frame, int chosen, int chosenFor, const std::string& note) {
     if (!ready()) return;
     side(Left);

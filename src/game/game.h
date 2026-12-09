@@ -213,7 +213,7 @@ private:
     bool savedRead_ = false;
     int lapMs_[3] = {-1, -1, -1}, sectorMs_[3] = {}, sectorAt_ = 0, sectorFrom_ = 0;
     Hud::Sector sector_;
-    int sectorFrame_ = -1, leadFrame_ = -1, wrongFrame_ = -1, pauseFrame_ = 0, chosen_ = 0, chosenFor_ = 0, replayFrame_ = 0;
+    int sectorFrame_ = -1, leadFrame_ = -1, wrongFrame_ = -1, countdownFrame_ = 0, pauseFrame_ = 0, chosen_ = 0, chosenFor_ = 0, replayFrame_ = 0;
     Disc disc_;
     Audio audio_;
     CarSound sound_;

@@ -245,7 +245,7 @@ void Game::resetRace() {
     replayAt_ = 0;
     sound_.reset(audio_.voices);
     std::fill(lapMs_, lapMs_ + 3, -1);
-    sectorAt_ = sectorFrom_ = replayFrame_ = 0;
+    sectorAt_ = sectorFrom_ = replayFrame_ = countdownFrame_ = 0;
     sectorFrame_ = leadFrame_ = wrongFrame_ = -1;
 }
 
@@ -446,6 +446,7 @@ void Game::step(const Controls& given) {
     };
     if (state_ == Countdown) {
         if (replay_) ++replayFrame_;
+        ++countdownFrame_;
         drive(Vehicle::Grid);
         countdown_ -= kStep;
         if (countdown_ <= 0) {
@@ -463,6 +464,7 @@ void Game::step(const Controls& given) {
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
+    if (state_ == Race && countdownFrame_ > 0 && countdownFrame_ < Hud::kCountdownFrames) ++countdownFrame_;
     if (wrongFrame_ >= 0 && ++wrongFrame_ >= Hud::kWrongWayFrames) wrongFrame_ = -1;
     if (wrongFrame_ < 0 && state_ == Race && v_.alongRoad && v_.speed > 5) wrongFrame_ = 0;
     drive(go_ ? Vehicle::Go : Vehicle::Racing);
@@ -1691,9 +1693,7 @@ void Game::raceHud() {
         display_.sector(sector_, sectorFrame_);
     display_.wrongWay(wrongFrame_);
     const State s = state_ == Paused ? resume_ : state_;
-    // The original's own signs for these were not found among its pictures.
-    if (s == Countdown) display_.title(std::to_string(std::min(3, int(std::ceil(countdown_)))), 230, 0.16f, 0x785a0080);
-    else if (s == Race && total_ < 1) display_.title("GO", 230, 0.16f, 0xf0eeee80);
+    if (s == Countdown || s == Race) display_.countdown(countdownFrame_);
     else if (s == Finished && !rivals_.empty()) {
         display_.title("FINISH", 200, 0.1f, 0xf0eeee80);
         // This game's own words: whether the Grand Prix goes on.
