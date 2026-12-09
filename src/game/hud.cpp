@@ -290,7 +290,7 @@ void Hud::map(const Place& p, const Place* other) {
         const float x = float(m.x) + std::trunc(q.at.x * 16 / m.scale), y = float(m.y) + std::trunc(-q.at.z * 16 / m.scale), c = std::cos(q.yaw), s = std::sin(q.yaw);
         Vec3 at[3];
         static const float kArrow[3][2] = {{-6, 5}, {6, 5}, {0, -8}};
-        for (int i = 0; i < 3; ++i) at[i] = {x + kArrow[i][0] * c - kArrow[i][1] * s, y + kArrow[i][0] * s + kArrow[i][1] * c, 0};
+        for (int i = 0; i < 3; ++i) at[i] = {x + kArrow[i][0] * c + kArrow[i][1] * s, y - kArrow[i][0] * s + kArrow[i][1] * c, 0};
         fan(at, colour, 3);
     };
     // The other car under the player's.
