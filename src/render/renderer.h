@@ -164,6 +164,7 @@ private:
     void bindIntro();
     void drawIntro(IntroPart from, IntroPart to, bool depth);
     void blitIntro(int picture, float alpha);
+    void startIntroPicture(int picture);
     unsigned sky_ = 0, scenery_[3] = {};
     struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow; } car_{};
     Vec3 haze_;         // colour

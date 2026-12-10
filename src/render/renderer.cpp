@@ -913,6 +913,19 @@ void Renderer::drawCourseIntro(int splineIndex, bool reverse) {
     glEnable(GL_DEPTH_TEST);
 }
 
+// Starts drawing on a picture. vitaGL starts each scene on a new target with its scissor set up
+// again, and Vita3K then loses all of that scene: so a draw that changes nothing takes the loss,
+// and glFlush starts the scene again on the same target, which is kept.
+void Renderer::startIntroPicture(int picture) {
+    glBindFramebuffer(GL_FRAMEBUFFER, introFbo_[picture]);
+    glViewport(0, 0, w_, h_);
+    const GLboolean blend = glIsEnabled(GL_BLEND);
+    glEnable(GL_BLEND);
+    blitIntro(picture ^ 1, 0.f);
+    if (!blend) glDisable(GL_BLEND);
+    glFlush();
+}
+
 // The pictures, once the screen is done. Before the flyover, the first frame's: 0x15e colour 94
 // at 65/128 (F_27d9b0 paints both black first), and 0x118 colour 92 at 65/128, which leaves the
 // depth at 1, with the first frame's road on it, nearer over farther; 0x118 is never drawn on
@@ -929,12 +942,11 @@ void Renderer::finishCourseIntro(int nextSplineIndex, bool reverse) {
         uploadIntro();
     }
     bindIntro();
-    glBindFramebuffer(GL_FRAMEBUFFER, introFbo_[1]);
-    glViewport(0, 0, w_, h_);
+    startIntroPicture(1);
     if (!introReady_) {
         glClear(GL_COLOR_BUFFER_BIT);
         drawIntro(kFillB, kFillA, false);
-        glBindFramebuffer(GL_FRAMEBUFFER, introFbo_[0]);
+        startIntroPicture(0);
         glDepthMask(GL_TRUE);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
@@ -950,9 +962,8 @@ void Renderer::finishCourseIntro(int nextSplineIndex, bool reverse) {
     }
     introPending_ = false;
 
-    // Back on the screen, a draw that changes nothing. vitaGL starts the screen after a picture
-    // of its own with its scissor set up again, and Vita3K then loses all that is drawn on the
-    // screen until the next frame; this takes the loss, and not the next frame's display.
+    // Back on the screen, the same draw that changes nothing, so the next frame's screen is not
+    // the first thing drawn after a change.
     glBindFramebuffer(GL_FRAMEBUFFER, GLuint(prevFbo));
     glViewport(0, 0, w_, h_);
     blitIntro(0, 0.f);
