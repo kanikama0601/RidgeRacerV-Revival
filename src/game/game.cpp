@@ -1963,6 +1963,8 @@ void Game::draw() {
         r_.beginHud();
         hud();
         r_.endHud();
+        const int n = int(courseIntro_.spline.size());
+        if (n > 0) r_.finishCourseIntro((ciSpline_ + n - (ciReverse_ ? -1 : 1)) % n, ciReverse_);
         return;
     }
     const bool alone = state_ == Menu && screen_ != kSetup;

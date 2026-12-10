@@ -68,7 +68,10 @@ public:
     void setCourseIntro(const CourseIntroData& intro);
     void resetCourseIntro();
     void clearCourseIntro();
+    // The flyover: the screen, in place of begin(); then, after the display, its pictures, with
+    // the next frame's spline index for the first.
     void drawCourseIntro(int splineIndex, bool reverse);
+    void finishCourseIntro(int nextSplineIndex, bool reverse);
 
     enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kHudPages };
     // `in`: what of the page may show, so that the picture next to it does not.
@@ -152,8 +155,15 @@ private:
     unsigned introMesh_ = 0, introBlit_ = 0, introVbo_ = 0;
     unsigned introFbo_[2] = {}, introTex_[2] = {}, introDepth_ = 0;
     int uIntroScale_ = -1, uIntroBlitAlpha_ = -1;
-    int introW_ = 0, introH_ = 0, introFrames_ = 0;
+    int introW_ = 0, introH_ = 0;
+    bool introReady_ = false, introPrepared_ = false, introPending_ = false;
+    enum IntroPart { kFillB, kFillA, kScreen, kBuildings, kRoad, kMarkers, kEnd };
+    size_t introAt_[kEnd + 1] = {};
     void ensureIntroFbo();
+    void uploadIntro();
+    void bindIntro();
+    void drawIntro(IntroPart from, IntroPart to, bool depth);
+    void blitIntro(int picture, float alpha);
     unsigned sky_ = 0, scenery_[3] = {};
     struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow; } car_{};
     Vec3 haze_;         // colour
