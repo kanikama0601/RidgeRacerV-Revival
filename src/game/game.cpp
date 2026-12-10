@@ -64,7 +64,13 @@ constexpr int kRivalTables[3] = {62, 104, 146};
 constexpr uint32_t kDuelCourses = 0x304330;
 constexpr int kDuels = 5;
 constexpr uint32_t kDefaultName = 0x32d098;  // the team's name when none was entered
-constexpr uint32_t kLoadComplete = 0x32e6a8, kNoSaveData = 0x32e618, kDataError = 0x32e590, kSaveFailed = 0x32e1f0;
+constexpr uint32_t kLoadComplete = 0x32e6a8, kSaveComplete = 0x32e4b0, kDataError = 0x32e590, kSaveFailed = 0x32e1f0;
+// The memory card's messages (part 13 of bundle 526, as F_2ad418 and F_2af120 take them):
+// checking; no data in this file; choose a file to save; save here?; save over it?; saving;
+// saved; not saved; choose a file to load; loaded; not loaded.
+constexpr int kCardChecking = 44, kCardEmpty = 22, kCardPickSave = 23, kCardAskSave = 24, kCardAskOver = 25, kCardSaving = 26,
+              kCardSaved = 27, kCardSaveFailed = 28, kCardPickLoad = 34, kCardLoaded = 35, kCardLoadFailed = 36;
+constexpr int kSaveGameDataMessage = 13;  // of the menus' own part: "Save game data?"
 
 // Where the headlights flare, in 1/16 m on the car's axes (and mirrored), and how much
 // nearer something must be to hide them.
@@ -96,8 +102,7 @@ std::string clock(float t) {
 
 bool Game::open(const std::string& path, const std::string& savePath) {
     if (!disc_.open(path)) { error_ = disc_.error(); return false; }
-    saveFile_ = SaveFile(savePath);
-    savedRead_ = saveFile_.load(saved_);
+    savePath_ = savePath;
     audio_.music.open(path);
     audio_.voices.setLevel(kEffects);
     audio_.voices.setSteadyLevel(kEffects);
@@ -107,13 +112,22 @@ bool Game::open(const std::string& path, const std::string& savePath) {
     name_ = disc_.text(kDefaultName);
     // Without its pictures the course and car are chosen straight away, as before.
     screen_ = menus_.load(disc_) ? kTop : kSetup;
-    // The options hold from the start; the last course and car come back by [Continue].
-    if (savedRead_) {
-        song_ = saved_.song >= 0 && saved_.song <= kSongCount + 1 ? saved_.song : 0;
-        manual_ = saved_.manual;
-        cam_ = saved_.camera & 1;
+    // The file written last comes back at the start: its options hold, and [Continue] goes on
+    // with its team, course and car.
+    long long newest = -1;
+    for (int k = 0; k < kSaveSlots; ++k) {
+        SaveData s;
+        const SaveFile f = saveSlot(k);
+        if (f.stamp() > newest && f.load(s)) {
+            newest = f.stamp();
+            lastSlot_ = k;
+            useSave(s);
+            teamReady_ = true;
+        }
     }
-    return select(0, 0);
+    if (!select(0, 0)) return false;
+    toMenu();  // the menu tune
+    return true;
 }
 
 bool Game::restore() {
@@ -171,7 +185,7 @@ bool Game::select(int course, int car, int variant, int time) {
         display_.loadMeter(disc_, car);
         carId_ = car;
     }
-    toMenu();
+    toMenu(false);
     return true;
 }
 
@@ -184,7 +198,7 @@ void Game::applySave() {
             }
 }
 
-bool Game::keep() {
+void Game::keep() {
     // Only what beats the disc's records is kept as a record.
     if (recordsRead_) {
         const HudArt& a = display_.art();
@@ -201,10 +215,35 @@ bool Game::keep() {
     saved_.song = song_;
     saved_.camera = cam_;
     saved_.manual = manual_;
-    if (!saveFile_.enabled()) return true;
-    if (!saveFile_.save(saved_)) return false;
+    saved_.difficulty = difficulty_;
+}
+
+// FILE 1 is the path given, FILE 2 and 3 have their number before its ending.
+SaveFile Game::saveSlot(int k) const {
+    if (savePath_.empty() || k == 0) return SaveFile(savePath_);
+    std::string p = savePath_;
+    const size_t dot = p.find_last_of('.'), slash = p.find_last_of("/\\");
+    const size_t at = dot != std::string::npos && (slash == std::string::npos || dot > slash) ? dot : p.size();
+    p.insert(at, std::to_string(k + 1));
+    return SaveFile(p);
+}
+
+void Game::useSave(const SaveData& s) {
+    saved_ = s;
     savedRead_ = true;
-    return true;
+    song_ = saved_.song >= 0 && saved_.song <= kSongCount + 1 ? saved_.song : 0;
+    v_.engine.manual = manual_ = saved_.manual;
+    cam_ = saved_.camera & 1;
+    difficulty_ = std::clamp(int(saved_.difficulty), 0, 2);
+    discRecords();
+    if (recordsRead_) applySave();
+}
+
+void Game::discRecords() {
+    if (!recordsRead_) return;
+    const HudArt& a = display_.art();
+    std::copy(&a.record[0][0], &a.record[0][0] + 21, &records_[0][0]);
+    std::copy(&a.sector[0][0][0], &a.sector[0][0][0] + 63, &fastest_[0][0][0]);
 }
 
 void Game::resetRace() {
@@ -384,10 +423,11 @@ void Game::clockSectors() {
     ++sectorAt_;
 }
 
-void Game::toMenu() {
+void Game::toMenu(bool music) {
     state_ = Menu;
     menus_.resetPanel();
     resetRace();
+    if (!music) return;
     audio_.music.setFade(1);
     if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
 }
@@ -586,7 +626,7 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); }
+    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); difficultyFrame(); saveAskFrame(); saveFilesFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -658,7 +698,7 @@ void Game::step(const Controls& given) {
                 int& t = saved_.total[recordClass()][courseId_];
                 if (t < 0 || ms < t) t = ms;
                 ++saved_.races;
-                saveFailed_ = !keep();
+                keep();
             }
         }
     }
@@ -1053,8 +1093,9 @@ void Game::gpFrame() {
         // notice of one shut has been shown 120 frames.
         v.view = 2;
         v.guide = gpClass_ == 1 ? 2 : 12;
-        if (gpClass_ == 0) gpInfo_ = 6;
-        else if (gpClass_ == 1) { if (gpTimer_++ == 0) gpInfo_ = 11 * gpSeries_ + 13; }
+        // Each GP's message is the difficulty's (F_262508: 0x1e2b9bd + 6, 11 * series + it + 13).
+        if (gpClass_ == 0) gpInfo_ = 6 + difficulty_;
+        else if (gpClass_ == 1) { if (gpTimer_++ == 0) gpInfo_ = 11 * gpSeries_ + difficulty_ + 13; }
         else gpInfo_ = 50;
         if (gpState_ == 3 || (gpCount_ >= 181 && accept)) {
             if (gpClass_ == 1 && locked(gpSeries_)) {
@@ -1111,6 +1152,7 @@ void Game::gpFrame() {
     v.dir = gpDir_;
     for (int k = 0; k < 4; ++k) v.locked[k] = locked(k);
     v.gp = gp_;
+    v.difficulty = difficulty_;
     v.frame = menuFrame_;
     v.info = gpInfo_;
 }
@@ -1483,19 +1525,19 @@ void Game::carSelectFrame() {
             if (mode_ == kGrandPrix) {
                 if (!select(gpRace_[gp_][0].course, chosen, variant_, gpRace_[gp_][0].time)) { toMenu(); notice(kDataError, kSetup); return; }
                 v_.engine.manual = manual_;
-                if (!keep()) saveFailed_ = true;
+                keep();
                 gpAt_ = 0;
                 gpLaps_ = gpLapTable_[gp_];
                 if (!loadRace(false)) { toMenu(); notice(kDataError, kSetup); return; }
                 toCourseIntro();
             } else if (mode_ == kDuel || mode_ == kTrial || mode_ == kPacMan) {
                 if (!startRivalRace(pendingCourse_, chosen, pendingTime_)) { toMenu(); notice(kDataError, kSetup); return; }
-                if (!keep()) saveFailed_ = true;
+                keep();
                 toCourseIntro();
             } else {
                 if (!select(pendingCourse_, chosen, variant_, mode_ == kFreeRun ? pendingTime_ : -1)) { toMenu(); notice(kDataError, kSetup); return; }
                 v_.engine.manual = manual_;
-                if (!keep()) saveFailed_ = true;
+                keep();
                 entries_.clear();
                 rivals_.clear();
                 toCourseIntro();
@@ -1641,21 +1683,6 @@ void Game::notice(uint32_t words, Screen after) {
     toScreen(kMessage);
 }
 
-// [Load]: the save file again, in place of what is held now.
-void Game::loadSave() {
-    SaveData s;
-    if (!saveFile_.present()) { notice(kNoSaveData, kTop); return; }
-    if (!saveFile_.load(s)) { notice(kDataError, kTop); return; }
-    saved_ = s;
-    savedRead_ = true;
-    song_ = saved_.song >= 0 && saved_.song <= kSongCount + 1 ? saved_.song : 0;
-    v_.engine.manual = manual_ = saved_.manual;
-    cam_ = saved_.camera & 1;
-    applySave();
-    restore();
-    notice(kLoadComplete, kTop);
-}
-
 void Game::menu(const Input& in) {
     auto move = [&](int& at, int count) {
         const int to = (at + (in.down ? 1 : 0) + (in.up ? count - 1 : 0)) % count;
@@ -1666,12 +1693,12 @@ void Game::menu(const Input& in) {
     case kTop: {
         move(topChoice_, Menus::kTopItems);
         if (!ok) break;
-        const bool on[Menus::kTopItems] = {true, savedRead_, false, saveFile_.enabled(), true};
+        const bool on[Menus::kTopItems] = {true, teamReady_, false, !savePath_.empty(), true};
         if (!on[topChoice_]) { beep(kNotice); break; }
         beep(kChoose);
-        if (topChoice_ == Menus::kNewEntry) { select(0, 0, 0); menus_.resetPanel(); toModes(kModes); }
+        if (topChoice_ == Menus::kNewEntry) { menus_.resetPanel(); toDifficulty(); }
         else if (topChoice_ == Menus::kContinue) { restore(); menus_.resetPanel(); toModes(kModes); }
-        else if (topChoice_ == Menus::kLoad) loadSave();
+        else if (topChoice_ == Menus::kLoad) { menus_.resetPanel(); toSaveFiles(true, kTop, kTop); }
         else { optionChoice_ = 0; optionsFrom_ = kTop; toScreen(kOptions); }
         break;
     }
@@ -1684,11 +1711,13 @@ void Game::menu(const Input& in) {
             modeCounter_ = 0;
             beep(kMove);
         }
-        if (ok && modeChoice_ != kRace && modeChoice_ != kOption && modeChoice_ != kFactoryExit) beep(kNotice);  // DESIGN, GARAGE, RECORD and SAVE are not here yet
+        if (ok && (modeChoice_ == kDesign || modeChoice_ == kGarage || modeChoice_ == kRecord || (modeChoice_ == kSave && savePath_.empty())))
+            beep(kNotice);  // DESIGN, GARAGE and RECORD are not here yet
         else if (ok) {
             beep(kChoose);
             if (modeChoice_ == kRace) toModes(kRaceModes);
             else if (modeChoice_ == kOption) { optionChoice_ = 0; optionsFrom_ = kModes; toScreen(kOptions); }
+            else if (modeChoice_ == kSave) toSaveFiles(false, kModes, kModes);
             else toScreen(kTop);
         } else if (in.back) {
             beep(kBack);
@@ -1725,7 +1754,7 @@ void Game::menu(const Input& in) {
             // Back to SELECT GAME MODE as the original comes back to it: from its start.
             if (optionsFrom_ == kModes) toModes(kModes);
             else toScreen(kTop);
-            if (!keep()) notice(kSaveFailed, screen_);
+            keep();
         } else if (by && optionChoice_ == kGearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
         else if (by && optionChoice_ == kMusic) { song_ = (song_ + by + kSongCount + 2) % (kSongCount + 2); beep(kMove); }
         else if (by && optionChoice_ == kView) { cam_ ^= 1; beep(kMove); }
@@ -1742,8 +1771,11 @@ void Game::menu(const Input& in) {
     case kDuelSelect:
     case kCarSelect:
     case kCourseIntro:
+    case kDifficulty:
+    case kSaveAsk:
+    case kSaveFiles:
         // Taken by its frame.
-        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_}) {
+        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_, &nkKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
             k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
             k->next |= in.next;
@@ -1815,6 +1847,40 @@ void Game::menuHud() {
         // The original's option screen was not followed; these are this game's own.
         const std::vector<Menus::Item> items = {{"TRANSMISSION", manual_ ? "MT" : "AT"}, {"MUSIC", songName()}, {"VIEW", cam_ ? "DRIVER" : "BEHIND"}, {disc_.text(kExitWord), ""}};
         menus_.list(disc_.text(kOptionWord), items, optionChoice_, optionChoice_ == kOptionExit ? disc_.text(kBackNote) : std::string());
+        break;
+    }
+    case kDifficulty: {
+        Menus::Difficulty v;
+        v.count = dfAnim_;
+        v.at = dfAt_;
+        v.was = dfWas_;
+        v.frame = menuFrame_;
+        v.fade = dfFade_;
+        v.info = dfInfo_;
+        menus_.difficulty(v);
+        break;
+    }
+    case kSaveAsk: {
+        Menus::SaveAsk v;
+        v.yes = saYes_;
+        v.frame = menuFrame_;
+        v.fade = saFade_;
+        v.info = kSaveGameDataMessage;
+        menus_.saveAsk(v);
+        break;
+    }
+    case kSaveFiles: {
+        Menus::SaveFiles v;
+        v.load = sfLoad_;
+        v.at = sfAt_;
+        v.count = sfCount_;
+        v.fade = sfFade_;
+        v.busy = sfState_ >= 3;
+        v.ask = sfAsk_;
+        if (sfState_ >= 4 && sfOk_) v.banner = disc_.text(sfLoad_ ? kLoadComplete : kSaveComplete);
+        v.info = sfInfo_;
+        for (int k = 0; k < kSaveSlots; ++k) v.files[k] = slots_[k];
+        menus_.saveFiles(v);
         break;
     }
     case kMessage:
@@ -2365,7 +2431,7 @@ void Game::hud() {
 }
 
 int Game::introLogoIndex() const {
-    if (mode_ == kGrandPrix) return gp_ < 5 ? gp_ : 15;
+    if (mode_ == kGrandPrix) return 5 * difficulty_ + gp_;  // F_27d6ac: 0x1e2b9bd * 5 + 0x1e2b98a
     // F_27d6ac by mode: a duel's 16, a time attack's 17, a 99 Trial's 19, a free run's 20,
     // Pac-Man's 21.
     if (mode_ == kTimeAttack) return 17;
@@ -2474,6 +2540,215 @@ void Game::courseIntroFrame() {
             audio_.music.setFade(1.f);
             startDrive();
         }
+    }
+}
+
+// ---- NEW ENTRY and the save files ----
+
+// SELECT DIFFICULTY, as F_285390 runs it before F_2837c8 draws it: the black lifts by 4 a
+// frame while "Select difficulty." is said; from the 90th frame the choice's own message;
+// from the 61st, up and down move the choice once it has slid in (18 frames). Taken, the
+// difficulty is 2 less the choice (0x1e2b9bd).
+void Game::toDifficulty() {
+    toScreen(kDifficulty);
+    dfState_ = 0;
+    dfCount_ = 0;
+    dfAnim_ = 18;
+    dfAt_ = dfWas_ = 1;
+    dfIn_ = dfFade_ = 0x80;
+    dfOut_ = 0;
+    dfInfo_ = 5;
+    nkKeys_ = {};
+}
+
+void Game::difficultyFrame() {
+    if (screen_ != kDifficulty) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    ++menuFrame_;
+    if (dfAnim_ < 0x7fff) ++dfAnim_;
+    if (++dfCount_ == 90) dfInfo_ = 8 - dfAt_;
+    dfFade_ = 0;
+    if (dfState_ == 0) {
+        dfInfo_ = 5;
+        dfIn_ -= 4;
+        dfFade_ = dfIn_;
+        if (dfIn_ <= 0) dfState_ = 1;
+    } else if (dfState_ == 1) {
+        if (dfCount_ >= 61 && dfAnim_ >= 18 && (in.up || in.down)) {
+            dfWas_ = dfAt_;
+            dfAt_ = (dfAt_ + (in.down ? 1 : 2)) % 3;
+            dfAnim_ = 0;
+            dfInfo_ = 8 - dfAt_;
+            beep(kMove);
+        } else if (in.accept || in.start) {
+            beep(kChoose);
+            dfState_ = 2;
+        } else if (in.back) {
+            beep(kBack);
+            dfState_ = 3;
+        }
+    } else {
+        dfOut_ += 4;
+        dfFade_ = dfOut_;
+        if (dfOut_ >= 0x80) {
+            if (dfState_ == 3) { toScreen(kTop); return; }
+            // A new team: the disc's records, the first course and car, this difficulty.
+            difficulty_ = 2 - dfAt_;
+            saved_ = SaveData();
+            discRecords();
+            select(0, 0, 0);
+            keep();
+            toSaveAsk();
+        }
+    }
+}
+
+// SAVE GAME DATA?: YES goes on to SELECT SAVE FILE, NO into the factory without saving.
+void Game::toSaveAsk() {
+    toScreen(kSaveAsk);
+    saState_ = 0;
+    saIn_ = saFade_ = 0x80;
+    saOut_ = 0;
+    saYes_ = true;
+    nkKeys_ = {};
+}
+
+void Game::saveAskFrame() {
+    if (screen_ != kSaveAsk) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    ++menuFrame_;
+    saFade_ = 0;
+    if (saState_ == 0) {
+        saIn_ -= 4;
+        saFade_ = saIn_;
+        if (saIn_ <= 0) saState_ = 1;
+    } else if (saState_ == 1) {
+        if (in.left || in.right) { saYes_ = !saYes_; beep(kMove); }
+        else if (in.accept || in.start) { beep(kChoose); saState_ = saYes_ ? 2 : 3; }
+        else if (in.back) { beep(kBack); saState_ = 4; }
+    } else {
+        saOut_ += 4;
+        saFade_ = saOut_;
+        if (saOut_ >= 0x80) {
+            if (saState_ == 2) toSaveFiles(false, kSaveAsk, kModes);
+            else if (saState_ == 3) { teamReady_ = true; leaveTo(kModes); }
+            else toDifficulty();
+        }
+    }
+}
+
+void Game::readSlots() {
+    for (int k = 0; k < kSaveSlots; ++k) {
+        SaveData s;
+        Menus::SaveFiles::File& f = slots_[k];
+        f = {};
+        f.used = saveSlot(k).load(s);
+        if (!f.used) continue;
+        f.team = name_;
+        f.difficulty = s.difficulty;
+    }
+}
+
+void Game::leaveTo(Screen s) {
+    if (s == kModes) toModes(kModes);
+    else if (s == kSaveAsk) toSaveAsk();
+    else toScreen(s);
+}
+
+// SELECT SAVE FILE / SELECT LOAD FILE: up and down choose of the three, once the choice has
+// slid 18 frames; a file to be saved over is asked about first.
+void Game::toSaveFiles(bool load, Screen back, Screen done) {
+    toScreen(kSaveFiles);
+    sfLoad_ = load;
+    sfBack_ = back;
+    sfDone_ = done;
+    sfState_ = 0;
+    sfAt_ = lastSlot_;
+    sfCount_ = 18;
+    sfIn_ = sfFade_ = 0x80;
+    sfOut_ = sfTimer_ = 0;
+    sfAsk_ = -1;
+    sfOk_ = false;
+    sfInfo_ = kCardChecking;
+    readSlots();
+    nkKeys_ = {};
+}
+
+void Game::saveFilesFrame() {
+    if (screen_ != kSaveFiles) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    const bool ok = in.accept || in.start;
+    if (sfCount_ < 0x7fff) ++sfCount_;
+    sfFade_ = 0;
+    switch (sfState_) {
+    case 0:
+        sfIn_ -= 4;
+        sfFade_ = sfIn_;
+        if (sfIn_ <= 0) { sfState_ = 1; sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave; }
+        break;
+    case 1:
+        if (sfCount_ >= 18 && (in.up || in.down)) {
+            sfAt_ = (sfAt_ + (in.down ? 1 : kSaveSlots - 1)) % kSaveSlots;
+            sfCount_ = 0;
+            sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave;
+            beep(kMove);
+        } else if (ok && sfLoad_ && !slots_[sfAt_].used) {
+            beep(kNotice);
+            sfInfo_ = kCardEmpty;
+        } else if (ok) {
+            beep(kChoose);
+            if (sfLoad_) { sfState_ = 3; sfTimer_ = 0; sfInfo_ = kCardChecking; }
+            else { sfState_ = 2; sfAsk_ = 0; sfInfo_ = slots_[sfAt_].used ? kCardAskOver : kCardAskSave; }
+        } else if (in.back) {
+            beep(kBack);
+            sfState_ = 5;
+        }
+        break;
+    case 2:
+        if (in.left || in.right) { sfAsk_ ^= 1; beep(kMove); }
+        else if (ok && sfAsk_ == 0) { beep(kChoose); sfAsk_ = -1; sfState_ = 3; sfTimer_ = 0; sfInfo_ = kCardSaving; }
+        else if (ok || in.back) { beep(kBack); sfAsk_ = -1; sfState_ = 1; sfInfo_ = kCardPickSave; }
+        break;
+    case 3:
+        // Written (or read) after a second, as the original's card takes its time.
+        if (++sfTimer_ < 60) break;
+        if (sfLoad_) {
+            SaveData s;
+            sfOk_ = saveSlot(sfAt_).load(s);
+            if (sfOk_) {
+                useSave(s);
+                restore();
+                teamReady_ = true;
+                lastSlot_ = sfAt_;
+            }
+            sfInfo_ = sfOk_ ? kCardLoaded : kCardLoadFailed;
+        } else {
+            keep();
+            sfOk_ = saveSlot(sfAt_).save(saved_);
+            if (sfOk_) {
+                savedRead_ = teamReady_ = true;
+                lastSlot_ = sfAt_;
+            }
+            readSlots();
+            sfInfo_ = sfOk_ ? kCardSaved : kCardSaveFailed;
+        }
+        sfState_ = 4;
+        break;
+    case 4:
+        if (ok || in.back) {
+            beep(kChoose);
+            if (sfOk_) sfState_ = 6;
+            else { sfState_ = 1; sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave; }
+        }
+        break;
+    default:
+        sfOut_ += 4;
+        sfFade_ = sfOut_;
+        if (sfOut_ >= 0x80) leaveTo(sfState_ == 6 ? sfDone_ : sfBack_);
+        break;
     }
 }
 

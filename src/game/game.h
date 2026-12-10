@@ -62,7 +62,8 @@ private:
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect };
+    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
+                  kDifficulty, kSaveAsk, kSaveFiles };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
@@ -97,7 +98,6 @@ private:
     int showroomCarSlot(int item);
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
-    void loadSave();
     std::string songName() const;
     int laps() const { return mode_ == kFreeRun || mode_ == kTrial ? 99 : mode_ == kGrandPrix ? gpLaps_ : kRaceLaps; }
     // Races with rivals: the original's modes 0 (Grand Prix) and 4 (99 Trial) show the gaps
@@ -108,7 +108,8 @@ private:
     void resetRace();
     void startReplay();
     void startDrive();
-    void toMenu();
+    // music: switch to the menu tune. Loading a race keeps what plays (the car select's tune runs on into the course intro).
+    void toMenu(bool music = true);
     void playSong();
     enum Beep { kMove = 0, kBack = 1, kChoose = 2, kNotice = 6, kExtend = 7, kWhoosh = 8, kRound = 9, kPage = 10, kOpen = 11 };  // of the menus' bank
     void beep(Beep b, int volume = 65535, int pan = 64) { audio_.voices.play(beeps_, b, Mixer::kPlain, volume, pan, true); }
@@ -122,7 +123,20 @@ private:
     void raceHud();
     void clockSectors();
     int sectorEnd(int k) const;  // from the start line, cm: k = 0, 1
-    bool keep();          // the records and choices, to the save file
+    void keep();          // the records and choices, into what a save writes (nothing is saved unasked)
+    // The three save files, FILE 1 the one this game wrote before there were three.
+    static constexpr int kSaveSlots = 3;
+    SaveFile saveSlot(int k) const;
+    void useSave(const SaveData& s);  // as loaded: the options, the difficulty, the records
+    void discRecords();               // the records back to the disc's
+    void toDifficulty();
+    void difficultyFrame();
+    void toSaveAsk();
+    void saveAskFrame();
+    void toSaveFiles(bool load, Screen back, Screen done);
+    void saveFilesFrame();
+    void readSlots();
+    void leaveTo(Screen s);
     bool restore();       // the saved course and car
     void applySave();     // over the disc's records
     int carGrade() const { return carId_ < 18 ? carId_ % 3 : 2; }
@@ -160,6 +174,9 @@ private:
     int gpLapTable_[kGps] = {};
     bool gpRead_ = false;
     int gp_ = 0, gpAt_ = 0, gpLaps_ = 3;
+    // The career's difficulty (the original's 0x1e2b9bd): 0 EASY, 1 NORMAL, 2 HARD, chosen at
+    // NEW ENTRY and kept in its save. It names the GPs and picks their logos and messages.
+    int difficulty_ = 0;
     int place_ = 0, finishPlace_ = 0, gridFrame_ = 0;
     enum GpResult { kGpRacing, kGpNext, kGpOut, kGpWon } gpResult_ = kGpRacing;
     std::vector<Rival> rivals_;
@@ -265,7 +282,23 @@ private:
     bool saveFailed_ = false;  // after a race: said when back in the menus
     int records_[3][7] = {}, fastest_[3][7][3] = {};  // since the game was started
     bool recordsRead_ = false;
-    SaveFile saveFile_;
+    std::string savePath_;  // FILE 1's; empty: nothing is kept between plays
+    bool teamReady_ = false;  // a team entered or loaded: CONTINUE can be taken
+    int lastSlot_ = 0;
+    // NEW ENTRY's SELECT DIFFICULTY, as F_285390 keeps it (0x1e2f040): 0 coming in, 1 choosing,
+    // 2 taken, 3 left; frames on it (+1c); since the choice moved (+20); the choice and the
+    // one before (0 HARD, 1 NORMAL, 2 EASY); the black; the information's message (+3c).
+    int dfState_ = 0, dfCount_ = 0, dfAnim_ = 18, dfAt_ = 1, dfWas_ = 1, dfIn_ = 0x80, dfOut_ = 0, dfFade_ = 0, dfInfo_ = 5;
+    // SAVE GAME DATA?: 0 coming in, 1 choosing, 2 YES, 3 NO, 4 back.
+    int saState_ = 0, saIn_ = 0x80, saOut_ = 0, saFade_ = 0;
+    bool saYes_ = true;
+    // SELECT SAVE / LOAD FILE: 0 coming in, 1 choosing, 2 asked to save over it, 3 saving or
+    // loading, 4 done, 5 going back, 6 going on.
+    int sfState_ = 0, sfAt_ = 0, sfCount_ = 18, sfIn_ = 0x80, sfOut_ = 0, sfFade_ = 0, sfTimer_ = 0, sfInfo_ = 0, sfAsk_ = -1;
+    bool sfLoad_ = false, sfOk_ = false;
+    Screen sfBack_ = kTop, sfDone_ = kTop;
+    Menus::SaveFiles::File slots_[kSaveSlots];
+    Input nkKeys_;  // pressed since the last frame, for the three screens above
     SaveData saved_;
     bool savedRead_ = false;
     int lapMs_[3] = {-1, -1, -1}, sectorMs_[3] = {}, sectorAt_ = 0, sectorFrom_ = 0;
