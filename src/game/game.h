@@ -63,7 +63,7 @@ private:
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
     enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
-                  kDifficulty, kSaveAsk, kSaveFiles };
+                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
@@ -129,8 +129,13 @@ private:
     SaveFile saveSlot(int k) const;
     void useSave(const SaveData& s);  // as loaded: the options, the difficulty, the records
     void discRecords();               // the records back to the disc's
-    void toDifficulty();
+    void toDifficulty(int at = 1);
     void difficultyFrame();
+    void toEntry(int state);
+    void entryFrame();
+    int nameKeys(const Input& in);
+    void toWelcome();
+    void welcomeFrame();
     void toSaveAsk();
     void saveAskFrame();
     void toSaveFiles(bool load, Screen back, Screen done);
@@ -289,11 +294,24 @@ private:
     // 2 taken, 3 left; frames on it (+1c); since the choice moved (+20); the choice and the
     // one before (0 HARD, 1 NORMAL, 2 EASY); the black; the information's message (+3c).
     int dfState_ = 0, dfCount_ = 0, dfAnim_ = 18, dfAt_ = 1, dfWas_ = 1, dfIn_ = 0x80, dfOut_ = 0, dfFade_ = 0, dfInfo_ = 5;
-    // SAVE GAME DATA?: 0 coming in, 1 choosing, 2 YES, 3 NO, 4 back.
+    // NEW ENTRY's screen 19 (F_285548): the view with its step, the names' letters typed so far
+    // (0x1e2f060), the black coming in or going out, and the names as they were before.
+    Menus::Entry en_;
+    int enLen_ = 0, enIn_ = 0, enOut_ = 0, enFade_ = 0, enNext_ = 0;
+    std::string driver_;  // the driver's name, as the team's is name_
+    int teamPaint_ = 0;   // TYPE A to D (0x1e2ba2a)
+    bool teamEntered_ = false;  // name_ was entered, not the original's own
+    std::string enTeamWas_, enDriverWas_;
+    // The WELCOME after NEW ENTRY (screen 20, state 10; F_24dd80): frames on it, the black.
+    int wcFrame_ = 0, wcOut_ = 0;
+    bool wcLeaving_ = false;
+    // SAVE DATA?: 0 coming in, 1 choosing, 2 OK, 3 NO.
     int saState_ = 0, saIn_ = 0x80, saOut_ = 0, saFade_ = 0;
     bool saYes_ = true;
     // SELECT SAVE / LOAD FILE: 0 coming in, 1 choosing, 2 asked to save over it, 3 saving or
     // loading, 4 done, 5 going back, 6 going on.
+    // 7 asked to make room on the card for this game, 8 making it.
+    int sfPrompt_ = 0;
     int sfState_ = 0, sfAt_ = 0, sfCount_ = 18, sfIn_ = 0x80, sfOut_ = 0, sfFade_ = 0, sfTimer_ = 0, sfInfo_ = 0, sfAsk_ = -1;
     bool sfLoad_ = false, sfOk_ = false;
     Screen sfBack_ = kTop, sfDone_ = kTop;

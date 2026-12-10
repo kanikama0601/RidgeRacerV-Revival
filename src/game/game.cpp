@@ -64,6 +64,16 @@ constexpr int kRivalTables[3] = {62, 104, 146};
 constexpr uint32_t kDuelCourses = 0x304330;
 constexpr int kDuels = 5;
 constexpr uint32_t kDefaultName = 0x32d098;  // the team's name when none was entered
+constexpr uint32_t kDefaultDriver = 0x32d0a8;  // and its driver's
+// NEW ENTRY's letters, 14 to a row, eight rows (F_284bb0 copies them from here).
+constexpr uint32_t kNameLetters = 0x32d020;
+// Messages of part 0: the steps of screen 19 (F_285548).
+constexpr int kTeamNameMessage = 9, kDriverNameMessage = 10, kPaintMessage = 11, kConfirmMessage = 12, kWelcomeMessage = 14;
+// The card's words (F_2ac8b0, F_2acb40, F_2ad418).
+constexpr uint32_t kCreateArea = 0x32e3d8, kOnThisCard = 0x32e408, kNowCreating = 0x32e428, kDoNotTurnOff = 0x32e440,
+                   kMemoryCardLine = 0x32e3a8, kOverwrite = 0x32e4a0, kNowSaving = 0x32e200, kSaveFailedWord = 0x32e1f0,
+                   kLoadFailed = 0x32e5a0;
+constexpr int kCardCreate = 20;  // its message as the new data area is asked about
 constexpr uint32_t kLoadComplete = 0x32e6a8, kSaveComplete = 0x32e4b0, kDataError = 0x32e590, kSaveFailed = 0x32e1f0;
 // The memory card's messages (part 13 of bundle 526, as F_2ad418 and F_2af120 take them):
 // checking; no data in this file; choose a file to save; save here?; save over it?; saving;
@@ -216,6 +226,9 @@ void Game::keep() {
     saved_.camera = cam_;
     saved_.manual = manual_;
     saved_.difficulty = difficulty_;
+    std::snprintf(saved_.team, sizeof saved_.team, "%s", teamEntered_ ? name_.c_str() : "");
+    std::snprintf(saved_.driver, sizeof saved_.driver, "%s", driver_.c_str());
+    saved_.paint = teamPaint_;
 }
 
 // FILE 1 is the path given, FILE 2 and 3 have their number before its ending.
@@ -235,6 +248,11 @@ void Game::useSave(const SaveData& s) {
     v_.engine.manual = manual_ = saved_.manual;
     cam_ = saved_.camera & 1;
     difficulty_ = std::clamp(int(saved_.difficulty), 0, 2);
+    // A file from before the names keeps the original's own.
+    teamEntered_ = saved_.team[0] != 0;
+    name_ = teamEntered_ ? std::string(saved_.team) : disc_.text(kDefaultName);
+    driver_ = saved_.driver;
+    teamPaint_ = std::clamp(int(saved_.paint), 0, 3);
     discRecords();
     if (recordsRead_) applySave();
 }
@@ -626,7 +644,7 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); difficultyFrame(); saveAskFrame(); saveFilesFrame(); }
+    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); saveAskFrame(); saveFilesFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -1774,6 +1792,8 @@ void Game::menu(const Input& in) {
     case kDifficulty:
     case kSaveAsk:
     case kSaveFiles:
+    case kEntry:
+    case kWelcome:
         // Taken by its frame.
         for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_, &nkKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
@@ -1860,6 +1880,16 @@ void Game::menuHud() {
         menus_.difficulty(v);
         break;
     }
+    case kEntry: {
+        Menus::Entry v = en_;
+        v.frame = menuFrame_;
+        v.fade = enFade_;
+        menus_.entry(v);
+        break;
+    }
+    case kWelcome:
+        menus_.welcome(wcFrame_, menuFrame_, wcOut_);
+        break;
     case kSaveAsk: {
         Menus::SaveAsk v;
         v.yes = saYes_;
@@ -1875,9 +1905,17 @@ void Game::menuHud() {
         v.at = sfAt_;
         v.count = sfCount_;
         v.fade = sfFade_;
-        v.busy = sfState_ >= 3;
+        v.busy = sfState_ >= 3 && sfState_ <= 4;
         v.ask = sfAsk_;
-        if (sfState_ >= 4 && sfOk_) v.banner = disc_.text(sfLoad_ ? kLoadComplete : kSaveComplete);
+        v.promptCount = sfPrompt_;
+        const std::string spin(1, "|\\-/"[sfTimer_ / 4 % 4]);
+        auto spun = [&](uint32_t a) { std::string t = disc_.text(a); const size_t at = t.find("%c"); if (at != std::string::npos) t.replace(at, 2, spin); return t; };
+        if (sfState_ == 7) v.prompt = {{disc_.text(kCreateArea), -1, 89}, {disc_.text(kOnThisCard), -1, 109}};
+        else if (sfState_ == 8) v.prompt = {{spun(kNowCreating), 200, 69}, {disc_.text(kDoNotTurnOff), -1, 89}, {disc_.text(kMemoryCardLine), -1, 109}};
+        else if (sfState_ == 2 && slots_[sfAt_].used) v.prompt = {{disc_.text(kOverwrite), -1, 109}};
+        else if (sfState_ == 3 && !sfLoad_) v.prompt = {{spun(kNowSaving), 200, 109}};
+        else if (sfState_ >= 4 && sfState_ != 5 && sfState_ <= 6)
+            v.prompt = {{disc_.text(sfOk_ ? (sfLoad_ ? kLoadComplete : kSaveComplete) : (sfLoad_ ? kLoadFailed : kSaveFailedWord)), -1, 109}};
         v.info = sfInfo_;
         for (int k = 0; k < kSaveSlots; ++k) v.files[k] = slots_[k];
         menus_.saveFiles(v);
@@ -2549,12 +2587,12 @@ void Game::courseIntroFrame() {
 // frame while "Select difficulty." is said; from the 90th frame the choice's own message;
 // from the 61st, up and down move the choice once it has slid in (18 frames). Taken, the
 // difficulty is 2 less the choice (0x1e2b9bd).
-void Game::toDifficulty() {
+void Game::toDifficulty(int at) {
     toScreen(kDifficulty);
     dfState_ = 0;
     dfCount_ = 0;
     dfAnim_ = 18;
-    dfAt_ = dfWas_ = 1;
+    dfAt_ = dfWas_ = at;
     dfIn_ = dfFade_ = 0x80;
     dfOut_ = 0;
     dfInfo_ = 5;
@@ -2593,14 +2631,160 @@ void Game::difficultyFrame() {
         dfFade_ = dfOut_;
         if (dfOut_ >= 0x80) {
             if (dfState_ == 3) { toScreen(kTop); return; }
-            // A new team: the disc's records, the first course and car, this difficulty.
             difficulty_ = 2 - dfAt_;
+            toEntry(0);
+        }
+    }
+}
+
+// Screen 19, as F_285548 runs it. 0: the names as they were, or the original's own; then
+// TEAM NAME ENTRY (1) and DRIVER NAME ENTRY (2), each begun with no letter typed, so that the
+// first letter typed replaces the name shown; SELECT TEAM PAINT (3), left and right once the
+// paint has slid in (20 frames); START YOUR TEAM AS: (4), OK on to SAVE DATA?, NO back to the
+// team's name. The black comes in on entering and after OK or NO.
+void Game::toEntry(int state) {
+    if (state == 0) {
+        toScreen(kEntry);
+        en_ = Menus::Entry();
+        enTeamWas_ = name_;
+        enDriverWas_ = driver_;
+        en_.team = name_.empty() ? disc_.text(kDefaultName) : name_;
+        en_.driver = driver_.empty() ? disc_.text(kDefaultDriver) : driver_;
+        enIn_ = enFade_ = 0x80;
+        state = 1;
+    }
+    en_.state = state;
+    en_.column = en_.row = en_.scroll = 0;
+    en_.info = state == 1 ? kTeamNameMessage : state == 2 ? kDriverNameMessage : state == 3 ? kPaintMessage : kConfirmMessage;
+    enLen_ = 0;
+    enOut_ = 0;
+    nkKeys_ = {};
+}
+
+// F_284bb0: the grid's 14 columns and the column of BS, OK and EXIT beside its last three
+// rows; up and down past the edge scroll its eight rows four at a time. A letter is added
+// (a space only after another letter); BS, or back, takes the last off, or the whole name
+// when none was typed; START goes to OK. OK with no name, or one that begins with a space,
+// is refused. 1: taken; -1: EXIT.
+int Game::nameKeys(const Input& in) {
+    Menus::Entry& e = en_;
+    std::string& name = e.state == 1 ? e.team : e.driver;
+    const size_t most = e.state == 1 ? 16 : 8;
+    int done = 0;
+    const int last = e.row >= 1 && e.row <= 3 ? 14 : 13;
+    auto rub = [&] {
+        if (enLen_ > 0) name.resize(size_t(--enLen_));
+        else name.clear();
+    };
+    auto ok = [&] {
+        if (name.empty() || name[0] == ' ') { beep(kNotice); return 0; }
+        beep(kChoose);
+        return 1;
+    };
+    if (in.right) { beep(kMove); e.column = e.column == last ? 0 : e.column + 1; }
+    else if (in.left) { beep(kMove); e.column = e.column == 0 ? last : e.column - 1; }
+    else if (in.up) {
+        beep(kMove);
+        if (e.row == 0) {
+            if (e.scroll) --e.scroll;
+            else e.row = 3, e.scroll = 4;
+        } else {
+            if (e.column == 14 && e.row == 1) e.column = 13;
+            --e.row;
+        }
+    } else if (in.down) {
+        beep(kMove);
+        if (e.row == 3) {
+            if (e.scroll == 4) e.scroll = e.row = 0;
+            else ++e.scroll;
+        } else ++e.row;
+    } else if (in.accept && !in.start) {
+        if (e.column == 14) {
+            if (e.row == 1) { beep(kBack); rub(); }
+            else if (e.row == 2) done = ok();
+            else { beep(kBack); done = -1; }
+        } else {
+            const uint8_t* letters = disc_.table(kNameLetters);
+            const char c = letters ? char(letters[(e.scroll + e.row) * 14 + e.column]) : ' ';
+            if (c == ' ' && enLen_ == 0) beep(kNotice);
+            else {
+                beep(kChoose);
+                if (size_t(enLen_) < most) { name.resize(size_t(enLen_)); name += c; ++enLen_; }
+            }
+        }
+    } else if (in.back) {
+        beep(kBack);
+        if (e.column == 14 && e.row == 3) done = -1;
+        else rub();
+    }
+    if (in.start && !done) {
+        if (e.column == 14 && e.row == 2) done = ok();
+        else e.column = 14, e.row = 2;
+    }
+    if (done) e.column = e.row = e.scroll = 0;
+    return done;
+}
+
+void Game::entryFrame() {
+    if (screen_ != kEntry) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    ++menuFrame_;
+    Menus::Entry& e = en_;
+    enFade_ = 0;
+    if (enIn_ > 0) {
+        enIn_ -= 4;
+        enFade_ = std::max(enIn_, 0);
+        return;
+    }
+    if (enOut_ > 0) {
+        enOut_ += 4;
+        enFade_ = std::min(enOut_, 0x80);
+        if (enOut_ < 0x80) return;
+        enOut_ = 0;
+        if (e.state == 4 && e.yes) {
+            // The team: the disc's records, the first course and car, its difficulty and names.
+            name_ = e.team;
+            teamEntered_ = true;
+            driver_ = e.driver;
+            teamPaint_ = e.paint;
             saved_ = SaveData();
             discRecords();
             select(0, 0, 0);
             keep();
             toSaveAsk();
+        } else toEntry(1);
+        enIn_ = enFade_ = 0x80;
+        return;
+    }
+    if (e.state <= 2) {
+        const int r = nameKeys(in);
+        if (r == 1) {
+            if (e.state == 1) toEntry(2);
+            else { e.count = 20; e.at = e.was = 0; toEntry(3); }
+        } else if (r == -1) {
+            if (e.state == 1) { name_ = enTeamWas_; toDifficulty(2 - difficulty_); }
+            else { e.driver = enDriverWas_.empty() ? disc_.text(kDefaultDriver) : enDriverWas_; toEntry(1); }
         }
+    } else if (e.state == 3) {
+        if (e.count < 0x7fff) ++e.count;
+        if (e.count >= 20 && (in.left || in.right)) {
+            e.was = e.at;
+            e.at = (e.at + (in.right ? 1 : 3)) % 4;
+            e.count = 0;
+            beep(kMove);
+        } else if (in.accept) {
+            beep(kChoose);
+            e.paint = e.at;
+            e.yes = true;
+            toEntry(4);
+        } else if (in.back) {
+            beep(kBack);
+            toEntry(2);
+        }
+    } else {
+        if (in.left || in.right) { e.yes = !e.yes; beep(kMove); }
+        else if (in.accept) { beep(kChoose); enOut_ = 4; enFade_ = 4; }
     }
 }
 
@@ -2626,17 +2810,36 @@ void Game::saveAskFrame() {
         if (saIn_ <= 0) saState_ = 1;
     } else if (saState_ == 1) {
         if (in.left || in.right) { saYes_ = !saYes_; beep(kMove); }
-        else if (in.accept || in.start) { beep(kChoose); saState_ = saYes_ ? 2 : 3; }
-        else if (in.back) { beep(kBack); saState_ = 4; }
+        else if (in.accept) { beep(kChoose); saState_ = saYes_ ? 2 : 3; }
     } else {
         saOut_ += 4;
         saFade_ = saOut_;
         if (saOut_ >= 0x80) {
-            if (saState_ == 2) toSaveFiles(false, kSaveAsk, kModes);
-            else if (saState_ == 3) { teamReady_ = true; leaveTo(kModes); }
-            else toDifficulty();
+            if (saState_ == 2) toSaveFiles(false, kSaveAsk, kWelcome);
+            else { teamReady_ = true; toWelcome(); }
         }
     }
+}
+
+// Screen 20, state 10: WELCOME until the button, then the black and the factory.
+void Game::toWelcome() {
+    toScreen(kWelcome);
+    wcFrame_ = wcOut_ = 0;
+    wcLeaving_ = false;
+    teamReady_ = true;
+    nkKeys_ = {};
+}
+
+void Game::welcomeFrame() {
+    if (screen_ != kWelcome) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    ++menuFrame_;
+    ++wcFrame_;
+    if (!wcLeaving_ && in.accept) { beep(kMove); wcLeaving_ = true; }
+    if (!wcLeaving_) return;
+    wcOut_ += 4;
+    if (wcOut_ >= 0x80) toModes(kModes);
 }
 
 void Game::readSlots() {
@@ -2646,7 +2849,7 @@ void Game::readSlots() {
         f = {};
         f.used = saveSlot(k).load(s);
         if (!f.used) continue;
-        f.team = name_;
+        f.team = s.team[0] ? std::string(s.team) : disc_.text(kDefaultName);
         f.difficulty = s.difficulty;
     }
 }
@@ -2654,6 +2857,7 @@ void Game::readSlots() {
 void Game::leaveTo(Screen s) {
     if (s == kModes) toModes(kModes);
     else if (s == kSaveAsk) toSaveAsk();
+    else if (s == kWelcome) toWelcome();
     else toScreen(s);
 }
 
@@ -2682,12 +2886,29 @@ void Game::saveFilesFrame() {
     nkKeys_ = {};
     const bool ok = in.accept || in.start;
     if (sfCount_ < 0x7fff) ++sfCount_;
+    if (sfPrompt_ < 0x7fff && sfState_ != 3) ++sfPrompt_;
+    if (sfState_ == 8) ++sfTimer_;
     sfFade_ = 0;
     switch (sfState_) {
     case 0:
         sfIn_ -= 4;
         sfFade_ = sfIn_;
-        if (sfIn_ <= 0) { sfState_ = 1; sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave; }
+        if (sfIn_ > 0) break;
+        // Saving with none of the three files there is a card without this game's data: the
+        // original asks to make room for it first.
+        if (!sfLoad_ && !slots_[0].used && !slots_[1].used && !slots_[2].used) { sfState_ = 7; sfAsk_ = 0; sfPrompt_ = 0; sfInfo_ = kCardCreate; }
+        else { sfState_ = 1; sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave; }
+        break;
+    case 7:
+        if (in.left || in.right) { sfAsk_ ^= 1; beep(kMove); }
+        else if (ok && sfAsk_ == 0) { beep(kChoose); sfAsk_ = -1; sfState_ = 8; sfPrompt_ = sfTimer_ = 0; sfInfo_ = kCardSaving; }
+        else if (ok) { beep(kBack); sfAsk_ = -1; sfState_ = 5; }
+        break;
+    case 8:
+        if (++sfTimer_ < 90) break;
+        sfState_ = 1;
+        sfCount_ = 18;
+        sfInfo_ = kCardPickSave;
         break;
     case 1:
         if (sfCount_ >= 18 && (in.up || in.down)) {
@@ -2701,7 +2922,7 @@ void Game::saveFilesFrame() {
         } else if (ok) {
             beep(kChoose);
             if (sfLoad_) { sfState_ = 3; sfTimer_ = 0; sfInfo_ = kCardChecking; }
-            else { sfState_ = 2; sfAsk_ = 0; sfInfo_ = slots_[sfAt_].used ? kCardAskOver : kCardAskSave; }
+            else { sfState_ = 2; sfAsk_ = 0; sfPrompt_ = 0; sfInfo_ = slots_[sfAt_].used ? kCardAskOver : kCardAskSave; }
         } else if (in.back) {
             beep(kBack);
             sfState_ = 5;
@@ -2709,10 +2930,11 @@ void Game::saveFilesFrame() {
         break;
     case 2:
         if (in.left || in.right) { sfAsk_ ^= 1; beep(kMove); }
-        else if (ok && sfAsk_ == 0) { beep(kChoose); sfAsk_ = -1; sfState_ = 3; sfTimer_ = 0; sfInfo_ = kCardSaving; }
+        else if (ok && sfAsk_ == 0) { beep(kChoose); sfAsk_ = -1; sfState_ = 3; sfTimer_ = sfPrompt_ = 0; sfInfo_ = kCardSaving; }
         else if (ok || in.back) { beep(kBack); sfAsk_ = -1; sfState_ = 1; sfInfo_ = kCardPickSave; }
         break;
     case 3:
+        ++sfPrompt_;
         // Written (or read) after a second, as the original's card takes its time.
         if (++sfTimer_ < 60) break;
         if (sfLoad_) {
@@ -2736,6 +2958,7 @@ void Game::saveFilesFrame() {
             sfInfo_ = sfOk_ ? kCardSaved : kCardSaveFailed;
         }
         sfState_ = 4;
+        sfPrompt_ = 0;
         break;
     case 4:
         if (ok || in.back) {

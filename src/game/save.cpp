@@ -9,7 +9,7 @@ namespace rrv {
 namespace {
 
 constexpr char kMagic[4] = {'R', 'R', 'V', 'S'};
-constexpr uint32_t kVersion = 2;  // 1: before the difficulty, read as EASY
+constexpr uint32_t kVersion = 3;  // 1: before the difficulty, read as EASY; 2: before the names
 
 // Little endian whatever the machine.
 void put(std::vector<uint8_t>& o, uint32_t v) {
@@ -38,6 +38,20 @@ void fields(SaveData& s, uint32_t version, F&& f) {
     f(m);
     s.manual = m != 0;
     if (version >= 2) f(s.difficulty);
+    if (version < 3) return;
+    // The names four letters to a number, the first in its lowest byte.
+    auto letters = [&](char* c, int n) {
+        for (int i = 0; i < n; i += 4) {
+            int32_t v = 0;
+            for (int k = 0; k < 4; ++k) v |= int32_t(uint32_t(uint8_t(c[i + k])) << (8 * k));
+            f(v);
+            for (int k = 0; k < 4; ++k) c[i + k] = char(uint32_t(v) >> (8 * k) & 255);
+        }
+        c[n] = 0;
+    };
+    letters(s.team, 16);
+    letters(s.driver, 8);
+    f(s.paint);
 }
 
 }  // namespace

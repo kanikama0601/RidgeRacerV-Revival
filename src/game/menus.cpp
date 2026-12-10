@@ -53,9 +53,19 @@ constexpr uint32_t kSelectGp = 0x32ab40, kSelectClass = 0x32ab58, kClassNotes[2]
                    kQualifyLine = 0x32ad30;
 constexpr int kRingFile = 764;
 // NEW ENTRY (F_2836b8, F_2837c8): its heading and the line under it, SELECT DIFFICULTY, the
-// difficulties' names (8 letters each: HARD, NORMAL, EASY). SAVE GAME DATA? (F_26ad30), YES, NO.
+// difficulties' names (8 letters each: HARD, NORMAL, EASY). SAVE DATA? and its OK and NO
+// (F_285548, state 5).
 constexpr uint32_t kNewEntryWord = 0x32cf20, kNewEntryLine = 0x32cf30, kSelectDifficulty = 0x32cf70, kDifficultyNames = 0x32cf58,
-                   kSaveGameData = 0x32afc0, kYesWord = 0x332840, kNoWord = 0x332848;
+                   kSaveData = 0x32d0b8, kEntryOkWord = 0x332a98, kSaveNoWord = 0x332ab0;
+// The names' and the paint's (F_283ac8, F_283e10, F_284028, F_284588): the headings of the four
+// steps, the names' labels, the lines under the band, TYPE %c, BS and EXIT.
+constexpr uint32_t kTeamNameEntry = 0x32cf88, kDriverNameEntry = 0x32cf98, kTeamNameWord = 0x32cfb0, kDriverNameWord = 0x32cfc0,
+                   kTeamNameLine = 0x32cfd0, kSelectTeamPaint = 0x32cfe0, kDriverNameLine = 0x32cff8, kStartYourTeam = 0x32d008,
+                   kTypeWord = 0x332aa8, kBsWord = 0x332a90, kExitWord = 0x332aa0;
+// The card's YES and NO (F_2a9fc8).
+constexpr uint32_t kBigYes = 0x332e00, kBigNo = 0x332e08;
+// WELCOME's three lines (F_24dd80).
+constexpr uint32_t kWelcomeLines[3] = {0x329b40, 0x329b90, 0x329bd0};
 // SELECT SAVE FILE and SELECT LOAD FILE (F_2ad418, F_2af120); a file's words (F_2a9510): its
 // number, DATA EMPTY, the difficulties' names in lower case, then its lines.
 constexpr uint32_t kSelectSaveFile = 0x32e4c0, kSelectLoadFile = 0x32e668, kFileWord = 0x332dc0, kDataEmpty = 0x32e0a8,
@@ -1820,10 +1830,9 @@ void Menus::newEntryHeading() {
     text(6, float(320 - width(6, note) / 2), 36, note, colour(251));
 }
 
-// F_284920: the band, between two lines, lined every 4 and darkened, its tiles in four rows,
-// each row a step of their turn behind the one above. The original's tiles are its 112th to
-// 115th pictures of a page NEW ENTRY loads for itself; this game has only the menus' page, so
-// SELECT GAME MODE's tiles (116 on) stand in. Here the band reaches the sides of a wider screen.
+// F_284920: the band, between two lines, lined every 4 and darkened, its tiles (112 to 115,
+// from file 761) in four rows, each row a step of their turn behind the one above. Here the
+// band reaches the sides of a wider screen.
 void Menus::newEntryBand(int frame) {
     const float left = screenLeft(), right = screenRight(), wide = right - left;
     line(left, 106, right, 106, colour(243), colour(243));
@@ -1832,16 +1841,7 @@ void Menus::newEntryBand(int frame) {
     rect(left, 108, wide, 212, colour(129));
     static constexpr int kRows[4] = {108, 161, 214, 267};
     for (int c = int(std::floor(left / 64)); c * 64 < right; ++c)
-        for (int r = 0; r < 4; ++r) sprite(116 + ((frame + 2 * r) / 2 % 4 + 4) % 4, float(c * 64), float(kRows[r]), kGrey);
-}
-
-// YES and NO over the panel, right of its "Information.", the one chosen orange with a dot
-// before it, where the user's video shows them.
-void Menus::yesNo(bool yes, float y) {
-    const std::string y0 = word(kYesWord), n0 = word(kNoWord);
-    sprite(95, yes ? 233.f : 343.f, y - 2, colour(251));
-    text(6, 245, y, y0, colour(yes ? 248 : 251));
-    text(6, 355, y, n0, colour(yes ? 251 : 248));
+        for (int r = 0; r < 4; ++r) sprite(112 + ((frame + 2 * r) / 2 % 4 + 4) % 4, float(c * 64), float(kRows[r]), kGrey);
 }
 
 // F_2837c8, in the original's order of calls; F_2836b8 before it.
@@ -1884,23 +1884,169 @@ void Menus::difficulty(const Difficulty& d) {
 
 // SAVE GAME DATA?: on NEW ENTRY's band, its YES and NO over the panel, as the user's video
 // shows it.
+void Menus::okNo(bool yes) {
+    text(1, 252, 334, word(kEntryOkWord), colour(yes ? 248 : 251));
+    text(1, 356, 334, word(kSaveNoWord), colour(yes ? 251 : 248));
+    sprite(95, float(230 + (yes ? 0 : 106)), 334, colour(251));
+}
+
 void Menus::saveAsk(const SaveAsk& a) {
     if (!ready()) return;
     side(Centre);
     const float left = screenLeft(), right = screenRight();
     hold();
     if (a.fade > 0) rect(left, 0, right - left, 448, uint32_t(a.fade));
+    // F_285548, state 5: the heading, SAVE DATA?, OK and NO with the dot at the chosen one, the band.
     newEntryHeading();
-    const std::string q = word(kSaveGameData);
-    text(2, float(320 - width(2, q) / 2), 205, q, colour(251));
+    const std::string q = word(kSaveData);
+    text(8, float(320 - width(8, q) / 2), 202, q, colour(251));
+    okNo(a.yes);
     newEntryBand(a.frame);
     release();
-
     const MenuArt::Sprite& panel = art_.sprite(27);
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
-    yesNo(a.yes, 334);
-    guide(1);
+    guide(7);
     info(a.info);
+}
+
+// F_24dd80, in its order of calls, then F_28fab0 under it all. The letters' pictures (103 to
+// 106) take colours 153 to 155 with an alpha of their own: 104 comes in over the first second,
+// 105 from the half second over a second and a half, 103 and 106 with 104 again over the
+// second; from the third second all fade a little.
+void Menus::welcome(int c, int frame, int fade) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight();
+    auto by = [&](int t, int n, float most) { return f2i(127.f - ease(t, n, most)); };
+    auto tint = [&](int i, int alpha) { return (colour(i) & 0xffffff00u) | uint32_t(alpha & 255); };
+    hold();
+    if (fade > 0) rect(left, 0, right - left, 448, uint32_t(fade));
+    sprite(218, 173, 164, less(colour(251), by(c - 210, 60, 127)));
+    const uint32_t l = less(colour(243), by(c - 180, 60, 127));
+    line(left, 200, right, 200, l, l);
+    line(left, 202, right, 202, l, l);
+    for (int k = 0; k < 3; ++k) {
+        const std::string t = word(kWelcomeLines[k]);
+        text(5, float(320 - width(5, t) / 2), float(208 + 12 * k), t, less(colour(251), by(c - 250 - 30 * k, 30, 127)));
+    }
+    if (c < 60) sprite(104, 0, 20, tint(153, f2i(ease(c, 60, 127))));
+    if (c >= 60 && c < 120) {
+        const int a = f2i(ease(c - 60, 60, 127));
+        sprite(103, 0, 20, colour(153));
+        sprite(104, 0, 20, tint(154, a));
+        sprite(104, 0, 20, colour(153));
+        sprite(106, 0, 20, tint(154, a));
+    }
+    if (c >= 30 && c < 120) sprite(105, 0, 20, tint(155, f2i(ease(c - 30, 90, 127))));
+    if (c >= 120) {
+        const int a = by(c - 150, 60, 95);
+        sprite(103, 0, 20, tint(153, a));
+        sprite(104, 0, 20, tint(154, a));
+        sprite(105, 0, 20, tint(155, a));
+        sprite(106, 0, 20, tint(154, a));
+    }
+    // F_28fab0: lines every 4, the dark, and one of the four tiles all over.
+    for (int y = 0; y < 448; y += 4) line(left, float(y), right, float(y), colour(128), colour(128));
+    rect(left, 0, right - left, 448, colour(129));
+    const int k = 116 + (frame / 2) % 4;
+    for (int x = int(std::floor(left / 64)); x * 64 < right; ++x)
+        for (int r = 0; r < 8; ++r) sprite(k, float(x * 64), float(r * 64), kGrey);
+    release();
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(11);
+    info(14);
+}
+
+namespace {
+// The executable's "%s" or "%c" filled in, as F_2d4f90 does with one argument.
+std::string filled(std::string f, const std::string& with) {
+    const size_t at = f.find('%');
+    if (at != std::string::npos && at + 1 < f.size()) f.replace(at, 2, with);
+    return f;
+}
+}  // namespace
+
+// Screen 19 of the original, each step in its order of calls under F_2836b8's heading.
+void Menus::entry(const Entry& e) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight();
+    hold();
+    if (e.fade > 0) rect(left, 0, right - left, 448, uint32_t(e.fade));
+    newEntryHeading();
+    auto centred = [&](int font, float y, const std::string& t, int c) { text(font, float(320 - width(font, t) / 2), y, t, colour(c)); };
+    if (e.state <= 2) {
+        // F_283ac8: the grid's lines, its arrows, its four rows of letters (each row one
+        // picture, 120 on, eight rows in turn), BS, OK and EXIT, and under them the one chosen.
+        for (int k = 0; k < 5; ++k) line(left, float(175 + 32 * k), right, float(175 + 32 * k), colour(132), colour(132));
+        for (int k = 0; k < 15; ++k) {
+            const float x = float(64 + 32 * k);
+            line(x, 175, x, 303, colour(132), colour(132));
+            line(x + 1, 175, x + 1, 303, colour(132), colour(132));
+        }
+        arrow(32, 200, 18, 0, colour(243));
+        arrow(32, 280, 18, 1, colour(243));
+        for (int r = 0; r < 4; ++r) sprite(120 + (r + e.scroll) % 8, 65, float(177 + 32 * r), colour(251));
+        text(2, 549, 216, word(kBsWord), colour(251));
+        text(2, 549, 248, word(kEntryOkWord), colour(251));
+        text(2, 535, 280, word(kExitWord), colour(251));
+        if (e.column < 14) rect(float(64 + 32 * e.column), float(175 + 32 * e.row), 32, 32, colour(134));
+        else rect(512, float(175 + 32 * e.row), 128, 32, colour(134));
+        // F_283e10: the step, the name's label and the name so far.
+        const bool team = e.state == 1;
+        centred(2, 68, word(team ? kTeamNameEntry : kDriverNameEntry), 251);
+        text(0, 28, 120, word(team ? kTeamNameWord : kDriverNameWord), colour(248));
+        const std::string& name = team ? e.team : e.driver;
+        vectorText(name, 320 - vectorWidth(name, 0.5098f) * 0.5f, 162, 0.5098f, colour(243));
+        if (!team) centred(5, 330, filled(word(kTeamNameLine), e.team), 251);
+    } else if (e.state == 3) {
+        // F_284028: the four paints side by side, 260 apart, the chosen in the middle in an
+        // orange frame; they slide over in 20 frames, the one coming in from the far side.
+        centred(2, 68, word(kSelectTeamPaint), 251);
+        centred(5, 330, filled(word(kTeamNameLine), e.team), 251);
+        centred(5, 346, filled(word(kDriverNameLine), e.driver), 251);
+        text(0, 280, 116, filled(word(kTypeWord), std::string(1, char('A' + e.at))), colour(251));
+        const int dir = (e.at == e.was - 1 || e.at == e.was + 3) ? -1 : 1;
+        for (int k = 0; k < 4; ++k) {
+            static constexpr int kStep[4] = {3, 0, 1, 2};
+            const int base = k == 3 ? -520 * dir : 260 * (k - 1);
+            const int x = base + f2i(ease(20 - e.count, 20, float(260 * dir)));
+            int frameBy = 127, backBy = 127;
+            if (k == 1) {
+                frameBy = f2i(127.f - ease(e.count, 20, 127));
+                backBy = f2i(127.f - ease(e.count, 20, 118));
+            } else if ((dir == -1 && k == 2) || (dir == 1 && k == 0)) {
+                frameBy = f2i(127.f - ease(20 - e.count, 20, 127));
+                backBy = f2i(127.f - ease(20 - e.count, 20, 118));
+            }
+            sprite(99 + (e.at + kStep[k]) % 4, float(x), 142, colour(251));
+            sprite(111, float(x + 205), 136, less(colour(248), frameBy));
+            sprite(111, float(x + 205), 136, colour(251));
+            rect(float(x + 212), 143, 212, 132, less(colour(133), backBy));
+        }
+    } else {
+        // F_284588: the names on two bars, the paint in its orange frame, OK and NO.
+        centred(2, 68, word(kStartYourTeam), 251);
+        text(0, 140, 118, word(kTeamNameWord), colour(251));
+        text(0, 304, 118, e.team, colour(246));
+        text(0, 121, 142, word(kDriverNameWord), colour(251));
+        text(0, 304, 142, e.driver, colour(246));
+        for (float y : {116.f, 140.f}) {
+            rect(left, y, 300 - left, 18, 0x00000060u);
+            rect(300, y, right - 300, 18, 0xd0d0d060u);
+        }
+        sprite(99 + e.paint, 0, 174, colour(251));
+        sprite(111, 208, 167, colour(248));
+        rect(215, 174, 212, 132, colour(133));
+        okNo(e.yes);
+    }
+    newEntryBand(e.frame);
+    release();
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(e.state <= 2 ? 16 : e.state == 3 ? 1 : 7);
+    info(e.info);
 }
 
 // ---- SELECT SAVE FILE / SELECT LOAD FILE ----
@@ -1912,10 +2058,18 @@ void Menus::saveFiles(const SaveFiles& s) {
     const int dim = s.busy ? 80 : 0;
     hold();
     if (s.fade > 0) rect(left, 0, right - left, 448, uint32_t(s.fade));
-    if (!s.banner.empty()) {
-        text(6, float(256 - width(6, s.banner) / 2), 108, s.banner, colour(251));
-        line(24, 124, 630, 124, colour(243), colour(243));
+    if (!s.prompt.empty()) {
+        for (const SaveFiles::Line& l : s.prompt) text(8, l.x >= 0 ? l.x : float((640 - width(8, l.text)) / 2), l.y, l.text, colour(251));
+        const int half = f2i(ease(s.promptCount, 18, 315));
+        line(float(320 - half), 128, float(320 + half), 128, colour(243), colour(243));
     }
+    // F_2a9fc8: YES and NO, the one chosen orange.
+    if (s.ask >= 0) {
+        const std::string y = word(kBigYes), n = word(kBigNo);
+        vectorText(y, 125, 188, 1.3f, colour(243), s.ask == 0 ? 0xb0 : 0xb5);
+        vectorText(n, 420, 188, 1.3f, colour(243), s.ask == 1 ? 0xb0 : 0xb5);
+    }
+    if (s.prompt.empty()) {
     // F_2ad418: the title and its line, fading out to the right.
     text(0, 14, 39, word(s.load ? kSelectLoadFile : kSelectSaveFile), colour(251));
     line(8, 55, 210, 55, colour(243), colour(243));
@@ -1952,12 +2106,12 @@ void Menus::saveFiles(const SaveFiles& s) {
         std::snprintf(b, sizeof b, word(kEnginesLine).c_str(), f.engines);
         text(6, 360, 335, b, colour(251));
     }
+    }
     release();
 
     const MenuArt::Sprite& panel = art_.sprite(27);
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
-    if (s.ask >= 0) yesNo(s.ask == 0, 334);
-    guide(s.ask >= 0 ? 1 : s.busy ? 0 : s.banner.empty() ? 2 : 11);
+    guide(s.ask >= 0 ? 7 : s.busy ? 0 : s.prompt.empty() ? 2 : 11);
     info(s.info, kMemoryCardMessages);
 }
 

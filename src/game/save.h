@@ -18,6 +18,10 @@ struct SaveData {
     bool manual = false;
     int32_t races = 0;  // run to the finish
     int32_t difficulty = 0;  // the career's, chosen at NEW ENTRY: 0 EASY, 1 NORMAL, 2 HARD (version 2 on)
+    // Entered at NEW ENTRY (version 3 on): the team's name (16 letters at most) and its
+    // driver's (8), empty when none was entered, and its paint, TYPE A to D as 0 to 3.
+    char team[17] = {}, driver[9] = {};
+    int32_t paint = 0;
     SaveData();
 };
 

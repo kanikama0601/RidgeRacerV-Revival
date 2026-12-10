@@ -168,7 +168,24 @@ public:
         int info = 5;
     };
     void difficulty(const Difficulty& d);
-    // SAVE GAME DATA? after NEW ENTRY, on the same band: YES or NO.
+    // NEW ENTRY's next steps, screen 19 of the original (F_285548): TEAM NAME ENTRY and DRIVER
+    // NAME ENTRY (F_284bb0 with F_283ac8, F_283e10), SELECT TEAM PAINT (F_284028), START YOUR
+    // TEAM AS: (F_284588), each on the band.
+    struct Entry {
+        int state = 1;            // 1 team name, 2 driver name, 3 paint, 4 the names and paint to be taken
+        std::string team, driver;
+        int column = 0, row = 0, scroll = 0;  // the letter chosen (0x332ab4, 0x332ab8, 0x332abc)
+        int count = 20;           // frames since the paint moved (0x1e2f05c)
+        int at = 0, was = 0;      // the paint, TYPE A to D, and the one before (0x1e2f06c, 0x1e2f074)
+        int paint = 0;            // taken (0x1e2ba2a)
+        bool yes = true;
+        int frame = 0, fade = 0, info = 9;
+    };
+    void entry(const Entry& e);
+    // The WELCOME after NEW ENTRY (F_24dd80 over F_28fab0): its letters come in a piece at a time
+    // over the first two seconds, then the radio's mark, the lines and the three lines of words.
+    void welcome(int count, int frame, int fade);
+    // SAVE DATA? after NEW ENTRY, on the same band (F_285548, state 5): OK or NO.
     struct SaveAsk {
         bool yes = true;
         int frame = 0, fade = 0, info = 0;
@@ -188,8 +205,12 @@ public:
         int count = 18;     // frames since the choice moved
         int fade = 0;
         bool busy = false;  // saving or loading: the files dimmed
-        int ask = -1;       // asked whether to go on: 0 YES, 1 NO; -1 not asked
-        std::string banner; // SAVE COMPLETE. / LOAD COMPLETE.
+        int ask = -1;       // YES (0) or NO (1) chosen, large (F_2a9fc8); -1 not asked
+        // The card's words in place of the files (F_2ac8b0, F_2acb40, F_2ad418): each at its
+        // place, x -1 centred, over a line that opens out from the middle in 18 frames.
+        struct Line { std::string text; float x = -1, y = 0; };
+        std::vector<Line> prompt;
+        int promptCount = 0;
         int info = 0;
         File files[3];
     };
@@ -276,7 +297,7 @@ private:
     void gpRounds(const GrandPrix& g);
     void newEntryHeading();       // F_2836b8
     void newEntryBand(int frame); // F_284920
-    void yesNo(bool yes, float y);
+    void okNo(bool yes);          // OK and NO, the dot before the one chosen (F_285548, F_284588)
     // Of the table of GP names: the career's five (and MAXIMUM's) for each difficulty, as the
     // original picks them, 5 * difficulty + GP (F_262508; 0x1e2b9bd, 0x1e2b98a).
     std::string gpName(int k, int difficulty) const;

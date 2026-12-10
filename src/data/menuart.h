@@ -22,7 +22,7 @@ struct MenuArt {
         else if (id == 32) h = 3 * h + 1;
     }
     struct Font { int w = 0, h = 0, columns = 0, u = 0, v = 0; const int8_t* advance = nullptr; };  // pictures from ' ' on
-    static constexpr int kW = 1024, kH = 2048;
+    static constexpr int kW = 2048, kH = 2048;  // wide enough for NEW ENTRY's pictures too
     // The maker emblems and class cars (file 760), the information panel and its buttons, the car selection's
     // stat labels and box (29, 110); SELECT GRAND PRIX's letters of "Round 1234", the courses'
     // names and the classes' (rows of each), its bar and its end; SELECT Time of Day's words (44..46);
@@ -31,9 +31,9 @@ struct MenuArt {
     // SELECT GRAND PRIX and SELECT T.A. CLASS; the tiles behind the choice of mode; the main menu's discs, words and
     // maker's mark; the marks of EXTRA's four series.
     static constexpr int kSprites[] = {17, 18, 19, 20, 21, 22, 23, 24, 27, 29, 30, 31, 32, 44, 45, 46, 57, 58, 59, 70, 71, 72, 73, 74, 75, 77, 79,
-                                       82, 83, 84, 85, 86, 87, 88, 89, 93, 94, 95, 96, 97, 98, 108, 109, 110, 116, 117, 118, 119,
-                                       151, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163, 164, 165, 219, 220, 221, 222};
-    static constexpr int kFonts[] = {0, 1, 2, 5, 6, 7, 11, 15};
+                                       82, 83, 84, 85, 86, 87, 88, 89, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127,
+                                       151, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163, 164, 165, 218, 219, 220, 221, 222};
+    static constexpr int kFonts[] = {0, 1, 2, 5, 6, 7, 8, 11, 15};
     // The information's letters (file 525): 16 by 16, 32 to a row.
     static constexpr int kGlyph = 16, kGlyphColumns = 32;
 
