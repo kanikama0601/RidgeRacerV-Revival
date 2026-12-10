@@ -1957,7 +1957,7 @@ void Game::draw() {
     }
     // The menus before the course and car stand on their own, on black.
     if (state_ == Menu && screen_ == kCourseIntro) {
-        if (ciFrame_ >= 461) r_.drawCourseIntro(ciSpline_, ciFrame_, ciReverse_, 1.f - float(ciFade_) / 128.f);
+        if (ciFrame_ >= 461) r_.drawCourseIntro(ciSpline_, ciReverse_);
         else r_.begin(view, frame_, true);
         r_.endEffects();
         r_.beginHud();

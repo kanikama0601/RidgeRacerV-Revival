@@ -168,39 +168,31 @@ const void* offset(size_t n) { return reinterpret_cast<const void*>(n); }
 // Unused vertices one draw may skip over; a draw call costs more than a few of them.
 constexpr uint32_t kMaxGap = 1500;
 
+// The course introduction's flyover: corners already on the original's screen, in pixels from
+// its middle (y in lines of a field); colours as the GS takes them untextured, alpha 0x80 = 1.
 const char* kIntroMeshVs = GLSL R"(
 attribute vec3 aPos; attribute vec4 aCol;
-uniform vec4 uMvp[4]; uniform vec2 uFog; uniform vec4 uTint;
-varying vec4 vCol; varying float vFog;
+uniform vec4 uScale;
+varying vec4 vCol;
 void main() {
-    vec4 p = uMvp[0] * aPos.x + uMvp[1] * aPos.y + uMvp[2] * aPos.z + uMvp[3];
-    gl_Position = p;
-    vCol = vec4(min(aCol.rgb * uTint.rgb, vec3(1.0, 1.0, 1.0)), aCol.a * 1.99203 * uTint.a);
-    vFog = uFog.y > 0.0 ? clamp(1.0 - max(p.w - uFog.x, 0.0) * uFog.y, 0.05, 1.0) : 1.0;
+    gl_Position = vec4(aPos.x * uScale.x, -aPos.y * uScale.y, aPos.z * uScale.z + uScale.w, 1.0);
+    vCol = vec4(aCol.rgb, aCol.a * 1.9921875);
 })";
 const char* kIntroMeshFs = GLSL R"(
-uniform float uAlpha;
-varying vec4 vCol; varying float vFog;
-void main() {
-    vec3 haze = vec3(72.0 / 255.0, 40.0 / 255.0, 0.0);
-    gl_FragColor = vec4(mix(haze, vCol.rgb, vFog) * uAlpha, vCol.a);
-})";
-#ifndef __vita__
+varying vec4 vCol;
+void main() { gl_FragColor = vCol; })";
+// One of its pictures laid over the screen, as the GS's DECAL: its colour, the alpha given.
 const char* kIntroBlitVs = GLSL R"(
-attribute vec2 aPos; attribute vec2 aUv;
+attribute vec3 aPos;
 varying vec2 vUv;
 void main() {
-    gl_Position = vec4(aPos, 0.0, 1.0);
-    vUv = aUv;
+    gl_Position = vec4(aPos.xy, 0.0, 1.0);
+    vUv = aPos.xy * 0.5 + 0.5;
 })";
 const char* kIntroBlitFs = GLSL R"(
-uniform sampler2D uTex; uniform vec4 uTint;
+uniform sampler2D uTex; uniform float uAlpha;
 varying vec2 vUv;
-void main() {
-    gl_FragColor = texture2D(uTex, vUv) * uTint;
-})";
-constexpr int kIntroW = 512, kIntroH = 256;
-#endif
+void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, uAlpha); })";
 
 constexpr float kNear = 0.3f, kFar = 2600.f;
 
@@ -225,16 +217,12 @@ unsigned Renderer::compile(const char* vs, const char* fs) {
         glAttachShader(p, s);
     }
     glBindAttribLocation(p, aPos, "aPos");
-    if (vs == kIntroMeshVs) {
+    if (vs == kIntroMeshVs || vs == kIntroBlitVs) {
         glBindAttribLocation(p, 1, "aCol");
     } else if (vs != kShadowVs) {
         glBindAttribLocation(p, aUv, "aUv");
         glBindAttribLocation(p, aCol, "aCol");
-        if (vs != kPointVs && vs != kShowroomVs
-#ifndef __vita__
-            && vs != kIntroBlitVs
-#endif
-        )
+        if (vs != kPointVs && vs != kShowroomVs)
             glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
         if (vs == kMirrorVs) {
             glBindAttribLocation(p, aMirror, "aMirror");
@@ -299,18 +287,12 @@ bool Renderer::init(int width, int height) {
     glUseProgram(showroom_);
     glUniform1i(glGetUniformLocation(showroom_, "uTex"), 0);
     introMesh_ = compile(kIntroMeshVs, kIntroMeshFs);
-    if (!introMesh_) return false;
-    uIntroMvp_ = glGetUniformLocation(introMesh_, "uMvp");
-    uIntroFog_ = glGetUniformLocation(introMesh_, "uFog");
-    uIntroTint_ = glGetUniformLocation(introMesh_, "uTint");
-    uIntroAlpha_ = glGetUniformLocation(introMesh_, "uAlpha");
-#ifndef __vita__
     introBlit_ = compile(kIntroBlitVs, kIntroBlitFs);
-    if (!introBlit_) return false;
-    uIntroBlitTint_ = glGetUniformLocation(introBlit_, "uTint");
+    if (!introMesh_ || !introBlit_) return false;
+    uIntroScale_ = glGetUniformLocation(introMesh_, "uScale");
+    uIntroBlitAlpha_ = glGetUniformLocation(introBlit_, "uAlpha");
     glUseProgram(introBlit_);
     glUniform1i(glGetUniformLocation(introBlit_, "uTex"), 0);
-#endif
     glow_ = compile(kPointVs, kPointFs);
     puff_ = compile(kPuffVs, kPuffFs);
     if (!glow_ || !puff_) return false;
@@ -777,253 +759,171 @@ void Renderer::drawArch(float zMetres, float fadeAlpha01) {
 }
 
 void Renderer::setCourseIntro(const CourseIntroData& intro) {
-    if (introRoadVbo_) glDeleteBuffers(1, &introRoadVbo_);
-    if (introMarkerVbo_) glDeleteBuffers(1, &introMarkerVbo_);
-    if (introBuildingVbo_) glDeleteBuffers(1, &introBuildingVbo_);
-    introRoadVbo_ = introMarkerVbo_ = introBuildingVbo_ = 0;
     intro_ = &intro;
-    auto makeVbo = [](const std::vector<IntroVertex>& verts) -> unsigned {
-        if (verts.empty()) return 0;
-        unsigned vbo = 0;
-        glGenBuffers(1, &vbo);
-        glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(verts.size() * sizeof(IntroVertex)), verts.data(), GL_STATIC_DRAW);
-        return vbo;
-    };
-    introRoadVbo_ = makeVbo(intro.road);
-    introRoadCount_ = int(intro.road.size());
-    introMarkerVbo_ = makeVbo(intro.markers);
-    introBuildingVbo_ = makeVbo(intro.buildings);
     resetCourseIntro();
 }
 
+// F_27d9b0 paints both pictures black before the flyover.
 void Renderer::resetCourseIntro() {
-    introFogNear_ = 0;
-    introFogScale_ = 0;
-#ifndef __vita__
-    introPing_ = 0;
-    introClearPending_ = true;
-#endif
+    introFrames_ = 0;
+    introView_.start();
 }
 
 void Renderer::clearCourseIntro() {
-    if (introRoadVbo_) glDeleteBuffers(1, &introRoadVbo_);
-    if (introMarkerVbo_) glDeleteBuffers(1, &introMarkerVbo_);
-    if (introBuildingVbo_) glDeleteBuffers(1, &introBuildingVbo_);
-    introRoadVbo_ = introMarkerVbo_ = introBuildingVbo_ = 0;
-#ifndef __vita__
+    if (introVbo_) glDeleteBuffers(1, &introVbo_);
     if (introFbo_[0]) glDeleteFramebuffers(2, introFbo_);
-    if (introSceneFbo_) glDeleteFramebuffers(1, &introSceneFbo_);
     if (introTex_[0]) glDeleteTextures(2, introTex_);
-    if (introSceneTex_) glDeleteTextures(1, &introSceneTex_);
     if (introDepth_) glDeleteRenderbuffers(1, &introDepth_);
-    introFbo_[0] = introFbo_[1] = introSceneFbo_ = 0;
-    introTex_[0] = introTex_[1] = introSceneTex_ = introDepth_ = 0;
-#endif
-    introRoadCount_ = 0;
+    introVbo_ = introDepth_ = 0;
+    introFbo_[0] = introFbo_[1] = introTex_[0] = introTex_[1] = 0;
+    introW_ = introH_ = 0;
     intro_ = nullptr;
     resetCourseIntro();
 }
 
-#ifndef __vita__
+// The original's two pictures, 0x118 (the road, with the depth buffer) and 0x15e (the
+// buildings), as big as the screen.
 void Renderer::ensureIntroFbo() {
-    if (introFbo_[0]) return;
-    GLint prevFbo = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    if (introFbo_[0] && introW_ == w_ && introH_ == h_) return;
+    if (introFbo_[0]) glDeleteFramebuffers(2, introFbo_);
+    if (introTex_[0]) glDeleteTextures(2, introTex_);
+    if (introDepth_) glDeleteRenderbuffers(1, &introDepth_);
+    introW_ = w_, introH_ = h_;
     glGenRenderbuffers(1, &introDepth_);
     glBindRenderbuffer(GL_RENDERBUFFER, introDepth_);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, kIntroW, kIntroH);
-    auto makeTarget = [&](unsigned& fbo, unsigned& tex, bool withDepth) {
-        glGenTextures(1, &tex);
-        glBindTexture(GL_TEXTURE_2D, tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kIntroW, kIntroH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, w_, h_);
+    glGenTextures(2, introTex_);
+    glGenFramebuffers(2, introFbo_);
+    for (int i = 0; i < 2; ++i) {
+        glBindTexture(GL_TEXTURE_2D, introTex_[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w_, h_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glGenFramebuffers(1, &fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        if (withDepth) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, introDepth_);
-    };
-    makeTarget(introFbo_[0], introTex_[0], false);
-    makeTarget(introFbo_[1], introTex_[1], false);
-    makeTarget(introSceneFbo_, introSceneTex_, true);
-    glBindFramebuffer(GL_FRAMEBUFFER, GLuint(prevFbo));
-    introClearPending_ = true;
+        glBindFramebuffer(GL_FRAMEBUFFER, introFbo_[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, introTex_[i], 0);
+        if (i == 0) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, introDepth_);
+    }
+    introFrames_ = 0;
 }
-#endif
 
-void Renderer::drawCourseIntro(int splineIndex, int /*frame*/, bool reverse, float alpha) {
+// F_27daf8, in the order the GS carries it out. Its depth buffer decides much of the look:
+// the fills of both pictures and the road in 0x118 are tested GEQUAL against it, and the first
+// frame's laying of 0x118 over the screen writes the farthest depth there. From then on only
+// the buildings go on into 0x15e, which keeps all it has been given, and 0x118 keeps that first
+// frame's road. Each frame the screen gets 0x118, then 0x15e at 96/128, then the road and the
+// markers drawn on it.
+void Renderer::drawCourseIntro(int splineIndex, bool reverse) {
     stats = {};
-    const float k = clampf(alpha, 0.f, 1.f);
-    if (!intro_ || intro_->spline.empty()) {
-        glViewport(0, 0, w_, h_);
-        glClearColor(0, 0, 0, 1);
-        glClearStencil(0);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-        return;
-    }
-
-    const int n = int(intro_->spline.size());
-    const int pt = ((splineIndex % n) + n) % n;
-    const int dir = reverse ? -1 : 1;
-    const int targetPt = ((pt - 82 * dir) % n + n) % n;
-    const Vec3 eye = intro_->spline[size_t(pt)] + Vec3{0, 194.7f, 0};
-    const Vec3 at = intro_->spline[size_t(targetPt)];
-    const float fovY = 2.f * std::atan(224.f / 512.f);
-    const float aspect = h_ > 0 ? float(w_) / float(h_) : 4.f / 3.f;
-    const Mat4 vp = perspective(fovY, aspect, 1.f, 4000.f) * lookAt(eye, at, {0, 1, 0});
-
-    CourseIntroData::VisRow row;
-    if (!intro_->vis.empty()) {
-        const size_t r = std::min(size_t(pt / std::max(1, intro_->visDiv)), intro_->vis.size() - 1);
-        row = intro_->vis[r];
-    } else {
-        for (uint8_t& v : row.vis) v = 1;
-    }
-    const int wantNear = int(row.fogNear) * 4;
-    const int wantScale = int(row.fogScale) * 4;
-    if (introFogNear_ < wantNear) ++introFogNear_;
-    else if (introFogNear_ > wantNear) --introFogNear_;
-    if (introFogScale_ < wantScale) ++introFogScale_;
-    else if (introFogScale_ > wantScale) --introFogScale_;
-    const float fogNearM = float((introFogNear_ + 3) >> 2) * 20.f;
-    const float fogSpanM = std::max(float((introFogScale_ + 3) >> 2) * 120.f, 200.f);
-
-    auto drawIntroMesh = [&](float meshAlpha) {
-        glDisable(GL_CULL_FACE);
-        glFrontFace(GL_CW);
-        glEnable(GL_DEPTH_TEST);
-        glDepthFunc(GL_LEQUAL);
-        glUseProgram(introMesh_);
-        glUniform4fv(uIntroMvp_, 4, vp.m);
-        glUniform1f(uIntroAlpha_, meshAlpha);
-        glDisableVertexAttribArray(aCol);
-        glDisableVertexAttribArray(aSide);
-        glEnableVertexAttribArray(aPos);
-        glEnableVertexAttribArray(1);
-
-        auto bindIntroVbo = [](unsigned vbo) {
-            glBindBuffer(GL_ARRAY_BUFFER, vbo);
-            glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, sizeof(IntroVertex), offset(offsetof(IntroVertex, x)));
-            glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(IntroVertex), offset(offsetof(IntroVertex, r)));
-        };
-
-        if (introBuildingVbo_) {
-            bindIntroVbo(introBuildingVbo_);
-            glUniform2f(uIntroFog_, fogNearM, 1.f / fogSpanM);
-            glUniform4f(uIntroTint_, 1.f, 1.f, 1.f, 1.f);
-            glDisable(GL_BLEND);
-            glDepthMask(GL_TRUE);
-            for (int i = 0; i < 14; ++i) {
-                if (!row.vis[i] || !intro_->buildingSubs[i].count) continue;
-                glDrawArrays(GL_TRIANGLES, GLint(intro_->buildingSubs[i].first), GLsizei(intro_->buildingSubs[i].count));
-                ++stats.draws;
-                stats.triangles += int(intro_->buildingSubs[i].count / 3);
-            }
-        }
-        if (introRoadVbo_ && introRoadCount_ > 0) {
-            bindIntroVbo(introRoadVbo_);
-            glUniform2f(uIntroFog_, fogNearM, 1.f / (fogSpanM * 2.f));
-            glUniform4f(uIntroTint_, 243 / 128.f, 223 / 128.f, 2 / 128.f, 1.f);
-            glDisable(GL_BLEND);
-            glDepthMask(GL_TRUE);
-            glDrawArrays(GL_TRIANGLES, 0, introRoadCount_);
-            ++stats.draws;
-            stats.triangles += introRoadCount_ / 3;
-        }
-        if (introMarkerVbo_) {
-            bindIntroVbo(introMarkerVbo_);
-            glUniform2f(uIntroFog_, 0.f, 0.f);
-            glUniform4f(uIntroTint_, 1.f, 1.f, 1.f, 1.f);
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            glDepthMask(GL_FALSE);
-            for (int i = 0; i < 3; ++i) {
-                if (!intro_->markerSubs[i].count) continue;
-                glDrawArrays(GL_TRIANGLES, GLint(intro_->markerSubs[i].first), GLsizei(intro_->markerSubs[i].count));
-                ++stats.draws;
-                stats.triangles += int(intro_->markerSubs[i].count / 3);
-            }
-        }
-        glDepthMask(GL_TRUE);
-        glDisable(GL_BLEND);
-    };
-
-#ifdef __vita__
-    glViewport(0, 0, w_, h_);
-    glDepthMask(GL_TRUE);
-    glClearColor(72 / 255.f * k, 40 / 255.f * k, 0.f, 1.f);
-    glClearStencil(0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    drawIntroMesh(k);
-    glEnable(GL_DEPTH_TEST);
-#else
-    ensureIntroFbo();
     GLint prevFbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
-
-    if (introClearPending_) {
-        glBindFramebuffer(GL_FRAMEBUFFER, introFbo_[introPing_]);
-        glViewport(0, 0, kIntroW, kIntroH);
-        glClearColor(72 / 255.f, 40 / 255.f, 0.f, 1.f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        introClearPending_ = false;
-    }
-
-    // Pass 1: render 3D buildings, road ribbon, and markers into offscreen scene buffer
-    glBindFramebuffer(GL_FRAMEBUFFER, introSceneFbo_);
-    glViewport(0, 0, kIntroW, kIntroH);
+    glViewport(0, 0, w_, h_);
+    glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_TRUE);
-    glClearColor(72 / 255.f, 40 / 255.f, 0.f, 1.f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    drawIntroMesh(1.f);
+    glClearColor(0, 0, 0, 1);
+    glClearStencil(0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    if (!intro_ || intro_->spline.empty() || !introMesh_) return;
 
-    // Fullscreen quad helper for passes 2 & 3
-    struct QuadVert { float x, y, u, v; };
-    const QuadVert quad[6] = {
-        {-1, -1, 0, 0}, {1, -1, 1, 0}, {-1, 1, 0, 1},
-        {-1, 1, 0, 1}, {1, -1, 1, 0}, {1, 1, 1, 1},
-    };
-    auto drawQuad = [&](unsigned tex, float r, float g, float b, float a) {
-        glUseProgram(introBlit_);
-        glUniform4f(uIntroBlitTint_, r, g, b, a);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glDisableVertexAttribArray(aCol);
-        glDisableVertexAttribArray(aSide);
-        glEnableVertexAttribArray(aPos);
-        glEnableVertexAttribArray(aUv);
-        glVertexAttribPointer(aPos, 2, GL_FLOAT, GL_FALSE, sizeof(QuadVert), &quad[0].x);
-        glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(QuadVert), &quad[0].u);
-        glBindTexture(GL_TEXTURE_2D, tex);
-        glDrawArrays(GL_TRIANGLES, 0, 6);
-        ++stats.draws;
-        stats.triangles += 2;
-    };
+    introView_.frame(*intro_, splineIndex, reverse, introScene_);
+    ensureIntroFbo();
+    const bool first = introFrames_ == 0;
+    ++introFrames_;
 
-    // Pass 2: smooth motion-blur trail blend between previous buffer and current 3D scene
-    const int prev = introPing_;
-    const int next = 1 - prev;
-    glBindFramebuffer(GL_FRAMEBUFFER, introFbo_[next]);
-    glViewport(0, 0, kIntroW, kIntroH);
+    // Everything in one buffer: the fills, the three meshes, the quad the pictures are laid with.
+    auto& v = introVerts_;
+    v.clear();
+    auto quad = [&](float x0, float y0, float x1, float y1, float z, const uint8_t* c, uint8_t a) {
+        const IntroPoint p[4] = {{x0, y0, z, c[0], c[1], c[2], a}, {x1, y0, z, c[0], c[1], c[2], a},
+                                 {x0, y1, z, c[0], c[1], c[2], a}, {x1, y1, z, c[0], c[1], c[2], a}};
+        for (int i : {0, 1, 2, 2, 1, 3}) v.push_back(p[i]);
+    };
+    const size_t fillB = v.size();
+    quad(-4096, -4096, 4096, 4096, 0, intro_->colours[2], 65);  // colour 94
+    const size_t fillA = v.size();
+    quad(-4096, -4096, 4096, 4096, 1, intro_->colours[0], 65);  // colour 92
+    const size_t screen = v.size();
+    const uint8_t none[3] = {};
+    quad(-1, -1, 1, 1, 0, none, 0);
+    const size_t buildings = v.size();
+    v.insert(v.end(), introScene_.buildings.begin(), introScene_.buildings.end());
+    const size_t road = v.size();
+    v.insert(v.end(), introScene_.road.begin(), introScene_.road.end());
+    const size_t markers = v.size();
+    v.insert(v.end(), introScene_.markers.begin(), introScene_.markers.end());
+
+    if (!introVbo_) glGenBuffers(1, &introVbo_);
+    glBindBuffer(GL_ARRAY_BUFFER, introVbo_);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(IntroPoint)), v.data(), GL_STREAM_DRAW);
+    glDisableVertexAttribArray(aCol);
+    glDisableVertexAttribArray(aSide);
+    glEnableVertexAttribArray(aPos);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, sizeof(IntroPoint), offset(offsetof(IntroPoint, x)));
+    glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(IntroPoint), offset(offsetof(IntroPoint, r)));
+    glDisable(GL_CULL_FACE);
     glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    drawQuad(introTex_[prev], 1.f, 1.f, 1.f, 1.f);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    drawQuad(introSceneTex_, 1.f, 1.f, 1.f, 0.55f);
 
-    // Pass 3: composite accumulation buffer onto active framebuffer with fade alpha
+    // The original's 640 pixels span a 4:3 screen's width, as the race display's do.
+    const float sx = float(h_) / (240.f * float(w_)), sy = 1.f / 112.f;
+    auto draw = [&](size_t from, size_t to, bool depth) {
+        if (to <= from) return;
+        glUniform4f(uIntroScale_, sx, sy, depth ? 1.f / 128.f : 0.f, depth ? -1.f : 0.f);
+        glDrawArrays(GL_TRIANGLES, GLint(from), GLsizei(to - from));
+        ++stats.draws;
+        stats.triangles += int((to - from) / 3);
+    };
+    glUseProgram(introMesh_);
+
+    // 0x15e: colour 94 at 65/128, the first frame only; then the buildings.
+    glBindFramebuffer(GL_FRAMEBUFFER, introFbo_[1]);
+    glViewport(0, 0, w_, h_);
+    if (first) {
+        glClear(GL_COLOR_BUFFER_BIT);
+        draw(fillB, fillA, false);
+    }
+    draw(buildings, road, false);
+
+    // 0x118, the first frame only: colour 92 at 65/128, which leaves the depth at 1, then the
+    // road, nearer over farther.
+    if (first) {
+        glBindFramebuffer(GL_FRAMEBUFFER, introFbo_[0]);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_ALWAYS);
+        draw(fillA, screen, true);
+        glDepthFunc(GL_GEQUAL);
+        draw(road, markers, true);
+        glDepthFunc(GL_LEQUAL);
+        glDisable(GL_DEPTH_TEST);
+    }
+
+    // The screen.
     glBindFramebuffer(GL_FRAMEBUFFER, GLuint(prevFbo));
     glViewport(0, 0, w_, h_);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glUseProgram(introBlit_);
+    glDisableVertexAttribArray(1);
+    glActiveTexture(GL_TEXTURE0);
     glDisable(GL_BLEND);
-    drawQuad(introTex_[next], k, k, k, 1.f);
+    glUniform1f(uIntroBlitAlpha_, 1.f);
+    glBindTexture(GL_TEXTURE_2D, introTex_[0]);
+    glDrawArrays(GL_TRIANGLES, GLint(screen), 6);
+    glEnable(GL_BLEND);
+    glUniform1f(uIntroBlitAlpha_, 96 / 128.f);
+    glBindTexture(GL_TEXTURE_2D, introTex_[1]);
+    glDrawArrays(GL_TRIANGLES, GLint(screen), 6);
+    stats.draws += 2;
+    glEnableVertexAttribArray(1);
+    glUseProgram(introMesh_);
+    draw(road, markers, false);
+    draw(markers, v.size(), false);
+
+    glDisableVertexAttribArray(1);
+    glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
-    introPing_ = next;
-#endif
 }
 
 // In the original's order: what shows through the windows has to be there before the

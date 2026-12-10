@@ -5,6 +5,7 @@
 #include "data/ambience.h"
 #include "data/car.h"
 #include "data/course.h"
+#include "data/courseintro.h"
 #include "math3.h"
 
 namespace rrv {
@@ -64,10 +65,10 @@ public:
     // scale (RRGGBBAA, 0x80 = 1.0). Places are in pixels of the screen.
     // kMenuPicture: a menu's moving picture, sent again whenever it changes; kMenuCourse: the
     // pictures of the courses a menu shows, likewise.
-    void setCourseIntro(const struct CourseIntroData& intro);
+    void setCourseIntro(const CourseIntroData& intro);
     void resetCourseIntro();
     void clearCourseIntro();
-    void drawCourseIntro(int splineIndex, int frame, bool reverse, float alpha);
+    void drawCourseIntro(int splineIndex, bool reverse);
 
     enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kHudPages };
     // `in`: what of the page may show, so that the picture next to it does not.
@@ -144,20 +145,15 @@ private:
     EngineGpu engines_[2];
     unsigned showroom_ = 0, showroomEnv_[2] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
-    const struct CourseIntroData* intro_ = nullptr;
-    unsigned introRoadVbo_ = 0, introMarkerVbo_ = 0, introBuildingVbo_ = 0;
-    int introRoadCount_ = 0;
-    unsigned introMesh_ = 0;
-    int uIntroMvp_ = -1, uIntroFog_ = -1, uIntroTint_ = -1, uIntroAlpha_ = -1;
-    int introFogNear_ = 0, introFogScale_ = 0;
-#ifndef __vita__
-    unsigned introFbo_[2] = {}, introTex_[2] = {}, introSceneFbo_ = 0, introSceneTex_ = 0, introDepth_ = 0;
-    unsigned introBlit_ = 0;
-    int uIntroBlitTint_ = -1;
-    int introPing_ = 0;
-    bool introClearPending_ = true;
+    const CourseIntroData* intro_ = nullptr;
+    CourseIntroView introView_;
+    IntroScene introScene_;
+    std::vector<IntroPoint> introVerts_;
+    unsigned introMesh_ = 0, introBlit_ = 0, introVbo_ = 0;
+    unsigned introFbo_[2] = {}, introTex_[2] = {}, introDepth_ = 0;
+    int uIntroScale_ = -1, uIntroBlitAlpha_ = -1;
+    int introW_ = 0, introH_ = 0, introFrames_ = 0;
     void ensureIntroFbo();
-#endif
     unsigned sky_ = 0, scenery_[3] = {};
     struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow; } car_{};
     Vec3 haze_;         // colour

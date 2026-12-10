@@ -484,7 +484,7 @@ void Hud::countdown(int frame) {
         static const struct { float cx, cy; } kLayer[3] = {{328.f, 226.f}, {322.f, 222.f}, {320.f, 220.f}};
         const uint32_t base[3] = {cShadow, cBevel, cFront};
         auto pt = [](float cx, float cy, float a, float r) -> Vec3 {
-            return {cx + std::sin(a) * r, cy + std::cos(a) * r * 0.96f, 0};
+            return {cx + std::cos(a) * r, cy + std::sin(a) * r * 0.96f, 0};
         };
         for (int k = 0; k < 3; ++k) {
             const uint32_t col = subAlpha(base[k], sub[k]);

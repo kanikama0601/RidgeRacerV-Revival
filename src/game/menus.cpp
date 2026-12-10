@@ -22,7 +22,7 @@ constexpr uint32_t kDistanceWord = 0x32b6a0, kKm = 0x332990;
 constexpr uint32_t kGuideWords[4] = {0x32ec40, 0x32ec88, 0x32ecb0, 0x333248};
 // Entries of R5.ALL: the table of colours (after a head of 32), the moving pictures of the
 // choices, the team's name's letters, the information's messages.
-constexpr int kColourFile = 510, kIntroFontFile = 514, kClipFile = 682, kLogoFile = 511, kMessageFile = 526, kIntroPosFile = 1134;
+constexpr int kColourFile = 510, kIntroFontFile = 513, kClipFile = 682, kLogoFile = 511, kMessageFile = 526, kIntroPosFile = 1134;
 constexpr uint32_t kIntroSubtitles = 0x304358, kIntroRounds = 0x3133f8;
 constexpr uint32_t kBgmNames = 0x311390, kBgmTracks = 0x311480, kBgmMute = 0x329c78, kRandomPlay = 0x329c88, kBgmFormat = 0x329c98;
 constexpr uint32_t kTodNames = 0x32c7b0, kTodFormat = 0x32c7c8, kLapLenFormat = 0x32c7e0;
@@ -1581,8 +1581,8 @@ std::string Menus::songLabel(int bgm) const {
 
 void Menus::stripsRotX(int g, float xCenter, float gx, float gy, float gscale, float rotRad, uint32_t c243) {
     size_t from = 0, size = 0;
-    if (!part(logoFont_, uint32_t(g), from, size) || size < 4) return;
-    const uint8_t* e = &logoFont_[from];
+    if (!part(introFont_, uint32_t(g), from, size) || size < 4) return;
+    const uint8_t* e = &introFont_[from];
     const int count = u16(e);
     size_t at = 4;
     const uint32_t cs[3] = {c243, c243, c243};
@@ -1728,8 +1728,8 @@ void Menus::courseIntro(const CourseIntro& c) {
             text(6, 27.f, 356.f, fill(word(kLapLenFormat), {double(length / 1000), double(length % 1000)}), cInfo);
         }
     } else {
-        // Backdrop ramps black -> white (0..100), holds white (100..240), ramps white -> black (240..320).
-        const int bg = std::min(128, f2i(inAndOut(f, 100, 240, 320, 220)));
+        // Backdrop ramps black -> 220 (0..100), holds (100..240) and ramps back to black (240..320): untextured, so raw.
+        const int bg = f2i(inAndOut(f, 100, 240, 320, 220));
         rect(left, 0, wide, 448, (uint32_t(bg) * 0x01010100u) | 0x80u);
     }
     release();
