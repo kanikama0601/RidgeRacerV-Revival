@@ -187,15 +187,19 @@ void Hud::meter(const Meter& m) {
 
     const float rpm = m.rpm;
     if (art_.bar) {
-        switch (type_) {
+        switch (type_) {  // the original's F_252288
             case 6: case 7: barMost_ = rpm < 1000 ? rpm / 152 + 31 : rpm < 7000 ? (rpm - 1000) / 83 + 37 : (rpm - 7000) / 105 + 109; break;
             case 8: barMost_ = rpm < 3000 ? rpm / 162 + 31 : rpm < 8000 ? (rpm - 3000) / 84 + 50 : (rpm - 8000) / 104 + 109; break;
             case 9: case 10: barMost_ = rpm < 7000 ? rpm / 125 + 27 : (rpm - 7000) / 86 + 84; break;
             case 11: barMost_ = rpm < 8000 ? rpm / 125 + 19 : (rpm - 8000) / 86 + 84; break;
+            case 22: barMost_ = rpm < 6750 ? rpm / 62 : (rpm - 6750) / 49 + 111; break;
+            case 23: barMost_ = rpm < 8000 ? rpm / 116 : (rpm - 8000) / 129 + 68; break;
+            case 24: case 26: barMost_ = rpm < 7000 ? rpm / 103 : (rpm - 7000) / 129 + 68; break;
+            case 25: barMost_ = rpm < 8500 ? rpm / 125 : (rpm - 8500) / 164 + 68; break;
             default: barMost_ = rpm < 10000 ? rpm / 94 : (rpm - 10000) / 88 + 106;
         }
         barMost_ = std::floor(std::min(barMost_, 255.f));
-        const HudArt::Sprite s = art_.sprite(225 + (own ? 6 : type_ - 6));
+        const HudArt::Sprite s = art_.sprite(HudArt::barSprite(type_));
         quad(Renderer::kBar, float(s.x + 1), float(s.y + 1), float(s.w), float(s.h), 0, night_ ? 256 : 0, float(s.w), float(s.h), 0x80808080);
         if (own) dial();
     }

@@ -17,9 +17,9 @@ const CourseInfo kCourses[] = {
     {"COURSE 5", 55, 257}, {"COURSE 6", 57, 258}, {"OVAL", 60, 259},
 };
 constexpr int kCourseCount = int(sizeof kCourses / sizeof kCourses[0]);
-// Six machines in three grades, then four special cars. The disc has two more
-// models, which are not ordinary cars.
-constexpr int kCarCount = 22;
+// Six machines in three grades, four special cars, then PAC-MAN and the four ghosts
+// (AKABEI, AOSUKE, PINKY, GUZUTA), as the executable's list of cars has them.
+constexpr int kCarCount = 27;
 constexpr int kMenuBank = 985;
 constexpr float kAfterFinish = 5;  // seconds to the replay
 // From the cars' being ready to the start: as long as the countdown's tune wants.
@@ -70,7 +70,10 @@ const FlareAt kFlares[] = {
     {5.504f, -3.952f, 19.608f, 5.04f},
 };
 
-int modelOf(int car) { return car < 18 ? car / 3 * 2 + (car % 3 ? 1 : 0) : car - 6; }
+int modelOf(int car) { return car < 18 ? car / 3 * 2 + (car % 3 ? 1 : 0) : car < 23 ? car - 6 : 17; }
+// The row of the course's paints: the ghosts share model 17 and differ only in it (red,
+// blue, pink, orange); the others take their livery's.
+int paintOf(int car, int variant) { return car >= 23 ? car - 23 : variant; }
 int specOf(int car) { return 216 + car; }
 
 // Times are counted in frames.
@@ -145,13 +148,14 @@ bool Game::select(int course, int car, int variant, int time) {
         courseId_ = course;
         courseTime_ = time;
     }
-    const int model = modelOf(car);
-    if (model != model_ || variant != variant_) {
+    const int model = modelOf(car), paint = paintOf(car, variant);
+    if (model != model_ || variant != variant_ || paint != paint_) {
         car_ = Car{};
-        if (!car_.load(disc_, model, variant, line_)) { error_ = "cannot load car"; return false; }
+        if (!car_.load(disc_, model, variant, variant, paint, line_)) { error_ = "cannot load car"; return false; }
         r_.setCar(car_);
         model_ = model;
         variant_ = variant;
+        paint_ = paint;
     }
     if (car != carId_) {
         if (!disc_.load(specOf(car), buf) || !spec_.load(buf)) { error_ = "cannot load car data"; return false; }
@@ -1163,9 +1167,9 @@ void Game::invalidateCarSlots() {
 
 int Game::showroomCarSlot(int item) {
     if (item < 0 || item >= int(carItems_.size())) return -1;
-    const int model = modelOf(carItems_[size_t(item)].carId[0]);
+    const int car = carItems_[size_t(item)].carId[0], model = modelOf(car), paint = paintOf(car, variant_);
     for (int s = 0; s < kShowroomSlots; ++s)
-        if (carSlots_[s].model == model && carSlots_[s].variant == variant_) {
+        if (carSlots_[s].model == model && carSlots_[s].variant == variant_ && carSlots_[s].paint == paint) {
             carSlots_[s].stamp = ++csClock_;
             return s + 1;
         }
@@ -1173,10 +1177,10 @@ int Game::showroomCarSlot(int item) {
     for (int s = 1; s < kShowroomSlots; ++s)
         if (carSlots_[s].stamp < carSlots_[best].stamp) best = s;
     Car c;
-    if (!c.load(disc_, model, variant_, line_)) return -1;
+    if (!c.load(disc_, model, variant_, variant_, paint, line_)) return -1;
     r_.setCar(c, best + 1);
     const float midZ = (f32(&c.info[0x28]) + f32(&c.info[0x48])) * 0.5f;
-    carSlots_[best] = {model, variant_, ++csClock_, f32(&c.info[0x60]) - c.wheelPos[0].y, midZ};
+    carSlots_[best] = {model, variant_, paint, ++csClock_, f32(&c.info[0x60]) - c.wheelPos[0].y, midZ};
     return best + 1;
 }
 
@@ -1385,7 +1389,8 @@ void Game::carSelectFrame() {
                 for (int i = 0; i < it.engines; ++i) {
                     Car::Part part;
                     Page tex;
-                    if (Car::loadEngine(disc_, entryEngine(it.carId[i]), part, tex)) r_.setEngine(part, tex, i);
+                    // The engine's first byte names its model: the four ghosts share one.
+                    if (Car::loadEngine(disc_, engines[size_t(entryEngine(it.carId[i])) * 46], part, tex)) r_.setEngine(part, tex, i);
                 }
                 csEngAt_ = 0;
                 csPhase_ = 1;

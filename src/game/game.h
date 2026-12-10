@@ -218,7 +218,7 @@ private:
     bool pickChosen_ = false;   // the car is then chosen for the course chosen there
     // SELECT YOUR CAR: showroom cars, engine slots, camera and state machine.
     struct ShowroomItem { int carId[2] = {}; int engines = 1; };
-    struct ShowroomSlot { int model = -1, variant = -1, stamp = 0; float wheelY = 0, midZ = 0; };
+    struct ShowroomSlot { int model = -1, variant = -1, paint = -1, stamp = 0; float wheelY = 0, midZ = 0; };
     enum CsFade { kCsIntro, kCsLive, kCsFadeConfirm, kCsConfirmIn, kCsConfirmLive, kCsFadeTrans, kCsTransIn, kCsFadeRace, kCsFadeBack };
     static constexpr int kShowroomSlots = 5;  // slots 1..5 in Renderer
     ShowroomArt showroom_;
@@ -264,7 +264,7 @@ private:
     Vehicle v_;
     std::string error_;
     State state_ = Menu, resume_ = Race;
-    int courseId_ = -1, courseTime_ = -1, carId_ = -1, model_ = -1, variant_ = 0, lap_ = 0, cam_ = 0, shift_ = 0;
+    int courseId_ = -1, courseTime_ = -1, carId_ = -1, model_ = -1, paint_ = -1, variant_ = 0, lap_ = 0, cam_ = 0, shift_ = 0;
     bool manual_ = false, go_ = false;
     float acc_ = 0, time_ = 0, last_ = 0, best_ = 0, total_ = 0, countdown_ = 0, orbit_ = 0, fps_ = 60;
     Vec3 view_;       // the following camera's pitch and yaw, on the disc's axes
