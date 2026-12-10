@@ -22,4 +22,7 @@ bool lzssParseHeader(const uint8_t* data, size_t size, LzssHeader& out);
 // Unpacks a whole stream. Returns false on a malformed stream.
 bool lzssUnpack(const uint8_t* data, size_t size, std::vector<uint8_t>& out);
 
+// Unpacks the 8-bit flag LZSS stream used by sequence bundles (F_2388d8).
+bool lzssUnpackSeq(const uint8_t* data, size_t size, std::vector<uint8_t>& out);
+
 }  // namespace rrv

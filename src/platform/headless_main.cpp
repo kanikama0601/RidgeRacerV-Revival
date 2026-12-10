@@ -41,7 +41,9 @@ int main(int argc, char** argv) {
     const char* savePath = std::getenv("RRV_SAVE");  // a save file to read and write, if any
     if (!g.open(argv[1], savePath ? savePath : "") || !g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
     g.showStats = true;
-    if (!std::getenv("RRV_MENU")) g.skipMenus();
+    if (std::getenv("RRV_INTRO")) g.startIntro();
+    else if (std::getenv("RRV_ENDING")) g.startEnding();
+    else if (!std::getenv("RRV_MENU")) g.skipMenus();
     const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
     const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
 
@@ -52,6 +54,17 @@ int main(int argc, char** argv) {
     int16_t sound[1600];
     const int songs = std::getenv("RRV_SONG") ? std::atoi(std::getenv("RRV_SONG")) : 0;  // 15: none
     if (songs) g.setSong(songs);
+    if (const char* skip = std::getenv("RRV_SKIP_FRAMES")) {
+        const int nSkip = std::atoi(skip);
+        for (int sf = 0; sf < nSkip; ++sf) {
+            g.update({}, Game::kStep);
+            if (pcm) {
+                while (g.audio().music.pump()) {}
+                g.audio().mix(sound, 800);
+                std::fwrite(sound, 4, 800, pcm);
+            }
+        }
+    }
 
     std::vector<uint8_t> px(size_t(W) * H * 4);
     int shot = 0, maxTri = 0, maxDraws = 0, scrapes = 0, drifts = 0;

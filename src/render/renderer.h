@@ -73,14 +73,18 @@ public:
     void drawCourseIntro(int splineIndex, bool reverse);
     void finishCourseIntro(int nextSplineIndex, bool reverse);
 
-    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kHudPages };
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo,
+                   kSeq0, kSeq1, kSeq2, kSeqOverlay, kSeqFont, kHudPages };
+    enum HudBlend { kBlendAlpha, kBlendAdd, kBlendMul };
     // `in`: what of the page may show, so that the picture next to it does not.
     struct HudCorner { float x, y, u, v; uint32_t colour; float in[4]; };
     void setHudPage(HudPage page, const Page& p);
     void updateHudPage(HudPage page, const Page& p);  // the same size as the page it replaces
+    void clearHudPage(HudPage page);
     void setHudWhite(float u, float v) { whiteU_ = u; whiteV_ = v; }  // a white place in kArt
     void hudTriangles(HudPage page, const HudCorner* c, int count);
-    void hudFan(const Vec3* at, const uint32_t* colours, int count);  // plain colours, x and y
+    void hudTriangles(HudPage page, HudBlend blend, const HudCorner* c, int count);
+    void hudFan(const Vec3* at, const uint32_t* colours, int count, HudBlend blend = kBlendAlpha);  // plain colours, x and y
     void hudBar(const HudCorner* quad, float most) { barMost_ = most; hudTriangles(kBar, quad, 6); }  // adds what has no more alpha
 
     void beginHud();
@@ -100,7 +104,7 @@ private:
     struct PuffVertex { float p[4], uv[2], scroll[4]; uint8_t c[4]; };
     struct GlowPoint { float x, y, tex, colour, alpha; };
     struct HudVertex { float x, y, u, v, in[4]; uint8_t c[4]; };
-    struct HudRun { HudPage page; int from; };
+    struct HudRun { HudPage page; HudBlend blend; int from; };
     unsigned compile(const char* vs, const char* fs);
     unsigned makeTexture(const Page& p, bool levels = true);
     void bindVertices(unsigned vbo);

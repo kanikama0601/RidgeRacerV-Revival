@@ -35,6 +35,7 @@ constexpr float kCountdown = 239 / 60.f;
 constexpr float kEffects = 0xb17b / 65536.f, kMusicLevel = 0xb53b / 65536.f;
 struct Tune { const char* name; int file, level; };
 const Tune kMenuTune{"", 3, 0xcb66}, kCarTune{"", 4, 0xc340}, kCountTune{"", 37, 0xffff};
+const Tune kIntroTune{"", 1, 0xffff}, kEndingTune{"", 22, 0xffff};
 const Tune kSongs[] = {
     {"FOGBOUND", 5, 0xb055}, {"DRFTDVL", 6, 0xd8ef}, {"DAREDEVIL", 7, 0xd2ff}, {"EUPHORIA", 8, 0xffff}, {"SAMURAI ROCKET", 9, 0xcb58},
     {"RARE HERO 2000", 10, 0xb4c4}, {"PARIS", 11, 0xd03e}, {"TSUI TSUI", 12, 0xd34f}, {"BURNOUT", 13, 0xa4e4}, {"ELECTROGRIDE", 14, 0xffff},
@@ -644,7 +645,7 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); saveAskFrame(); saveFilesFrame(); }
+    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); saveAskFrame(); saveFilesFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -901,6 +902,11 @@ void Game::afterRace() {
         }
         entries_.clear();
         rivals_.clear();
+        if (r == kGpWon) {
+            toMenu(false);
+            toEnding();
+            return;
+        }
         toMenu();
         toGp();
         return;
@@ -912,6 +918,65 @@ void Game::afterRace() {
 }
 
 // ---- The menus ----
+
+void Game::startIntro() {
+    toMenu(false);
+    toIntro();
+}
+
+void Game::startEnding() {
+    toMenu(false);
+    toEnding();
+}
+
+void Game::toIntro() {
+    leaveSequence();
+    auto seq = std::make_unique<IntroSequence>();
+    if (!seq->start(disc_, r_)) {
+        toDifficulty();
+        return;
+    }
+    intro_ = std::move(seq);
+    toScreen(kIntro);
+    audio_.music.play(kIntroTune.file, float(kIntroTune.level) / 65536 * kMusicLevel, false);
+}
+
+void Game::toEnding() {
+    leaveSequence();
+    auto seq = std::make_unique<EndingSequence>();
+    if (!seq->start(disc_, r_)) {
+        toMenu();
+        toGp();
+        return;
+    }
+    ending_ = std::move(seq);
+    toScreen(kEnding);
+    audio_.music.play(kEndingTune.file, float(kEndingTune.level) / 65536 * kMusicLevel, false);
+}
+
+void Game::leaveSequence() {
+    if (intro_) { intro_->stop(r_); intro_.reset(); }
+    if (ending_) { ending_->stop(r_); ending_.reset(); }
+}
+
+void Game::sequenceFrame() {
+    if (screen_ == kIntro && intro_) {
+        intro_->step(r_);
+        if (intro_->finished()) {
+            leaveSequence();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            toDifficulty();
+        }
+    } else if (screen_ == kEnding && ending_) {
+        ending_->step(r_);
+        if (ending_->frame() == 14100) audio_.music.play(-1, 0);
+        if (ending_->finished()) {
+            leaveSequence();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            toGp();
+        }
+    }
+}
 
 void Game::toScreen(Screen s) {
     screen_ = s;
@@ -1714,14 +1779,26 @@ void Game::menu(const Input& in) {
         const bool on[Menus::kTopItems] = {true, teamReady_, false, !savePath_.empty(), true};
         if (!on[topChoice_]) { beep(kNotice); break; }
         beep(kChoose);
-        if (topChoice_ == Menus::kNewEntry) { menus_.resetPanel(); toDifficulty(); }
+        if (topChoice_ == Menus::kNewEntry) { menus_.resetPanel(); toIntro(); }
         else if (topChoice_ == Menus::kContinue) { restore(); menus_.resetPanel(); toModes(kModes); }
         else if (topChoice_ == Menus::kLoad) { menus_.resetPanel(); toSaveFiles(true, kTop, kTop); }
         else { optionChoice_ = 0; optionsFrom_ = kTop; toScreen(kOptions); }
         break;
     }
-    // As the original: nothing is taken while the screen comes in; left and right only once
-    // the picture has run 20 frames; triangle goes to EXIT, and from EXIT leaves.
+    case kIntro:
+        if (in.start) {
+            leaveSequence();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            toDifficulty();
+        }
+        break;
+    case kEnding:
+        if (in.start) {
+            leaveSequence();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            toGp();
+        }
+        break;
     case kModes:
         if (modeState_ != 1) break;
         if (modeCounter_ >= 20 && (in.left || in.right)) {
@@ -2042,6 +2119,12 @@ void Game::menuHud() {
         menus_.courseIntro(v);
         break;
     }
+    case kIntro:
+        if (intro_) intro_->draw(r_);
+        break;
+    case kEnding:
+        if (ending_) ending_->draw(r_);
+        break;
     case kSetup:
         break;
     }
@@ -2389,6 +2472,10 @@ void Game::hud() {
     const float W = float(r_.width()), H = float(r_.height()), s = H / 544;
     const uint32_t white = 0xffffffff, amber = 0xffb400ff, dim = 0x00000090;
     char b[64];
+    if (state_ == Menu && (screen_ == kIntro || screen_ == kEnding)) {
+        menuHud();
+        return;
+    }
     if (state_ == Menu && screen_ != kSetup) {
         menuHud();
     } else if (state_ == Menu) {

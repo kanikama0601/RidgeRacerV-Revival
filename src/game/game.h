@@ -18,6 +18,7 @@
 #include "game/replay.h"
 #include "game/rival.h"
 #include "game/save.h"
+#include "game/sequence.h"
 #include "game/vehicle.h"
 #include "render/renderer.h"
 
@@ -39,6 +40,8 @@ public:
     bool select(int course, int car, int variant = 0, int time = -1);  // loads and puts the car on the grid
     // Straight to choosing the course and car of a time attack, past the menus before.
     void skipMenus() { screen_ = kSetup; mode_ = kTimeAttack; }
+    void startIntro();
+    void startEnding();
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
     void update(const Input& in, float seconds);
     void draw();
@@ -63,7 +66,7 @@ private:
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
     enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
-                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome };
+                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
@@ -131,6 +134,10 @@ private:
     void discRecords();               // the records back to the disc's
     void toDifficulty(int at = 1);
     void difficultyFrame();
+    void toIntro();
+    void toEnding();
+    void sequenceFrame();
+    void leaveSequence();
     void toEntry(int state);
     void entryFrame();
     int nameKeys(const Input& in);
@@ -198,6 +205,8 @@ private:
     Renderer& r_;
     Hud display_;
     Menus menus_;
+    std::unique_ptr<IntroSequence> intro_;
+    std::unique_ptr<EndingSequence> ending_;
     Screen screen_ = kTop, after_ = kTop;
     Mode mode_ = kTimeAttack;
     int screenFrame_ = 0, topChoice_ = 0, optionChoice_ = 0;

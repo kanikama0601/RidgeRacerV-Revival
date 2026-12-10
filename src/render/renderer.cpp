@@ -1284,23 +1284,34 @@ void Renderer::updateHudPage(HudPage page, const Page& p) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, p.w, p.h, GL_RGBA, GL_UNSIGNED_BYTE, p.px.data());
 }
 
+void Renderer::clearHudPage(HudPage page) {
+    if (!hudTex_[page]) return;
+    glDeleteTextures(1, &hudTex_[page]);
+    hudTex_[page] = 0;
+}
+
 void Renderer::beginHud() {
     hudVerts_.clear();
     hudRuns_.clear();
 }
 
 void Renderer::hudTriangles(HudPage page, const HudCorner* c, int count) {
-    if (hudRuns_.empty() || hudRuns_.back().page != page) hudRuns_.push_back({page, int(hudVerts_.size())});
+    hudTriangles(page, page == kBar ? kBlendAdd : kBlendAlpha, c, count);
+}
+
+void Renderer::hudTriangles(HudPage page, HudBlend blend, const HudCorner* c, int count) {
+    if (hudRuns_.empty() || hudRuns_.back().page != page || hudRuns_.back().blend != blend)
+        hudRuns_.push_back({page, blend, int(hudVerts_.size())});
     for (int i = 0; i < count; ++i, ++c)
         hudVerts_.push_back({c->x, c->y, c->u, c->v, {c->in[0], c->in[1], c->in[2], c->in[3]}, {uint8_t(c->colour >> 24), uint8_t(c->colour >> 16), uint8_t(c->colour >> 8), uint8_t(c->colour)}});
 }
 
-void Renderer::hudFan(const Vec3* at, const uint32_t* colours, int count) {
+void Renderer::hudFan(const Vec3* at, const uint32_t* colours, int count, HudBlend blend) {
     for (int i = 2; i < count; ++i) {
         HudCorner c[3];
         int k = 0;
         for (int j : {0, i - 1, i}) c[k++] = {at[j].x, at[j].y, whiteU_, whiteV_, colours[j], {whiteU_, whiteV_, whiteU_, whiteV_}};
-        hudTriangles(kArt, c, 3);
+        hudTriangles(kArt, blend, c, 3);
     }
 }
 
@@ -1346,7 +1357,8 @@ void Renderer::endHud() {
         glUseProgram(r.page == kBar ? bar_ : hud_);
         glUniform2f(r.page == kBar ? uBarScreen_ : uScreen_, 2.f / float(w_), 2.f / float(h_));
         if (r.page == kBar) glUniform1f(uMost_, barMost_);
-        glBlendFunc(GL_ONE, r.page == kBar ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFunc(r.blend == kBlendAdd ? GL_ONE : r.blend == kBlendMul ? GL_DST_COLOR : GL_ONE,
+                    r.blend == kBlendAdd ? GL_ONE : r.blend == kBlendMul ? GL_SRC_ALPHA : GL_ONE_MINUS_SRC_ALPHA);
         glBindTexture(GL_TEXTURE_2D, hudTex_[r.page]);
         glDrawArrays(GL_TRIANGLES, r.from, to - r.from);
         ++stats.draws;
