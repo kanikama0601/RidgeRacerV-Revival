@@ -22,6 +22,7 @@ public:
         int lap = 1, laps = 3;
         int lapTime[3] = {-1, -1, -1}, total = -1, record = -1;  // milliseconds; negative: none
         int place = 0, cars = 0;  // with rivals: the place in place of the lap
+        int left = -1;            // 99 Trial: the time left, milliseconds; negative: none
     };
     // gap: `time` is how far behind the leader (or, leading, ahead of the second), and
     // there is no fastest.
@@ -42,6 +43,11 @@ public:
     void raceInfo(int qualify, int frame);
     void sector(const Sector& s, int frame);          // 0 to kSectorFrames
     void wrongWay(int frame);                         // 0 to kWrongWayFrames
+    void timeUp(int frame);
+    // In the section display's place, under a minute left (F_254c68 kind 2): `ms` left, `frame`
+    // 0 to 240.
+    void gameOver(int ms, int frame);                           // from 0, as the time runs out (F_256900)
+    void cover(uint32_t colour);                      // the whole screen (F_21e9b0)
     void countdown(int frame);                        // 1 to kCountdownFrames - 1 (original's F_256f68)
     void pause(int frame, int chosen, int chosenFor, const std::string& note);
     void replay(int frame, int lap, int laps, const char* camera);

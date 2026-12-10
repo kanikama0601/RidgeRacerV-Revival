@@ -112,9 +112,21 @@ public:
         int classes = 3;  // number of classes shown (1..3)
         int frame = 0;    // of the menus, for the tiles behind
         int fade = 0;     // black over it all but panel and team, 0x80 = all
-        int info = 20;    // message index in part 4 of bundle 526
+        int info = 20;    // message index in part `part` of bundle 526
+        int part = 4;     // Free Run's; Duel's 2
     };
     void carClass(const CarClass& cc, const Team& t);
+
+    // DUEL's SELECT DUEL (F_27fc00).
+    struct DuelSelect {
+        int at = 0, was = 0;  // the duel chosen and the one before: 0..3, 4 BATTLE ROYAL
+        int count = 18;       // frames since the choice changed
+        int frame = 0;        // of the menus, for the tiles behind
+        int fade = 0;         // black over it all but panel and team, 0x80 = all
+        int info = 2;         // message index in part 2 of bundle 526
+        int course[5] = {};   // each duel's course
+    };
+    void duel(const DuelSelect& d, const Team& t);
 
     // SELECT YOUR CAR (F_266ef0, F_268b88): car, engine, transmission and OK confirmation.
     struct CarSelect {
@@ -137,6 +149,7 @@ public:
     struct CourseIntro {
         int frame = 0, bgm = 2, bgmWas = 2, bgmCount = 12, bgmBarFrame = 0;
         int course = 0, time = 0, mode = 0, gp = 0, round = 0, taClass = 0, fade = 0;
+        int duel = 0;  // mode 1's: 0..3, 4 BATTLE ROYAL
         bool reverse = false, hasLogo = false;
     };
     void courseIntro(const CourseIntro& c);

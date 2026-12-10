@@ -269,7 +269,8 @@ void Hud::times(const Times& t) {
     shaded(454, 78, 103, 14, true);
     sprite(244, 0, 0, 0, 0, amber);
     static const int kRow[11] = {-36, -20, -4, 10, 26, 31, 47, 62, 73, 89, 105}, kTotal[11] = {-32, -16, -6, 10, 26, 31, 47, 62, 73, 89, 105}, kNone[3] = {20, 20, 20};
-    const int first = std::max(0, std::min(lap, t.laps) - 3);
+    // The last three laps, numbered from the lap (not the place that stands for it above).
+    const int first = std::max(0, std::min(std::max(t.lap, 1), t.laps) - 3);
     for (int i = 0; i < 3 && i < t.laps; ++i) {
         const int n = first + i + 1, prefix[3] = {n > 9 ? n / 10 : 20, n % 10, 13}, ms = t.lapTime[i];
         shaded(464, float(97 + 20 * i), 190, 16, false);
@@ -282,6 +283,16 @@ void Hud::times(const Times& t) {
     plate(132);
     sprite(248, 0, 0, 0, 0, amber);
     time(40, 150, kTotal, t.total, kNone, white, white);
+    // 99 Trial's time left, a third plate (F_253ce8 with its value at 0x28): the seconds in
+    // the places of the seconds, the tens only when not nought.
+    if (t.left >= 0) {
+        plate(168);
+        sprite(254, 120, 184, 0, 0, white);
+        sprite(249, 0, 0, 0, 0, amber);
+        const int s = t.left / 1000 % 100;
+        if (s / 10) sprite(241, 40 + float(kRow[5]), 186, s / 10, 0, white);
+        sprite(241, 40 + float(kRow[6]), 186, s % 10, 0, white);
+    }
 }
 
 void Hud::map(const Place& p, const Place* other) {
@@ -407,6 +418,21 @@ void Hud::raceInfo(int qualify, int frame) {
     text(16, 65, 376, art_.words(HudArt::kQualifyWords), lowered(art_.colour(kGreen), a));
 }
 
+// Kind 2: no heading, the panel and all else coming in over 30 frames.
+void Hud::gameOver(int ms, int frame) {
+    if (!ready() || frame < 0) return;
+    side(Left);
+    spot(HudArt::kPanel, -1, 343, 384, 104, faded(0x60606000, std::trunc(ease(frame, 30, 64))));
+    const float a = ease(frame, 30, 127);
+    char b[16];
+    std::snprintf(b, sizeof b, "%d\"%03d", ms / 1000 % 60, ms % 1000);
+    text(16, 224, 414, b, lowered(art_.colour(kAmber), a));
+    text(15, 38, 395, art_.words(HudArt::kCountdownWords), lowered(art_.colour(kRed), a));
+    const uint32_t rule = lowered(art_.colour(kGreen), a);
+    line(60, 224, 386, rule, rule);
+    text(16, 86, 372, art_.words(HudArt::kWarningWords), lowered(art_.colour(kRed), a));
+}
+
 // ---- What comes and goes ----
 
 void Hud::sector(const Sector& s, int frame) {
@@ -467,6 +493,39 @@ void Hud::wrongWay(int frame) {
     const float w = float(r_.width()) / scaleX_, run = inAndOut(frame, 30, 90, 120, w), a = inAndOut(frame, 30, 80, 112, 127);
     line(w - run, w, 256, faded(kPale, a), faded(kPale, a));
     line(0, run, 252, faded(kPale, a), faded(kPale, a));
+}
+
+// TIME IS UP (F_256900), as WRONG WAY comes in: three red copies closing on one, then in the
+// original's colour 230 (black) coming in to half, settling a little right and down; the two
+// amber lines run across and stay. The first letter is centred at the original's x 100.
+void Hud::timeUp(int frame) {
+    if (!ready() || frame < 0) return;
+    const std::string words = "TIME  IS  UP";
+    auto letters = [&](float x, float y, uint32_t colour) {
+        for (size_t i = 0; i < words.size(); ++i) {
+            const float half = (art_.letterWidth(words[i]) + 90) * 0.075f / 2;
+            if (words[i] > 32) shape(art_.letter(words[i]), x, y, 0.075f, 0.069f, 0, 0, colour);
+            if (i + 1 < words.size()) x += half + (art_.letterWidth(words[i + 1]) + 90) * 0.075f / 2;
+        }
+    };
+    side(Centre);
+    if (frame < 30) {
+        for (int k : {-1, 0, 1}) letters(100 + float(k * (30 - frame)), 246, lowered(art_.colour(226), ease(frame, 30, k ? 48 : 96)));
+    } else {
+        letters(100 + ease(frame - 30, 30, 6), 246 + ease(frame - 30, 30, 2), lowered(art_.colour(230), ease(frame - 30, 30, 64)));
+    }
+    side(Left);
+    const uint32_t c = art_.colour(224);
+    const uint32_t rule = faded(c, float(int(c & 255) + int(ease(frame, 30, 127)) - 128));
+    const float w = float(r_.width()) / scaleX_, run = ease(frame, 30, w);
+    line(0, run, 252, rule, rule);
+    line(w - run, w, 256, rule, rule);
+}
+
+void Hud::cover(uint32_t colour) {
+    if (!ready()) return;
+    side(Left);
+    box(0, 0, float(r_.width()) / scaleX_, 448, colour);
 }
 
 void Hud::countdown(int frame) {

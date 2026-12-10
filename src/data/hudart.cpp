@@ -13,7 +13,7 @@ constexpr int kColours = 510, kCommon = 524, kMaps = 674, kNeedles = 683, kBars 
 constexpr uint32_t kFonts = 0x305a20, kAdvances = 0x305b90, kCells = 0x3060d0, kSprites = 0x3061f0, kNeedlePlaces = 0x307d20, kLetterWidths = 0x307ed0,
                    kRecords = 0x30a3f8, kSectors = 0x30a7e8, kGapAdvances = 0x32a558;
 // SECTOR TIME INFORMATION, RACE INFORMATION, QUALIFY LIMIT, RANK.
-constexpr uint32_t kWords[4] = {0x32a648, 0x32a630, 0x32a620, 0x332658};
+constexpr uint32_t kWords[6] = {0x32a648, 0x32a630, 0x32a620, 0x332658, 0x32a5f8, 0x32a608};
 // What each car's rev counter is made of; -1: nothing.
 struct Meter { int8_t needle, bar, day, night; };
 // By car, as the executable's tables at 0x32a0c0 (needle, bar, day, night) have them.

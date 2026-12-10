@@ -61,6 +61,10 @@ constexpr int kTaMessages = 3;  // part 3 of bundle 526 (F_2827f8)
 constexpr uint32_t kSelectTimeOfDay = 0x32c398, kCarClassNames = 0x32cad0, kSelectCarClass = 0x32cb08;
 constexpr int kTodSprite = 43, kTodWordSprite = 44, kCarClassSprite = 96;
 constexpr int kFreeRunMessages = 4;  // part 4 of bundle 526 (F_282d78)
+constexpr int kDuelMessages = 2;     // part 2 (F_2824a8)
+// SELECT DUEL's words (F_27fc00): the five duels' names, its title, its information's heading,
+// the course and laps, and "VS".
+constexpr uint32_t kDuelNames = 0x32ca40, kSelectDuel = 0x32ca90, kDuelInfoWord = 0x32caa0, kDuelCourseWord = 0x32cab0, kDuelLapsWord = 0x32cac0, kVsWord = 0x332a40;
 // SELECT YOUR CAR: entries, bodies, engines, transmission gear counts & labels, and strings.
 constexpr uint32_t kCarEntries = 0x303848, kCarBodies = 0x303990, kCarEngines = 0x303b88, kGearCounts = 0x32ae40;
 constexpr uint32_t kSelectCar = 0x32ae30, kCarLen = 0x32ae60, kCarWidth = 0x32ae78, kCarTrans = 0x32ae90, kCarSpeed = 0x32aea8;
@@ -1435,7 +1439,58 @@ void Menus::carClass(const CarClass& cc, const Team& t) {
     const MenuArt::Sprite& panel = art_.sprite(27);
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
     guide(2);
-    info(cc.info, kFreeRunMessages);
+    info(cc.info, cc.part);
+    team(t);
+}
+
+// ---- DUEL's SELECT DUEL (F_27fc00) ----
+
+void Menus::duel(const DuelSelect& d, const Team& t) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight();
+    auto name = [&](int k) { return word(kDuelNames + uint32_t(16 * k)); };
+    slotted(d.course[d.was]);
+    slotted(d.course[d.at]);
+    hold();
+    if (d.fade > 0) rect(left, 0, right - left, 448, uint32_t(d.fade));
+    const uint32_t rule = colour(243);
+    line(200, 98, 600, 98, rule, rule);
+    line(200, 136, 600, 136, rule, rule);
+    // "VS" and the duel's name in large letters, the one before fading out under it.
+    if (d.at != 4) vectorText(word(kVsWord), 242, 131, 0.5098f, colour(243));
+    auto big = [&](int k, int by) {
+        if (k == 4) vectorText(name(k), 217, 129, 0.7f, less(colour(243), by));
+        else vectorText(name(k), 314, 131, 0.85f, less(colour(243), by));
+    };
+    big(d.at, f2i(127.f - ease(d.count, 18, 127)));
+    big(d.was, f2i(ease(d.count, 18, 127)));
+    text(0, 14, 70, word(kSelectDuel), colour(251));
+    for (int k = 0; k < 5; ++k) text(6, 43, float(138 + 28 * k), name(k), colour(k == d.at ? 248 : 251));
+    const float y = float(134 + 28 * d.at);
+    sprite(95, 12, y + 2, colour(251));
+    const uint32_t pillCol = less(colour(251), f2i(127.f - ease(d.count, 18, 127)));
+    const int half = 2 * f2i(ease(d.count, 18, float(width(6, name(d.at)) / 2)));
+    sprite(82, 32, y, pillCol, float(half + 12));
+    sprite(86, float(half + 44), y, pillCol);
+    text(6, 202, 164, word(kDuelInfoWord), colour(248));
+    std::string course = word(kDuelCourseWord);  // "COURSE : %s"
+    if (const size_t at = course.find("%s"); at != std::string::npos) course.replace(at, 2, courseName(d.course[d.at]));
+    text(6, 298, 190, course, colour(251));
+    text(6, 324, 208, word(kDuelLapsWord), colour(251));
+    Courses c;
+    c.list = {d.course[d.at], d.course[d.was]};
+    c.at = 0;
+    c.was = 1;
+    c.count = d.count;
+    c.frame = d.frame;
+    coursePictures(c);
+    release();
+
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(2);
+    info(d.info, kDuelMessages);
     team(t);
 }
 
@@ -1656,7 +1711,10 @@ void Menus::courseIntro(const CourseIntro& c) {
         if (a > 0) {
             const int rgb = f2i(ease(f - 240, 80, 120));
             const uint32_t col = (uint32_t(rgb) * 0x01010100u) | uint32_t(a);
-            const int subIdx = c.mode == 0 ? std::min(5, std::max(0, c.gp)) : c.mode == 2 ? (11 + std::min(2, std::max(0, c.taClass))) : 14;
+            // The table's rows: the GPs', the duels' from 6, the classes' from 11, a free run's 14,
+            // a 99 Trial's 15, Pac-Man's 16.
+            const int subIdx = c.mode == 0 ? std::min(5, std::max(0, c.gp)) : c.mode == 1 ? 6 + std::min(4, std::max(0, c.duel))
+                             : c.mode == 2 ? (11 + std::min(2, std::max(0, c.taClass))) : c.mode == 4 ? 15 : c.mode == 5 ? 16 : 14;
             const std::string sub = word(u32(words_->table(kIntroSubtitles + uint32_t(subIdx) * 4)));
             text(7, float(320 - width(7, sub) / 2), float(214 + rise), sub, col);
         }

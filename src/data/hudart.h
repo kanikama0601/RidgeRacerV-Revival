@@ -32,7 +32,7 @@ struct HudArt {
     // ' " + -, and a blank that stands first when the minutes are one digit.
     int gapAdvance(int glyph) const;
     // The section display's words, as the executable spells them.
-    enum Words { kSectionWords, kRaceWords, kQualifyWords, kRankWords };
+    enum Words { kSectionWords, kRaceWords, kQualifyWords, kRankWords, kWarningWords, kCountdownWords };
     std::string words(Words w) const;
     const Shape& letter(char c) const { return letters_[c < 33 || c > 126 ? 0 : size_t(c - 32)]; }
 
