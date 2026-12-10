@@ -5,6 +5,7 @@
 #include "data/ambience.h"
 #include "data/car.h"
 #include "data/course.h"
+#include "data/courseintro.h"
 #include "math3.h"
 
 namespace rrv {
@@ -64,7 +65,15 @@ public:
     // scale (RRGGBBAA, 0x80 = 1.0). Places are in pixels of the screen.
     // kMenuPicture: a menu's moving picture, sent again whenever it changes; kMenuCourse: the
     // pictures of the courses a menu shows, likewise.
-    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kHudPages };
+    void setCourseIntro(const CourseIntroData& intro);
+    void resetCourseIntro();
+    void clearCourseIntro();
+    // The flyover: the screen, in place of begin(); then, after the display, its pictures, with
+    // the next frame's spline index for the first.
+    void drawCourseIntro(int splineIndex, bool reverse);
+    void finishCourseIntro(int nextSplineIndex, bool reverse);
+
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kHudPages };
     // `in`: what of the page may show, so that the picture next to it does not.
     struct HudCorner { float x, y, u, v; uint32_t colour; float in[4]; };
     void setHudPage(HudPage page, const Page& p);
@@ -139,6 +148,23 @@ private:
     EngineGpu engines_[2];
     unsigned showroom_ = 0, showroomEnv_[2] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
+    const CourseIntroData* intro_ = nullptr;
+    CourseIntroView introView_;
+    IntroScene introScene_;
+    std::vector<IntroPoint> introVerts_;
+    unsigned introMesh_ = 0, introBlit_ = 0, introVbo_ = 0;
+    unsigned introFbo_[2] = {}, introTex_[2] = {}, introDepth_ = 0;
+    int uIntroScale_ = -1, uIntroBlitAlpha_ = -1;
+    int introW_ = 0, introH_ = 0;
+    bool introReady_ = false, introPrepared_ = false, introPending_ = false;
+    enum IntroPart { kFillB, kFillA, kScreen, kBuildings, kRoad, kMarkers, kEnd };
+    size_t introAt_[kEnd + 1] = {};
+    void ensureIntroFbo();
+    void uploadIntro();
+    void bindIntro();
+    void drawIntro(IntroPart from, IntroPart to, bool depth);
+    void blitIntro(int picture, float alpha);
+    void startIntroPicture(int picture);
     unsigned sky_ = 0, scenery_[3] = {};
     struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow; } car_{};
     Vec3 haze_;         // colour

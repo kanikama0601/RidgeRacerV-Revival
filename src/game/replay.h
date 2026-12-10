@@ -16,8 +16,12 @@ struct View { Vec3 eye, at; float zoom = 530, roll = 0; };  // zoom: distance of
 
 class ReplayCameras {
 public:
-    bool load(Disc& disc, int course);
+    bool load(Disc& disc, int course, int time = -1, bool reverse = false);
     void reset() { for (Channel& c : channels_) c = {}; }
+    bool hasIntro() const { return !intro_.empty(); }
+    int introEndFrame() const { return intro_.empty() ? 0 : intro_.back().to; }
+    void stepIntro();
+    View introView(int frame, const Vehicle& v, const Road& road) const;
     // One frame. Channel 0 changes between two lists by lap; channel 1 follows closely.
     void step(const Vehicle& v, const Road& road, int lap);
     bool cut(int channel) const { return channels_[channel].fresh; }  // a new shot began this frame
@@ -39,7 +43,9 @@ private:
     struct Channel { const Shot* shot = nullptr; bool moving = false, fresh = false; int frames = 0; float part = 0; };
     const Shot* find(const std::vector<Shot>& list, int point) const;
     static Vec3 place(const Point& p, const Vehicle& v, const Road& road);
+    View evalShot(const Shot& s, float part, const Vehicle& v, const Road& road, bool allowShake) const;
 
+    std::vector<Shot> intro_;
     std::vector<Shot> lists_[3];  // channel 1's, and channel 0's two
     Channel channels_[kChannels];
     uint32_t seed_ = 1;

@@ -11,7 +11,7 @@ endif()
 
 add_library(rrv STATIC
   src/audio/audio.cpp src/audio/bank.cpp src/audio/mixer.cpp src/audio/music.cpp
-  src/data/ambience.cpp src/data/car.cpp src/data/course.cpp src/data/disc.cpp src/data/gsmem.cpp src/data/hudart.cpp src/data/menuart.cpp src/data/lzss.cpp
+  src/data/ambience.cpp src/data/car.cpp src/data/course.cpp src/data/courseintro.cpp src/data/disc.cpp src/data/gsmem.cpp src/data/hudart.cpp src/data/menuart.cpp src/data/lzss.cpp
   src/data/mesh.cpp src/data/road.cpp src/data/showroom.cpp
   src/game/carsound.cpp src/game/carspec.cpp src/game/effects.cpp src/game/game.cpp src/game/hud.cpp src/game/menus.cpp src/game/replay.cpp src/game/rival.cpp src/game/save.cpp src/game/vehicle.cpp src/render/renderer.cpp)
 target_include_directories(rrv PUBLIC src)
@@ -22,8 +22,9 @@ set(RRV_VERSION 01.00 CACHE STRING "version shown on the Vita, as NN.NN")
 if(VITA)
   include("${VITASDK}/share/vita.cmake" REQUIRED)
   target_compile_options(rrv PUBLIC -O3 -mcpu=cortex-a9 -mfpu=neon -ffast-math -fno-rtti)
-  # The car's calculations follow the original's order, which fast math would change.
-  set_source_files_properties(src/game/vehicle.cpp src/game/rival.cpp src/data/road.cpp PROPERTIES COMPILE_OPTIONS -fno-fast-math)
+  # The car's calculations and the course introduction's projection follow the original's
+  # order, which fast math would change.
+  set_source_files_properties(src/game/vehicle.cpp src/game/rival.cpp src/data/road.cpp src/data/courseintro.cpp PROPERTIES COMPILE_OPTIONS -fno-fast-math)
   target_include_directories(rrv PUBLIC src/platform/shark)
   add_executable(rrv_vita src/platform/vita_main.cpp src/platform/shark/shark.cpp)
   target_link_libraries(rrv_vita rrv vitaGL mathneon SceShaccCgExt taihen_stub

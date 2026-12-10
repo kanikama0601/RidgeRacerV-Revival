@@ -17,6 +17,7 @@ public:
 
     // The game's thread. `file` is an entry of R5.ALL, or -1 for silence.
     void play(int file, float level, bool loop = true, int pair = 0);
+    void setPair(int pair);
     void setFade(float f);  // on top of its level
     int file() const { return file_; }
 
@@ -32,7 +33,7 @@ private:
     // The reader's own:
     uint32_t reading_ = 0;
     size_t next_ = 0;
-    int before_[2][2] = {};
+    int before_[4][2] = {};
     std::vector<uint8_t> packed_;
     std::vector<int16_t> fresh_;
 

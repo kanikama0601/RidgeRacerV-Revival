@@ -22,7 +22,10 @@ constexpr uint32_t kDistanceWord = 0x32b6a0, kKm = 0x332990;
 constexpr uint32_t kGuideWords[4] = {0x32ec40, 0x32ec88, 0x32ecb0, 0x333248};
 // Entries of R5.ALL: the table of colours (after a head of 32), the moving pictures of the
 // choices, the team's name's letters, the information's messages.
-constexpr int kColourFile = 510, kClipFile = 682, kLogoFile = 511, kMessageFile = 526;
+constexpr int kColourFile = 510, kIntroFontFile = 513, kClipFile = 682, kLogoFile = 511, kMessageFile = 526, kIntroPosFile = 1134;
+constexpr uint32_t kIntroSubtitles = 0x304358, kIntroRounds = 0x3133f8;
+constexpr uint32_t kBgmNames = 0x311390, kBgmTracks = 0x311480, kBgmMute = 0x329c78, kRandomPlay = 0x329c88, kBgmFormat = 0x329c98;
+constexpr uint32_t kTodNames = 0x32c7b0, kTodFormat = 0x32c7c8, kLapLenFormat = 0x32c7e0;
 constexpr uint32_t kCells = 0x3060d0;        // each font's width, height and columns, by its number mod 12
 constexpr uint32_t kSpriteTable = 0x3044f8;  // the pictures: TEX0, then where they go and lie, 24 bytes each
 constexpr int kFirstClip = 3;  // of 682's parts: those before are how it is sent
@@ -58,6 +61,10 @@ constexpr int kTaMessages = 3;  // part 3 of bundle 526 (F_2827f8)
 constexpr uint32_t kSelectTimeOfDay = 0x32c398, kCarClassNames = 0x32cad0, kSelectCarClass = 0x32cb08;
 constexpr int kTodSprite = 43, kTodWordSprite = 44, kCarClassSprite = 96;
 constexpr int kFreeRunMessages = 4;  // part 4 of bundle 526 (F_282d78)
+constexpr int kDuelMessages = 2;     // part 2 (F_2824a8)
+// SELECT DUEL's words (F_27fc00): the five duels' names, its title, its information's heading,
+// the course and laps, and "VS".
+constexpr uint32_t kDuelNames = 0x32ca40, kSelectDuel = 0x32ca90, kDuelInfoWord = 0x32caa0, kDuelCourseWord = 0x32cab0, kDuelLapsWord = 0x32cac0, kVsWord = 0x332a40;
 // SELECT YOUR CAR: entries, bodies, engines, transmission gear counts & labels, and strings.
 constexpr uint32_t kCarEntries = 0x303848, kCarBodies = 0x303990, kCarEngines = 0x303b88, kGearCounts = 0x32ae40;
 constexpr uint32_t kSelectCar = 0x32ae30, kCarLen = 0x32ae60, kCarWidth = 0x32ae78, kCarTrans = 0x32ae90, kCarSpeed = 0x32aea8;
@@ -140,6 +147,8 @@ bool Menus::load(Disc& disc) {
     if (!disc.load(kColourFile, colours_) || colours_.size() < 32 + 256 * 4) return false;
     if (!disc.load(kClipFile, clips_) || !disc.load(kLogoFile, logoFont_) || !disc.load(kMessageFile, messages_) || !disc.load(kRingFile, ringFont_))
         return false;
+    disc.load(kIntroFontFile, introFont_);
+    disc.load(kIntroPosFile, introPos_);
     cells_ = disc.table(kCells);
     sprites_ = disc.table(kSpriteTable);
     courseTable_ = disc.table(kCourseTable);
@@ -168,6 +177,7 @@ bool Menus::load(Disc& disc) {
     pictureClip_ = pictureFrame_ = -1;
     coursePage_ = {kCoursePage, kCoursePage, false, std::vector<uint32_t>(size_t(kCoursePage) * kCoursePage)};
     r_.setHudPage(Renderer::kMenuCourse, coursePage_);
+    r_.setHudPage(Renderer::kMenuLogo, {396, 24, false, std::vector<uint32_t>(396 * 24, 0u)});
     slot_[0] = slot_[1] = -1;
     resetPanel();
     return true;
@@ -1429,7 +1439,58 @@ void Menus::carClass(const CarClass& cc, const Team& t) {
     const MenuArt::Sprite& panel = art_.sprite(27);
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
     guide(2);
-    info(cc.info, kFreeRunMessages);
+    info(cc.info, cc.part);
+    team(t);
+}
+
+// ---- DUEL's SELECT DUEL (F_27fc00) ----
+
+void Menus::duel(const DuelSelect& d, const Team& t) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight();
+    auto name = [&](int k) { return word(kDuelNames + uint32_t(16 * k)); };
+    slotted(d.course[d.was]);
+    slotted(d.course[d.at]);
+    hold();
+    if (d.fade > 0) rect(left, 0, right - left, 448, uint32_t(d.fade));
+    const uint32_t rule = colour(243);
+    line(200, 98, 600, 98, rule, rule);
+    line(200, 136, 600, 136, rule, rule);
+    // "VS" and the duel's name in large letters, the one before fading out under it.
+    if (d.at != 4) vectorText(word(kVsWord), 242, 131, 0.5098f, colour(243));
+    auto big = [&](int k, int by) {
+        if (k == 4) vectorText(name(k), 217, 129, 0.7f, less(colour(243), by));
+        else vectorText(name(k), 314, 131, 0.85f, less(colour(243), by));
+    };
+    big(d.at, f2i(127.f - ease(d.count, 18, 127)));
+    big(d.was, f2i(ease(d.count, 18, 127)));
+    text(0, 14, 70, word(kSelectDuel), colour(251));
+    for (int k = 0; k < 5; ++k) text(6, 43, float(138 + 28 * k), name(k), colour(k == d.at ? 248 : 251));
+    const float y = float(134 + 28 * d.at);
+    sprite(95, 12, y + 2, colour(251));
+    const uint32_t pillCol = less(colour(251), f2i(127.f - ease(d.count, 18, 127)));
+    const int half = 2 * f2i(ease(d.count, 18, float(width(6, name(d.at)) / 2)));
+    sprite(82, 32, y, pillCol, float(half + 12));
+    sprite(86, float(half + 44), y, pillCol);
+    text(6, 202, 164, word(kDuelInfoWord), colour(248));
+    std::string course = word(kDuelCourseWord);  // "COURSE : %s"
+    if (const size_t at = course.find("%s"); at != std::string::npos) course.replace(at, 2, courseName(d.course[d.at]));
+    text(6, 298, 190, course, colour(251));
+    text(6, 324, 208, word(kDuelLapsWord), colour(251));
+    Courses c;
+    c.list = {d.course[d.at], d.course[d.was]};
+    c.at = 0;
+    c.was = 1;
+    c.count = d.count;
+    c.frame = d.frame;
+    coursePictures(c);
+    release();
+
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(2);
+    info(d.info, kDuelMessages);
     team(t);
 }
 
@@ -1544,6 +1605,192 @@ void Menus::carSelect(const CarSelect& c) {
     guide(c.guide);
     info(c.info, kCarMessages);
     if (c.fadePanel && c.fade > 0) rect(left, 0, wide, 448, uint32_t(c.fade));
+}
+
+void Menus::setIntroLogo(const Page& logo) {
+    if (logo.w > 0 && logo.h > 0 && !logo.px.empty()) r_.setHudPage(Renderer::kMenuLogo, logo);
+}
+
+int Menus::bgmRowForTrack(const Disc& disc, int trackNo) {
+    const uint8_t* tbl = disc.table(kBgmTracks);
+    if (!tbl) return -1;
+    for (int i = 0; i < 20; ++i) {
+        const int32_t v = int32_t(u32(tbl + size_t(i) * 248));
+        if (v == trackNo) return i + 1;
+    }
+    return -1;
+}
+
+std::string Menus::songLabel(int bgm) const {
+    if (!words_) return "";
+    if (bgm <= 0) return word(kBgmMute);
+    if (bgm == 1) return word(kRandomPlay);
+    const int trackNo = bgm - 1;
+    const int row = bgmRowForTrack(*words_, trackNo);
+    const std::string title = row >= 0 ? words_->text(kBgmNames + uint32_t(row) * 248) : "";
+    char b[256];
+    const std::string fmt = word(kBgmFormat);
+    std::snprintf(b, sizeof b, fmt.empty() ? "%02d. %s" : fmt.c_str(), trackNo, title.c_str());
+    return b;
+}
+
+void Menus::stripsRotX(int g, float xCenter, float gx, float gy, float gscale, float rotRad, uint32_t c243) {
+    size_t from = 0, size = 0;
+    if (!part(introFont_, uint32_t(g), from, size) || size < 4) return;
+    const uint8_t* e = &introFont_[from];
+    const int count = u16(e);
+    size_t at = 4;
+    const uint32_t cs[3] = {c243, c243, c243};
+    const float cr = std::cos(rotRad), sr = std::sin(rotRad);
+    newCall();
+    for (int k = 0; k < count && at + 4 <= size; ++k) {
+        const uint32_t n = u32(e + at);
+        at += 4;
+        if (n > (size - at) / 8) break;
+        std::vector<float> p(size_t(n) * 2);
+        for (uint32_t i = 0; i < n; ++i) {
+            const float lx = float(s16(e + at + size_t(i) * 8)) / 16.f * gscale;
+            const float ly = float(s16(e + at + size_t(i) * 8 + 2)) / 16.f * gscale * 0.92f;
+            const float ry = ly * cr;
+            const float rz = -ly * sr;
+            const float persp = 512.f / (772.f + rz);
+            p[size_t(i) * 2] = xCenter + gx + lx * persp;
+            p[size_t(i) * 2 + 1] = gy + ry * persp;
+        }
+        for (uint32_t i = 2; i < n; ++i) {
+            const float t[6] = {p[(size_t(i) - 2) * 2], p[(size_t(i) - 2) * 2 + 1], p[(size_t(i) - 1) * 2],
+                                p[(size_t(i) - 1) * 2 + 1], p[size_t(i) * 2], p[size_t(i) * 2 + 1]};
+            triangle(t, cs);
+        }
+        at += size_t(n) * 8;
+    }
+}
+
+void Menus::introVectorWord(int entryIdx, float xCenter, float rotRad, uint32_t c243) {
+    if (entryIdx < 0 || entryIdx >= 11 || size_t(entryIdx + 1) * 256 > introPos_.size()) return;
+    const std::string s = entryIdx < 7 ? courseName(entryIdx) : word(u32(words_->table(kIntroRounds + uint32_t(entryIdx - 7) * 4)));
+    for (size_t i = 0; i < s.size() && i < 16; ++i) {
+        if (uint8_t(s[i]) <= 32) continue;
+        const uint8_t* p = &introPos_[size_t(entryIdx) * 256 + i * 16];
+        const float gx = f32(p), gy = f32(p + 4), gscale = f32(p + 8);
+        stripsRotX(int(uint8_t(s[i])) - 33, xCenter, gx, gy, gscale, rotRad, c243);
+    }
+}
+
+void Menus::courseIntro(const CourseIntro& c) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight(), wide = right - left;
+    const int f = c.frame;
+
+    hold();
+    if (c.fade > 0) rect(left, 0, wide, 448, uint32_t(c.fade));
+
+    // Horizontal rule that grows left-to-right and rises with logo (F_265c50 lines 59-82).
+    const int rise = f2i(ease(f - 240, 120, -160));
+    if (f > 0) {
+        const float y = float(210 + rise);
+        const float x1 = float(f < 180 ? 50 + f * 3 : 590);
+        const int lv = std::max(0, 127 - f2i(inAndOut(f, 100, 240, 320, 120)));
+        const uint32_t cLine = (uint32_t(lv) * 0x01010100u) | 0x80u;
+        line(50, y, x1, y, cLine, cLine);
+    }
+
+    // Mode / GP logo (sprite 271 via kMenuLogo) + subtitle (F_265c50 lines 84-192).
+    if (c.hasLogo) {
+        const int a = f2i(ease(f - 120, 80, 127));
+        if (a > 0) {
+            const int rgb = f2i(ease(f - 240, 80, 120));
+            const uint32_t col = (uint32_t(rgb) * 0x01010100u) | uint32_t(a);
+            newCall();
+            quad(Renderer::kMenuLogo, 120.f, float(184 + rise), 396.f, 24.f, 0.f, 0.f, 396.f, 24.f, 396.f, 24.f, col);
+        }
+    }
+    {
+        const int a = f2i(ease(f - 140, 80, 127));
+        if (a > 0) {
+            const int rgb = f2i(ease(f - 240, 80, 120));
+            const uint32_t col = (uint32_t(rgb) * 0x01010100u) | uint32_t(a);
+            // The table's rows: the GPs', the duels' from 6, the classes' from 11, a free run's 14,
+            // a 99 Trial's 15, Pac-Man's 16.
+            const int subIdx = c.mode == 0 ? std::min(5, std::max(0, c.gp)) : c.mode == 1 ? 6 + std::min(4, std::max(0, c.duel))
+                             : c.mode == 2 ? (11 + std::min(2, std::max(0, c.taClass))) : c.mode == 4 ? 15 : c.mode == 5 ? 16 : 14;
+            const std::string sub = word(u32(words_->table(kIntroSubtitles + uint32_t(subIdx) * 4)));
+            text(7, float(320 - width(7, sub) / 2), float(214 + rise), sub, col);
+        }
+    }
+
+    // 3D rotating ROUND 1..4 (GP mode only, F_265c50 lines 200-248).
+    if (c.mode == 0) {
+        const int a = f2i(inAndOut(f - 300, 60, 80, 140, 127));
+        if (a > 0) {
+            const float deg = -90.f + ease(f - 300, 107, 90);
+            const int roundIdx = std::min(3, std::max(0, c.round));
+            introVectorWord(7 + roundIdx, 320.f, deg * kPi / 180.f, less(colour(243), 127 - a));
+        }
+    }
+
+    // 3D rotating + triple-splitting course name (F_265c50 lines 249-326).
+    {
+        const int a = f2i(inAndOut(f - 400, 40, 80, 140, 127));
+        if (a > 0) {
+            const float deg = -90.f + inAndOut(f - 400, 40, 80, 140, 90);
+            const uint32_t col = less(colour(243), 127 - a);
+            for (int s3 = -1; s3 <= 1; ++s3) {
+                if (s3 != 0 && f < 480) continue;
+                const float xc = 320.f + float(s3 * 2 * (460 - f));
+                introVectorWord(c.course % 7, xc, deg * kPi / 180.f, col);
+            }
+        }
+    }
+
+    // Black transition flash at frame 460..491 (F_265c50 lines 328-343).
+    if (f >= 460 && f < 492) {
+        const int a = std::max(0, 127 - f2i(ease(f - 460, 30, 127)));
+        if (a > 0) rect(left, 0, wide, 448, uint32_t(a));
+    }
+
+    if (f >= 461) {
+        // BGM selector bar (F_24e9c8).
+        const int dir = (c.bgm == c.bgmWas - 1 || c.bgm == c.bgmWas + 15) ? 1 : -1;
+        const int xc = dir == 1 ? f2i(ease(c.bgmCount, 12, 640)) - 320 : f2i(ease(c.bgmCount, 12, -640)) + 960;
+        const std::string curLabel = songLabel(c.bgm);
+        const int cw = width(6, curLabel);
+        text(6, float(xc - cw / 2), 393.f, curLabel, less(colour(252), 127 - f2i(ease(c.bgmCount, 12, 127))));
+        if (c.bgmCount < 30 && c.bgmWas != c.bgm) {
+            const std::string wasLabel = songLabel(c.bgmWas);
+            const int ww = width(6, wasLabel);
+            text(6, float(xc + dir * 640 - ww / 2), 393.f, wasLabel, less(colour(252), f2i(ease(c.bgmCount, 30, 127))));
+        }
+        arrow(31.f, 400.f, 5.f, 2, colour(243));
+        arrow(610.f, 400.f, 5.f, 3, colour(243));
+        const int barH = f2i(ease(c.bgmBarFrame, 30, 28));
+        if (barH > 0) rect(left, 386.f, wide, float(barH), 0x00000060u);
+        const float barW = float(f2i(ease(c.bgmBarFrame, 60, 640)));
+        if (barW > 0) {
+            line(0.f, 384.f, barW, 384.f, colour(243), colour(243));
+            line(640.f, 414.f, 640.f - barW, 414.f, colour(243), colour(243));
+        }
+
+        // Course info at bottom-left (F_27d7b0).
+        const int infoAlpha = f2i(ease(f - 500, 60, 127));
+        const int ruleW = f2i(ease(f - 500, 60, 420));
+        if (ruleW > 0) line(0.f, 337.f, float(ruleW), 337.f, colour(243), 0x80808000u);
+        if (infoAlpha > 0) {
+            const uint32_t cInfo = less(colour(251), 127 - infoAlpha);
+            text(1, 20.f, 320.f, courseName(c.course % 7), cInfo);
+            const int tod = std::min(2, std::max(0, c.time));
+            const std::string todWord = word(kTodNames + uint32_t(tod * 8));
+            text(6, 20.f, 342.f, named(word(kTodFormat), todWord), cInfo);
+            const int length = int(int16_t(u16(courseTable_ + 36 * (c.course % 7) + 22)));
+            text(6, 27.f, 356.f, fill(word(kLapLenFormat), {double(length / 1000), double(length % 1000)}), cInfo);
+        }
+    } else {
+        // Backdrop ramps black -> 220 (0..100), holds (100..240) and ramps back to black (240..320): untextured, so raw.
+        const int bg = f2i(inAndOut(f, 100, 240, 320, 220));
+        rect(left, 0, wide, 448, (uint32_t(bg) * 0x01010100u) | 0x80u);
+    }
+    release();
 }
 
 }  // namespace rrv

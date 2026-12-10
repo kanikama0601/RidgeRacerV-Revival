@@ -10,6 +10,11 @@ namespace {
 
 // By course, for the races' direction.
 const int kFiles[] = {464, 467, 469, 472, 474, 476, 478};
+// ELF table 0x302010: (reverse * 21 + course * 3 + time) -> R5.ALL file ID.
+const int kCameraFiles[42] = {
+    464, 465, 466, 467, 468, 467, 469, 470, 471, 472, 473, 472, 474, 474, 475, 476, 476, 477, 478, 478, 478,
+    479, 480, 481, 482, 483, 482, 484, 485, 486, 487, 488, 487, 489, 489, 490, 491, 491, 492, 493, 493, 493,
+};
 
 // What a camera's place is measured from; kWorld: the course itself.
 enum PointKind { kFromCar, kOnCar, kWorld, kOnRoad, kAheadOnRoad };
@@ -32,14 +37,16 @@ float ease(float t, float in, float out) {
 
 }  // namespace
 
-bool ReplayCameras::load(Disc& disc, int course) {
+bool ReplayCameras::load(Disc& disc, int course, int time, bool reverse) {
+    intro_.clear();
+    for (auto& l : lists_) l.clear();
+    if (course < 0 || course >= 7) return false;
+    const int file = (time >= 0 && time < 3) ? kCameraFiles[(reverse ? 21 : 0) + course * 3 + time] : kFiles[course];
     std::vector<uint8_t> f;
-    if (!disc.load(kFiles[course], f) || f.size() < 20 || u32(&f[0]) != 4) return false;
+    if (!disc.load(file, f) || f.size() < 20 || u32(&f[0]) != 4) return false;
     reset();
-    for (int l = 0; l < 3; ++l) {
-        std::vector<Shot>& out = lists_[l];
+    auto parseList = [&](size_t base, std::vector<Shot>& out) -> bool {
         out.clear();
-        const size_t base = u32(&f[8 + size_t(l) * 4]);
         if (base + 16 > f.size()) return false;
         const size_t n = u32(&f[base + 8]), first = base + u32(&f[base + 12]);
         if (!n || n > 256 || first + n * 16 > f.size()) return false;
@@ -72,7 +79,12 @@ bool ReplayCameras::load(Disc& disc, int course) {
             }
             out.push_back(s);
         }
-    }
+        return true;
+    };
+    const size_t list0 = u32(&f[4]);
+    if (list0 >= 20 && list0 + 16 <= f.size()) parseList(list0, intro_);
+    for (int l = 0; l < 3; ++l)
+        if (!parseList(u32(&f[8 + size_t(l) * 4]), lists_[l])) return false;
     return true;
 }
 
@@ -127,32 +139,54 @@ Vec3 ReplayCameras::place(const Point& p, const Vehicle& v, const Road& road) {
     }
 }
 
-View ReplayCameras::view(int channel, const Vehicle& v, const Road& road) const {
-    const Channel& c = channels_[channel];
+void ReplayCameras::stepIntro() {
+    for (float& s : sway_) {
+        seed_ = seed_ * 0x41c64e6du + 0x3039u;
+        s += ((float(seed_ >> 16) / 32768 - 1) * 1.6f - s) * 0.03125f;
+    }
+}
+
+View ReplayCameras::evalShot(const Shot& s, float part, const Vehicle& v, const Road& road, bool allowShake) const {
     View r;
-    if (!c.shot) return r;
-    const Shot& s = *c.shot;
     auto between = [&](const Point* p) {
         if (!s.moves) return place(p[0], v, road);
-        if (p[0].kind == p[1].kind && p[0].kind == kOnRoad) return place({p[0].kind, p[0].v + (p[1].v - p[0].v) * c.part}, v, road);
+        if (p[0].kind == p[1].kind && p[0].kind == kOnRoad) return place({p[0].kind, p[0].v + (p[1].v - p[0].v) * part}, v, road);
         const Vec3 a = place(p[0], v, road), b = place(p[1], v, road);
-        return a + (b - a) * c.part;
+        return a + (b - a) * part;
     };
     r.eye = between(s.eye);
     r.at = between(s.at);
-    const float t = s.moves ? c.part : 0;
+    const float t = s.moves ? part : 0;
     r.zoom = lerp(s.zoom[0], s.moves ? s.zoom[1] : s.zoom[0], t);
     r.roll = lerp(s.roll[0], s.moves ? s.roll[1] : s.roll[0], t);
     const Vec3 d = r.at - r.eye;
     const float distance = std::sqrt(dot(d, d));
     if (s.zoomByDistance) r.zoom = std::min(std::max(distance * 16 * s.zoomScale, s.zoomMin), s.zoomMax);
-    if (s.shakes) {
+    if (allowShake && s.shakes) {
         const Vec3 right = norm(cross({0, 1, 0}, d)), down = norm(cross(d, right));
         const Vec3 sway = (right * sway_[0] + down * sway_[1]) * (1 / 16.f);
         r.eye = r.eye + sway;
         r.at = r.at + sway * (distance * 16 * 0.00142857141f * float(s.shake ? s.shake + 1 : 1));
     }
     return r;
+}
+
+View ReplayCameras::introView(int frame, const Vehicle& v, const Road& road) const {
+    if (intro_.empty()) return {};
+    const Shot* chosen = &intro_.back();
+    for (const Shot& s : intro_) {
+        if (frame < s.to) { chosen = &s; break; }
+    }
+    const int shotStart = chosen->to - chosen->from;
+    const float localSec = float(frame - shotStart) / 60.f;
+    const float part = chosen->moves ? ease(localSec / chosen->seconds, chosen->easeIn, chosen->easeOut) : 0.f;
+    return evalShot(*chosen, part, v, road, true);
+}
+
+View ReplayCameras::view(int channel, const Vehicle& v, const Road& road) const {
+    const Channel& c = channels_[channel];
+    if (!c.shot) return {};
+    return evalShot(*c.shot, c.part, v, road, true);
 }
 
 }  // namespace rrv

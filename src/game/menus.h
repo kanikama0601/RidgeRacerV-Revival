@@ -112,9 +112,21 @@ public:
         int classes = 3;  // number of classes shown (1..3)
         int frame = 0;    // of the menus, for the tiles behind
         int fade = 0;     // black over it all but panel and team, 0x80 = all
-        int info = 20;    // message index in part 4 of bundle 526
+        int info = 20;    // message index in part `part` of bundle 526
+        int part = 4;     // Free Run's; Duel's 2
     };
     void carClass(const CarClass& cc, const Team& t);
+
+    // DUEL's SELECT DUEL (F_27fc00).
+    struct DuelSelect {
+        int at = 0, was = 0;  // the duel chosen and the one before: 0..3, 4 BATTLE ROYAL
+        int count = 18;       // frames since the choice changed
+        int frame = 0;        // of the menus, for the tiles behind
+        int fade = 0;         // black over it all but panel and team, 0x80 = all
+        int info = 2;         // message index in part 2 of bundle 526
+        int course[5] = {};   // each duel's course
+    };
+    void duel(const DuelSelect& d, const Team& t);
 
     // SELECT YOUR CAR (F_266ef0, F_268b88): car, engine, transmission and OK confirmation.
     struct CarSelect {
@@ -133,11 +145,26 @@ public:
     };
     void carSelect(const CarSelect& c);
 
+    // Course Introduction (F_265c50, F_27d7b0, F_24e9c8, F_2b5238).
+    struct CourseIntro {
+        int frame = 0, bgm = 2, bgmWas = 2, bgmCount = 12, bgmBarFrame = 0;
+        int course = 0, time = 0, mode = 0, gp = 0, round = 0, taClass = 0, fade = 0;
+        int duel = 0;  // mode 1's: 0..3, 4 BATTLE ROYAL
+        bool reverse = false, hasLogo = false;
+    };
+    void courseIntro(const CourseIntro& c);
+    void setIntroLogo(const Page& logo);
+    static int bgmRowForTrack(const Disc& disc, int trackNo);
+    std::string songLabel(int bgm) const;
+
     struct Item { std::string name, value; bool enabled = true; };
     void list(const std::string& label, const std::vector<Item>& items, int chosen, const std::string& note);
     void message(const std::string& label, const std::string& text);
 
 private:
+    std::vector<uint8_t> introFont_, introPos_;
+    void stripsRotX(int g, float xCenter, float gx, float gy, float gscale, float rotRad, uint32_t colour);
+    void introVectorWord(int entryIdx, float xCenter, float rotRad, uint32_t colour);
     enum Side { Left, Centre, Right };
     void side(Side s);
     void quad(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float uw, float vh, float pw, float ph, uint32_t colour);

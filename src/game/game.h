@@ -7,6 +7,7 @@
 #include "data/ambience.h"
 #include "data/car.h"
 #include "data/course.h"
+#include "data/courseintro.h"
 #include "data/disc.h"
 #include "data/road.h"
 #include "data/showroom.h"
@@ -57,15 +58,14 @@ public:
     static constexpr float kStep = Vehicle::kDt;
 
 private:
-    enum State { Menu, Countdown, Race, Finished, Paused };
+    enum State { Menu, PreRace, Countdown, Race, Finished, Paused };
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect };
+    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
-    // The original's modes, in its order; those with rivals other than the Grand Prix
-    // cannot be played here yet.
+    // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
     enum Mode { kGrandPrix, kDuel, kTimeAttack, kPylon, kFreeRun, kTrial, kPacMan, kModeExit, kModes_ };
     enum Option { kGearbox, kMusic, kView, kOptionExit, kOptions_ };
     void menu(const Input& in);
@@ -82,16 +82,27 @@ private:
     void toTimeOfDay();      // SELECT Time of Day, from its start
     void timeOfDayFrame();   // what it does each frame
     void toCarClass();       // SELECT Car Class, from its start
+    void toDuel();           // SELECT DUEL, from its start
+    void duelFrame();        // what it does each frame
     void carClassFrame();    // what it does each frame
     void toCarSelect();      // SELECT YOUR CAR, from its start
     void carSelectFrame();   // what it does each frame
+    void toCourseIntro();
+    void courseIntroFrame();
+    void startCountdown();
+    int introDefaultBgm() const;
+    int introDefaultSpline() const;
+    int introLogoIndex() const;
     void invalidateCarSlots();
     int showroomCarSlot(int item);
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
     void loadSave();
     std::string songName() const;
-    int laps() const { return mode_ == kFreeRun ? 99 : mode_ == kGrandPrix ? gpLaps_ : kRaceLaps; }
+    int laps() const { return mode_ == kFreeRun || mode_ == kTrial ? 99 : mode_ == kGrandPrix ? gpLaps_ : kRaceLaps; }
+    // Races with rivals: the original's modes 0 (Grand Prix) and 4 (99 Trial) show the gaps
+    // to them; 1 (Duel) and 5 (Pac-Man) only count down.
+    bool showsGaps() const { return mode_ == kGrandPrix || mode_ == kTrial; }
     static constexpr int kRaceLaps = 3;
     void step(const Controls& c);
     void resetRace();
@@ -99,7 +110,7 @@ private:
     void startDrive();
     void toMenu();
     void playSong();
-    enum Beep { kMove = 0, kBack = 1, kChoose = 2, kNotice = 6, kWhoosh = 8, kRound = 9, kPage = 10, kOpen = 11 };  // of the menus' bank
+    enum Beep { kMove = 0, kBack = 1, kChoose = 2, kNotice = 6, kExtend = 7, kWhoosh = 8, kRound = 9, kPage = 10, kOpen = 11 };  // of the menus' bank
     void beep(Beep b, int volume = 65535, int pan = 64) { audio_.voices.play(beeps_, b, Mixer::kPlain, volume, pan, true); }
     void hear();
     Camera viewFrom(Vec3 eye, Vec3 at, Vec3 up, float zoom) const;
@@ -123,8 +134,9 @@ private:
     int gpRaces(int gp) const;
     bool gpPlayable(int gp) const;
     bool startGp();                   // its first race
-    bool loadRace();                  // the course and rivals of race gpRace_
+    bool loadRace(bool drive = true);  // the course and rivals of race gpRace_
     bool loadRivals();
+    bool startRivalRace(int course, int car, int time);  // a Duel, 99 Trial or Pac-Man race
     void newSeeds();
     void stepRivals(Vehicle::Phase phase);
     void rank();
@@ -207,11 +219,31 @@ private:
     int todState_ = 0, todAt_ = 0, todWas_ = 0, todCount_ = 0, todIn_ = 0x80, todOut_ = 0, todFade_ = 0x80;
     Input todKeys_;
     int ccState_ = 0, ccClass_ = 0, ccWas_ = 0, ccCount_ = 20, ccIn_ = 0x80, ccOut_ = 0, ccFade_ = 0x80, freeClass_ = 0;
+    int ccClasses_ = kTaClasses;  // the original's F_2806e8 is given how many: Duel's two
     Input ccKeys_;
+    // DUEL's SELECT DUEL (F_27f8e8, drawn by F_27fc00): 0 fading in, 1 choosing, 2 fading out to
+    // the race, 3 back. duel_: the original's duel number, 0..3 against one car, 4 BATTLE ROYAL.
+    int dsState_ = 0, dsAt_ = 0, dsWas_ = 0, dsCount_ = 18, dsIn_ = 0x80, dsOut_ = 0, dsFade_ = 0x80;
+    int duel_ = 0, duelClass_ = 0;
+    Input dsKeys_;
+    std::vector<int> rivalGrid_;  // each rival's place on the grid, from the front
+    // The race's time limit (F_213d60, F_2149e8, F_212120), in every race but a free run:
+    // timeLeft_ the frames left (0x1dbf254; -1: none). 99 Trial and Grand Prix 2 add a time at
+    // each line from a table (file 245 or 244, at timeFrom_): timeCount_ of them (0: none, the
+    // original's flag 0x1dbe534), timeAt_ the next (0x1dbf25c). timeShown_ in milliseconds
+    // (0x1dbf258); timeUpFrame_ frames since the time ran out (-1: it has not). The others show
+    // COUNTDOWN TO GAME OVER in the last minute: overFrame_ its count (0x1dbf260), overShown_
+    // the count it is drawn at this frame (-1: not drawn).
+    std::vector<uint8_t> timeFile_;
+    int timeFileNo_ = -1;
+    size_t timeFrom_ = 0;
+    int timeLeft_ = -1, timeCount_ = 0, timeAt_ = 0, timeShown_ = 0, timeUpFrame_ = -1, overFrame_ = 0, overShown_ = -1;
+    void clockTime();
+    void countOver();
     bool pickChosen_ = false;   // the car is then chosen for the course chosen there
     // SELECT YOUR CAR: showroom cars, engine slots, camera and state machine.
     struct ShowroomItem { int carId[2] = {}; int engines = 1; };
-    struct ShowroomSlot { int model = -1, variant = -1, stamp = 0; float wheelY = 0, midZ = 0; };
+    struct ShowroomSlot { int model = -1, variant = -1, paint = -1, stamp = 0; float wheelY = 0, midZ = 0; };
     enum CsFade { kCsIntro, kCsLive, kCsFadeConfirm, kCsConfirmIn, kCsConfirmLive, kCsFadeTrans, kCsTransIn, kCsFadeRace, kCsFadeBack };
     static constexpr int kShowroomSlots = 5;  // slots 1..5 in Renderer
     ShowroomArt showroom_;
@@ -223,6 +255,12 @@ private:
     int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, csClock_ = 0, pendingCourse_ = 0, pendingTime_ = 0;
     float csCamZ_ = -1800, csCamPitch_ = -kPi * 0.5f, csCamDistOff_ = -73.6f;
     Input csKeys_;
+    CourseIntroData courseIntro_;
+    int ciFrame_ = 0, ciSpline_ = 0, ciBgm_ = 2, ciBgmWas_ = 2, ciBgmCount_ = 12, ciBgmBar_ = 0, ciFade_ = 0;
+    bool ciStarting_ = false, ciHasLogo_ = false, ciReverse_ = false;
+    Input ciKeys_;
+    int preRaceFrame_ = 0, preRaceWhite_ = 0, preRaceAudioTimer_ = 0;
+    bool preRaceSkipping_ = false, cameFromPreRace_ = false;
     uint32_t notice_ = 0;  // the executable's words shown by kMessage
     bool saveFailed_ = false;  // after a race: said when back in the menus
     int records_[3][7] = {}, fastest_[3][7][3] = {};  // since the game was started
@@ -251,7 +289,7 @@ private:
     Vehicle v_;
     std::string error_;
     State state_ = Menu, resume_ = Race;
-    int courseId_ = -1, courseTime_ = -1, carId_ = -1, model_ = -1, variant_ = 0, lap_ = 0, cam_ = 0, shift_ = 0;
+    int courseId_ = -1, courseTime_ = -1, carId_ = -1, model_ = -1, paint_ = -1, variant_ = 0, lap_ = 0, cam_ = 0, shift_ = 0;
     bool manual_ = false, go_ = false;
     float acc_ = 0, time_ = 0, last_ = 0, best_ = 0, total_ = 0, countdown_ = 0, orbit_ = 0, fps_ = 60;
     Vec3 view_;       // the following camera's pitch and yaw, on the disc's axes

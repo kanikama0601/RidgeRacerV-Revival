@@ -13,13 +13,15 @@ constexpr int kColours = 510, kCommon = 524, kMaps = 674, kNeedles = 683, kBars 
 constexpr uint32_t kFonts = 0x305a20, kAdvances = 0x305b90, kCells = 0x3060d0, kSprites = 0x3061f0, kNeedlePlaces = 0x307d20, kLetterWidths = 0x307ed0,
                    kRecords = 0x30a3f8, kSectors = 0x30a7e8, kGapAdvances = 0x32a558;
 // SECTOR TIME INFORMATION, RACE INFORMATION, QUALIFY LIMIT, RANK.
-constexpr uint32_t kWords[4] = {0x32a648, 0x32a630, 0x32a620, 0x332658};
+constexpr uint32_t kWords[6] = {0x32a648, 0x32a630, 0x32a620, 0x332658, 0x32a5f8, 0x32a608};
 // What each car's rev counter is made of; -1: nothing.
 struct Meter { int8_t needle, bar, day, night; };
-const Meter kMeter[22] = {
+// By car, as the executable's tables at 0x32a0c0 (needle, bar, day, night) have them.
+const Meter kMeter[27] = {
     {0, -1, 0, 2}, {0, -1, 0, 2}, {1, -1, 1, 2}, {2, -1, 3, 5}, {2, -1, 3, 5}, {3, -1, 4, 5}, {-1, 0, 6, 8}, {-1, 0, 6, 8},
     {-1, 1, 7, 8}, {-1, 2, 9, 11}, {-1, 3, 10, 11}, {-1, 3, 10, 11}, {4, -1, 12, 14}, {4, -1, 12, 14}, {5, -1, 13, 14}, {6, -1, 15, 17},
     {6, -1, 15, 17}, {7, -1, 16, 17}, {8, -1, 18, 19}, {-1, 4, 20, 21}, {9, -1, 22, 23}, {10, -1, 24, 25},
+    {-1, 5, 26, 27}, {-1, 6, 28, 29}, {-1, 7, 30, 31}, {-1, 8, 32, 33}, {-1, 9, 34, 35},
 };
 
 // Copies part of a texture, with its colours multiplied by how solid they are.
@@ -131,7 +133,7 @@ bool HudArt::loadCourse(Disc& disc, int course, Page& art) {
 
 bool HudArt::loadMeter(Disc& disc, int type, Page& meter, Page& barPage) {
     needleMissing_ = true;
-    if (!tables_ || type < 0 || type >= 22) return false;
+    if (!tables_ || type < 0 || type >= int(sizeof kMeter / sizeof kMeter[0])) return false;
     const Meter& m = kMeter[type];
     std::vector<uint8_t> d;
     GsMem gs;
@@ -151,7 +153,7 @@ bool HudArt::loadMeter(Disc& disc, int type, Page& meter, Page& barPage) {
             copy(gs, u64(tables_ + (kSprites - kFonts) + size_t(id) * 24), s.u, s.v, s.w * across, s.h * down, meter, s.u, s.v + night * kMeterW, type == 19 && i == 1 ? 130 : 0);
         }
         if (!bar) continue;
-        const int id = 225 + (type == 19 ? 6 : type - 6);
+        const int id = barSprite(type);
         const Sprite s = sprite(id);
         // The bar takes the dial's place in the memory, and its colours.
         GsMem under;

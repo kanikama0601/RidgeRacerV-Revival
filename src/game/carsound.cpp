@@ -11,16 +11,17 @@ namespace {
 constexpr int kCommonBank = 925, kFlags = 1089, kFirstWave = 100;
 constexpr int kDefault = Mixer::kPlain, kFull = 65535;
 
-// By sound model (the six machines, then the special cars) and grade.
+// By car: the bank, from the executable's table at 0x310000 (by machine and grade), and
+// the loudness in 100ths that F_29b4d8 gives its sound (PAC-MAN 90, the ghosts 91).
 struct EngineBank { int file, level; };
 const EngineBank kEngines[] = {
     {1027, 56}, {1015, 56}, {1059, 88}, {1011, 71}, {1021, 62}, {1029, 61}, {1065, 80}, {1031, 55}, {1033, 58},
     {1017, 62}, {1057, 95}, {1035, 60}, {1037, 81}, {1067, 53}, {1069, 57}, {1063, 90}, {1071, 80}, {1039, 60},
-    {1073, 100}, {1075, 96}, {1041, 64}, {1043, 60},
+    {1073, 100}, {1075, 96}, {1041, 64}, {1043, 60}, {1085, 65}, {1087, 65}, {1087, 65}, {1087, 65}, {1087, 65},
 };
-const int kSecondSkid[] = {120, 122, 121, 121, 120, 122, 122, 121, 121, 120};
-// Seconds an exhaust flames, by model.
-const float kFlame[] = {0.1f, 0.1f, 0.3f, 0.6f, 0.1f, 0.1f, 0.1f, 0.1f, 0.15f, 0.3f, 0.2f, 0.6f, 0, 1.5f, 0.2f, 0.1f};
+const int kSecondSkid[] = {120, 122, 121, 121, 120, 122, 122, 121, 121, 120, 120, 120, 120, 120, 120};
+// Seconds an exhaust flames, by model; PAC-MAN and the ghosts have no exhaust.
+const float kFlame[] = {0.1f, 0.1f, 0.3f, 0.6f, 0.1f, 0.1f, 0.1f, 0.1f, 0.15f, 0.3f, 0.2f, 0.6f, 0, 1.5f, 0.2f, 0.1f, 0, 0};
 
 int curve(float v, float most) {
     return int(clampf(most - (6 / (5 * v / most + 1) - 1) * most / 5, 0, most));
@@ -344,7 +345,7 @@ void CarSound::backfire(Mixer& m, const Vehicle& v, int model, const Ear& ear, c
     const float power = v.engine.power;
     if (power > 0.5f) charge_ = std::min(std::max(charge_, 0.f) + Vehicle::kDt, 2.f);
     if (power < 0.1f && charge_ >= 2) {
-        const float flame = kFlame[std::max(0, std::min(model, 15))];
+        const float flame = kFlame[std::max(0, std::min(model, 17))];
         charge_ = -flame;
         int volume = h.distance > 50 ? 0 : std::min(kFull, atDistance(kFull, h.distance, 0.01f, true) + 40000);
         volume = int(float(volume) * (!ear.replay ? 0.6f : ear.seesCar ? 1 : 0.3f));
