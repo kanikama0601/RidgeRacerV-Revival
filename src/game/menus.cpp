@@ -66,6 +66,8 @@ constexpr uint32_t kTeamNameEntry = 0x32cf88, kDriverNameEntry = 0x32cf98, kTeam
 constexpr uint32_t kBigYes = 0x332e00, kBigNo = 0x332e08;
 // WELCOME's three lines (F_24dd80).
 constexpr uint32_t kWelcomeLines[3] = {0x329b40, 0x329b90, 0x329bd0};
+// "NOW LOADING...%c" and the marks put in for its %c.
+constexpr uint32_t kNowLoading = 0x32c530, kLoadingMarks = 0x3329f8;
 // SELECT SAVE FILE and SELECT LOAD FILE (F_2ad418, F_2af120); a file's words (F_2a9510): its
 // number, DATA EMPTY, the difficulties' names in lower case, then its lines.
 constexpr uint32_t kSelectSaveFile = 0x32e4c0, kSelectLoadFile = 0x32e668, kFileWord = 0x332dc0, kDataEmpty = 0x32e0a8,
@@ -1913,6 +1915,16 @@ void Menus::saveAsk(const SaveAsk& a) {
 // 106) take colours 153 to 155 with an alpha of their own: 104 comes in over the first second,
 // 105 from the half second over a second and a half, 103 and 106 with 104 again over the
 // second; from the third second all fade a little.
+void Menus::loading(int count) {
+    if (!ready()) return;
+    side(Centre);
+    std::string s = word(kNowLoading);
+    const std::string marks = word(kLoadingMarks);
+    const size_t at = s.find("%c");
+    if (at != std::string::npos) s.replace(at, 2, marks.size() == 4 ? marks.substr(size_t(count / 4 % 4), 1) : "");
+    text(0, 428, 317, s, colour(251));
+}
+
 void Menus::welcome(int c, int frame, int fade) {
     if (!ready()) return;
     side(Centre);

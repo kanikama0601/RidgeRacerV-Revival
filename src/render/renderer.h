@@ -35,13 +35,17 @@ struct CarPose {
 class Renderer {
 public:
     bool init(int width, int height);
-    void setCourse(const Course& c);  // `c` must outlive its use here
+    void setCourse(const Course& c, bool pages = true);  // `c` must outlive its use here
+    // With setCourse(c, false), the course's pictures are sent later, `n` at a time; true once
+    // all are there. Until then the course is not drawn.
+    bool addCoursePages(int n);
     // Each car seen in a race has its own slot; slot 0 is the player's.
     void setCar(const Car& c, int slot = 0);
     void clearCars(int from);  // frees the slots from `from` on
+    void moveCar(int from, int to);  // what was in `to` is freed, `from` left empty
     void setAmbience(const Ambience& a);  // the course's
     void setShowroom(const ShowroomArt& s);
-    void setEngine(const Car::Part& part, const Page& tex, int slot);
+    void setEngine(const Car::Part& part, const Page& tex, int slot);  // any number of slots
     void clearEngines();
 
     // `black`: the screen cleared to black, as the original's menus are, not to the course's haze.
@@ -149,7 +153,7 @@ private:
     void drawShadow(const CarPose& pose, const CarGpu& g);
     std::vector<CarGpu> cars_;
     struct EngineGpu { CarPart part; unsigned tex = 0; };
-    EngineGpu engines_[2];
+    std::vector<EngineGpu> engines_;
     unsigned showroom_ = 0, showroomEnv_[2] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
     const CourseIntroData* intro_ = nullptr;

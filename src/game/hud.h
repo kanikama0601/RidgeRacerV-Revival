@@ -14,6 +14,12 @@ public:
     // False: this disc's race display is not where it is expected.
     bool loadCourse(Disc& disc, int course);
     bool loadMeter(Disc& disc, int type);
+    // The same in two parts, for loading on another thread: what is read from the disc (the
+    // display is not ready meanwhile), then, on the main thread, what goes to the GPU.
+    bool readCourse(Disc& disc, int course, Page& art);
+    void useCourse(int course, const Page& art);
+    bool readMeter(Disc& disc, int type, Page& meter, Page& bar);
+    void useMeter(int type, const Page& meter, const Page& bar);
     bool ready() const { return course_ >= 0 && art_.ready(); }
     const HudArt& art() const { return art_; }
 

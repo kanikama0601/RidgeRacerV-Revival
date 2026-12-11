@@ -13,7 +13,7 @@ add_library(rrv STATIC
   src/audio/audio.cpp src/audio/bank.cpp src/audio/mixer.cpp src/audio/music.cpp
   src/data/ambience.cpp src/data/car.cpp src/data/course.cpp src/data/courseintro.cpp src/data/disc.cpp src/data/gsmem.cpp src/data/hudart.cpp src/data/menuart.cpp src/data/lzss.cpp
   src/data/mesh.cpp src/data/road.cpp src/data/sequence.cpp src/data/showroom.cpp
-  src/game/carsound.cpp src/game/carspec.cpp src/game/effects.cpp src/game/game.cpp src/game/hud.cpp src/game/menus.cpp src/game/replay.cpp src/game/rival.cpp src/game/save.cpp src/game/sequence.cpp src/game/vehicle.cpp src/render/renderer.cpp)
+  src/game/carsound.cpp src/game/carspec.cpp src/game/effects.cpp src/game/game.cpp src/game/hud.cpp src/game/loader.cpp src/game/menus.cpp src/game/replay.cpp src/game/rival.cpp src/game/save.cpp src/game/sequence.cpp src/game/vehicle.cpp src/render/renderer.cpp)
 target_include_directories(rrv PUBLIC src)
 target_compile_options(rrv PRIVATE -Wall -Wextra)
 
@@ -29,7 +29,7 @@ if(VITA)
   add_executable(rrv_vita src/platform/vita_main.cpp src/platform/shark/shark.cpp)
   target_link_libraries(rrv_vita rrv vitaGL mathneon SceShaccCgExt taihen_stub
     SceShaccCg_stub SceGxm_stub SceDisplay_stub SceCtrl_stub SceTouch_stub SceCommonDialog_stub SceAppMgr_stub SceAppUtil_stub
-    SceSysmodule_stub SceKernelDmacMgr_stub ScePower_stub SceAudio_stub m stdc++ c)
+    SceSysmodule_stub SceKernelDmacMgr_stub ScePower_stub SceAudio_stub pthread m stdc++ c)
   # vita-elf-create appends import tables to the code segment and fails if the data
   # segment follows too closely, which otherwise depends on the code's size.
   target_link_options(rrv_vita PRIVATE -Wl,--section-start=.init_array=0x81400000)

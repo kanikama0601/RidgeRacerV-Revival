@@ -323,7 +323,7 @@ unsigned Renderer::makeTexture(const Page& p, bool levels) {
     return t;
 }
 
-void Renderer::setCourse(const Course& c) {
+void Renderer::setCourse(const Course& c, bool pages) {
     if (courseVbo_) glDeleteBuffers(1, &courseVbo_);
     if (skyVbo_) glDeleteBuffers(1, &skyVbo_);
     if (mirrorVbo_) glDeleteBuffers(1, &mirrorVbo_);
@@ -342,7 +342,14 @@ void Renderer::setCourse(const Course& c) {
     glGenBuffers(1, &skyVbo_);
     glBindBuffer(GL_ARRAY_BUFFER, skyVbo_);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.sky.size() * sizeof(Vertex)), c.sky.data(), GL_STATIC_DRAW);
-    for (const Page& p : c.textures.pages) pageTex_.push_back(makeTexture(p));
+    if (pages) addCoursePages(int(c.textures.pages.size()));
+}
+
+bool Renderer::addCoursePages(int n) {
+    if (!course_) return true;
+    const std::vector<Page>& pages = course_->textures.pages;
+    for (; n > 0 && pageTex_.size() < pages.size(); --n) pageTex_.push_back(makeTexture(pages[pageTex_.size()]));
+    return pageTex_.size() >= pages.size();
 }
 
 void Renderer::setAmbience(const Ambience& a) {
@@ -387,6 +394,14 @@ void Renderer::freeCar(CarGpu& g) {
 void Renderer::clearCars(int from) {
     for (size_t i = size_t(std::max(from, 0)); i < cars_.size(); ++i) freeCar(cars_[i]);
     if (size_t(std::max(from, 0)) < cars_.size()) cars_.resize(size_t(std::max(from, 0)));
+}
+
+void Renderer::moveCar(int from, int to) {
+    if (from < 0 || to < 0 || from == to || size_t(from) >= cars_.size()) return;
+    if (size_t(to) >= cars_.size()) cars_.resize(size_t(to) + 1);
+    freeCar(cars_[size_t(to)]);
+    cars_[size_t(to)] = cars_[size_t(from)];
+    cars_[size_t(from)] = {};
 }
 
 void Renderer::setCar(const Car& c, int slot) {
@@ -639,8 +654,9 @@ void Renderer::setShowroom(const ShowroomArt& s) {
 }
 
 void Renderer::setEngine(const Car::Part& part, const Page& tex, int slot) {
-    if (slot < 0 || slot >= 2) return;
-    EngineGpu& e = engines_[slot];
+    if (slot < 0) return;
+    if (size_t(slot) >= engines_.size()) engines_.resize(size_t(slot) + 1);
+    EngineGpu& e = engines_[size_t(slot)];
     if (e.part.vbo) { glDeleteBuffers(1, &e.part.vbo); glDeleteBuffers(1, &e.part.ibo); e.part = {}; }
     if (e.tex) { glDeleteTextures(1, &e.tex); e.tex = 0; }
     upload(e.part, part);
@@ -652,6 +668,7 @@ void Renderer::clearEngines() {
         if (e.part.vbo) { glDeleteBuffers(1, &e.part.vbo); glDeleteBuffers(1, &e.part.ibo); e.part = {}; }
         if (e.tex) { glDeleteTextures(1, &e.tex); e.tex = 0; }
     }
+    engines_.clear();
 }
 
 void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrength) {
@@ -677,8 +694,8 @@ void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrengt
 }
 
 void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot) {
-    if (slot < 0 || slot >= 2 || !engines_[slot].tex || !engines_[slot].part.count) return;
-    const EngineGpu& e = engines_[slot];
+    if (slot < 0 || size_t(slot) >= engines_.size() || !engines_[size_t(slot)].tex || !engines_[size_t(slot)].part.count) return;
+    const EngineGpu& e = engines_[size_t(slot)];
     bindShowroom(light, 1, mirrorStrength);
     glUniform3f(car_.tint, 1, 1, 1);
     glUniform1f(car_.mirrorByAlpha, 0);

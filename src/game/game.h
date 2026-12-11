@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "game/carsound.h"
 #include "game/effects.h"
 #include "game/hud.h"
+#include "game/loader.h"
 #include "game/menus.h"
 #include "game/replay.h"
 #include "game/rival.h"
@@ -66,7 +68,7 @@ private:
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
     enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
-                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding };
+                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
@@ -89,7 +91,8 @@ private:
     void toDuel();           // SELECT DUEL, from its start
     void duelFrame();        // what it does each frame
     void carClassFrame();    // what it does each frame
-    void toCarSelect();      // SELECT YOUR CAR, from its start
+    void toCarSelect();      // SELECT YOUR CAR: what it shows is read first, behind NOW LOADING
+    void startCarSelect();   // then it comes in, from its start
     void carSelectFrame();   // what it does each frame
     void toCourseIntro();
     void courseIntroFrame();
@@ -97,8 +100,53 @@ private:
     int introDefaultBgm() const;
     int introDefaultSpline() const;
     int introLogoIndex() const;
-    void invalidateCarSlots();
-    int showroomCarSlot(int item);
+    void raceCourse(int& course, int& time) const;  // the course and time the car is chosen for
+    void readShowroomCar(int item);  // its car in the paint chosen, by the loader
+    // ---- Loading behind NOW LOADING (the original's, F_27ac28) ----
+    // What select() reads, in two parts: from the disc (on the loading thread) and then put to
+    // use (on the main thread, which alone gives the GPU what was read).
+    struct CourseRead {
+        int course = -1, time = -1;
+        std::vector<uint8_t> line;
+        Road road;
+        Ambience ambience;
+        ReplayCameras cameras;
+        Course data;
+        Page smoke, art;
+        bool artRead = false;
+    };
+    struct CarRead {
+        int car = -1, model = -1, variant = 0, paint = -1;
+        bool body = false, data = false;  // read: the car's body, its numbers, sound and meter
+        Car c;
+        std::vector<uint8_t> spec;
+        Page meter, bar;
+        bool meterRead = false;
+    };
+    struct RivalsRead {
+        std::vector<Rival::Entry> entries;
+        std::vector<int> grid, car;
+        std::vector<Car> cars;  // each different car once
+        uint32_t seed = 0;
+    };
+    struct IntroRead {
+        CourseIntroData data;
+        Page logo;
+        bool ok = false, hasLogo = false;
+    };
+    bool readCourse(CourseRead& c, int course, int time);
+    void useCourse(CourseRead& c, bool pagesLater = false);  // later: by Renderer::addCoursePages
+    bool readCar(CarRead& k, int car, int variant);
+    bool useCar(CarRead& k);
+    bool readRivals(RivalsRead& r);
+    void useRivals(RivalsRead& r);
+    void loadCourseStep(int course, int time);  // adds the steps, when the course is another
+    // The race after SELECT YOUR CAR, or a Grand Prix's next: its course, the player's car,
+    // the rivals (with `rivals`) and the course's introduction; then `then`.
+    void loadRaceThen(int course, int car, int time, bool rivals, std::function<void()> then);
+    void toLoading(std::function<void()> then);
+    void loadingFrame();
+    static void strip(Car& c);  // what the GPU holds need not be kept twice
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
     std::string songName() const;
@@ -162,7 +210,6 @@ private:
     bool startGp();                   // its first race
     bool loadRace(bool drive = true);  // the course and rivals of race gpRace_
     bool loadRivals();
-    bool startRivalRace(int course, int car, int time);  // a Duel, 99 Trial or Pac-Man race
     void newSeeds();
     void stepRivals(Vehicle::Phase phase);
     void rank();
@@ -274,21 +321,24 @@ private:
     bool pickChosen_ = false;   // the car is then chosen for the course chosen there
     // SELECT YOUR CAR: showroom cars, engine slots, camera and state machine.
     struct ShowroomItem { int carId[2] = {}; int engines = 1; };
-    struct ShowroomSlot { int model = -1, variant = -1, paint = -1, stamp = 0; float wheelY = 0, midZ = 0; };
+    // Each car of the screen, read before it comes in and again when the paint changes; in the
+    // renderer from kShowroomSlot (after the rivals'), its engines from 0, two to a car.
+    struct ShowroomCar { Car car; int model = -1, variant = -1, paint = -1; float wheelY = 0, midZ = 0; };
     enum CsFade { kCsIntro, kCsLive, kCsFadeConfirm, kCsConfirmIn, kCsConfirmLive, kCsFadeTrans, kCsTransIn, kCsFadeRace, kCsFadeBack };
-    static constexpr int kShowroomSlots = 5;  // slots 1..5 in Renderer
+    static constexpr int kShowroomSlot = 16;
     ShowroomArt showroom_;
     bool showroomLoaded_ = false;
     std::vector<ShowroomItem> carItems_;
-    ShowroomSlot carSlots_[kShowroomSlots];
+    std::vector<ShowroomCar> showroomCars_;
     int csPhase_ = 0, csCount_ = 0, csConfirmCount_ = 0, csAt_ = 0, csEngAt_ = 0, csTransAnim_ = 0;
     CsFade csFadeState_ = kCsIntro;
-    int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, csClock_ = 0, pendingCourse_ = 0, pendingTime_ = 0;
+    int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, pendingCourse_ = 0, pendingTime_ = 0;
     float csCamZ_ = -1800, csCamPitch_ = -kPi * 0.5f, csCamDistOff_ = -73.6f;
     Input csKeys_;
     CourseIntroData courseIntro_;
     int ciFrame_ = 0, ciSpline_ = 0, ciBgm_ = 2, ciBgmWas_ = 2, ciBgmCount_ = 12, ciBgmBar_ = 0, ciFade_ = 0;
     bool ciStarting_ = false, ciHasLogo_ = false, ciReverse_ = false;
+    bool introRead_ = false;  // the course introduction and its logo, read behind NOW LOADING
     Input ciKeys_;
     int preRaceFrame_ = 0, preRaceWhite_ = 0, preRaceAudioTimer_ = 0;
     bool preRaceSkipping_ = false, cameFromPreRace_ = false;
@@ -365,6 +415,11 @@ private:
     float finished_ = 0, result_ = 0;   // seconds since the finish; the race's time
     std::vector<uint16_t> blocks_;
     std::vector<uint8_t> mark_;
+    // NOW LOADING: its frames (the original's 0x1e2f054), for the turning mark; what follows.
+    // Last, so that a step still reading is waited for before anything it uses goes.
+    int loadCount_ = 0;
+    std::function<void()> loaded_;
+    Loader loader_;
 };
 
 }  // namespace rrv
