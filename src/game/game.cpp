@@ -123,7 +123,8 @@ bool Game::open(const std::string& path, const std::string& savePath) {
     gpRead_ = gpTables();
     name_ = disc_.text(kDefaultName);
     // Without its pictures the course and car are chosen straight away, as before.
-    screen_ = menus_.load(disc_) ? kTop : kSetup;
+    const bool hasMenus = menus_.load(disc_);
+    screen_ = hasMenus ? kTop : kSetup;
     // The file written last comes back at the start: its options hold, and [Continue] goes on
     // with its team, course and car.
     long long newest = -1;
@@ -138,7 +139,11 @@ bool Game::open(const std::string& path, const std::string& savePath) {
         }
     }
     if (!select(0, 0)) return false;
-    toMenu();  // the menu tune
+    if (hasMenus) {
+        startNamcoLogo();
+    } else {
+        toMenu();  // the menu tune
+    }
     return true;
 }
 
@@ -1008,13 +1013,96 @@ void Game::toEnding() {
     audio_.music.play(kEndingTune.file, float(kEndingTune.level) / 65536 * kMusicLevel, false);
 }
 
+void Game::leaveBoot() {
+    if (namcoLogo_) { namcoLogo_->stop(r_); namcoLogo_.reset(); }
+    if (opening_) { opening_->stop(r_, audio_.music); opening_.reset(); courseId_ = -1; }
+    if (title_) { title_->stop(r_, audio_.voices); title_.reset(); }
+}
+
+void Game::skipMenus() {
+    loader_.finish();
+    leaveBoot();
+    leaveSequence();
+    if (courseId_ < 0) select(0, 0);
+    screen_ = kSetup;
+    mode_ = kTimeAttack;
+}
+
+void Game::skipBoot() {
+    loader_.finish();
+    leaveBoot();
+    leaveSequence();
+    toMenu();
+    toScreen(kTop);
+}
+
+void Game::startNamcoLogo() {
+    loader_.finish();
+    leaveBoot();
+    leaveSequence();
+    toMenu(false);
+    audio_.music.play(-1, 0);
+    screen_ = kNamcoLogo;
+    screenFrame_ = 0;
+    namcoLogo_ = std::make_unique<NamcoLogo>();
+    if (!namcoLogo_->start(disc_, r_)) {
+        startOpening();
+        return;
+    }
+    if (!openingData_) openingData_ = std::make_shared<OpeningData>();
+    if (!openingData_->loaded) {
+        loader_.add({[this] { return openingData_->load(disc_); }, {}});
+    }
+}
+
+void Game::startOpening() {
+    loader_.finish();
+    leaveBoot();
+    leaveSequence();
+    toMenu(false);
+    screen_ = kOpening;
+    screenFrame_ = 0;
+    opening_ = std::make_unique<OpeningSequence>();
+    if (!opening_->start(disc_, r_, audio_.music, openingData_)) {
+        opening_.reset();
+        courseId_ = -1;
+        startTitle();
+    }
+}
+
+void Game::startTitle() {
+    loader_.finish();
+    leaveBoot();
+    leaveSequence();
+    toMenu(false);
+    audio_.music.play(-1, 0);
+    screen_ = kTitle;
+    screenFrame_ = 0;
+    title_ = std::make_unique<TitleScreen>();
+    if (!title_->start(disc_, r_)) {
+        title_.reset();
+        toMenu();
+        toScreen(kTop);
+    }
+}
+
 void Game::leaveSequence() {
     if (intro_) { intro_->stop(r_); intro_.reset(); }
     if (ending_) { ending_->stop(r_); ending_.reset(); }
 }
 
 void Game::sequenceFrame() {
-    if (screen_ == kIntro && intro_) {
+    if (screen_ == kNamcoLogo && namcoLogo_) {
+        loader_.poll();
+        namcoLogo_->step();
+        if (namcoLogo_->finished()) startOpening();
+    } else if (screen_ == kOpening && opening_) {
+        opening_->step(false, r_);
+        if (opening_->finished()) startTitle();
+    } else if (screen_ == kTitle && title_) {
+        title_->step(false, audio_.voices);
+        if (title_->timedOut()) startOpening();
+    } else if (screen_ == kIntro && intro_) {
         intro_->step(r_);
         if (intro_->finished()) {
             leaveSequence();
@@ -1864,6 +1952,20 @@ void Game::menu(const Input& in) {
     };
     const bool ok = in.accept || in.start;
     switch (screen_) {
+    case kNamcoLogo:
+        if (ok && namcoLogo_ && namcoLogo_->frame() >= 15) startOpening();
+        break;
+    case kOpening:
+        if (ok && opening_ && opening_->frame() >= 15) startTitle();
+        break;
+    case kTitle:
+        if (ok && title_ && title_->frame() >= 15) {
+            beep(kChoose);
+            leaveBoot();
+            toMenu();
+            toScreen(kTop);
+        }
+        break;
     case kTop: {
         move(topChoice_, Menus::kTopItems);
         if (!ok) break;
@@ -2215,6 +2317,10 @@ void Game::menuHud() {
         menus_.courseIntro(v);
         break;
     }
+    case kNamcoLogo:
+    case kOpening:
+    case kTitle:
+        break;
     case kIntro:
         if (intro_) intro_->draw(r_);
         break;
@@ -2466,6 +2572,12 @@ void Game::draw() {
         r_.beginHud();
         hud();
         r_.endHud();
+        return;
+    }
+    if (state_ == Menu && (screen_ == kNamcoLogo || screen_ == kOpening || screen_ == kTitle)) {
+        if (screen_ == kNamcoLogo && namcoLogo_) namcoLogo_->draw(r_);
+        else if (screen_ == kOpening && opening_) opening_->draw(r_);
+        else if (screen_ == kTitle && title_) title_->draw(r_);
         return;
     }
     // The menus before the course and car stand on their own, on black.

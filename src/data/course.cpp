@@ -102,11 +102,32 @@ TexturePool::Bounds uvBounds(const uint8_t* uv, uint32_t n, float w, float h) {
 bool Course::load(const std::vector<uint8_t>& file) {
     const uint8_t* d = file.data();
     if (file.size() < 64 || u32(d) != 3) return false;
-    const size_t geo = u32(d + 4), sky = u32(d + 8), tex = u32(d + 12);
-    if (geo >= sky || sky >= tex || tex >= file.size()) return false;
+    const size_t geo = u32(d + 4), skyOff = u32(d + 8), tex = u32(d + 12);
+    if (geo >= skyOff || skyOff >= tex || tex >= file.size()) return false;
+    auto gs = std::make_unique<GsMem>();
+    gs->upload(d + tex, file.size() - tex);
+    return loadParts(d + geo, skyOff - geo, d + skyOff, tex - skyOff, *gs);
+}
 
-    const uint8_t* g = d + geo;
-    const size_t gsize = sky - geo;
+bool Course::loadParts(const uint8_t* g, size_t gsize, const uint8_t* s, size_t ssize, const GsMem& gs) {
+    if (!g || gsize < 12) return false;
+    vertices.clear();
+    mirrors.clear();
+    mirrorTex = Page{};
+    indices.clear();
+    blocks.clear();
+    textures = TexturePool{};
+    sky.clear();
+    skyClouds = skySun = 0;
+    cloudPage = -1;
+    visible.clear();
+    solid_.clear();
+    boxes_.clear();
+    stats = Stats{};
+    watchedFrom_ = Vec3{};
+    sinceCut_ = 0;
+    turn_ = 0;
+
     sections = u16(g);
     firstPoint = -s16(g + 2);
     const uint32_t count = u32(g + 4), table = u32(g + 8);
@@ -123,9 +144,6 @@ bool Course::load(const std::vector<uint8_t>& file) {
             if (b < count) visible[i].push_back(b);
         }
     }
-
-    auto gs = std::make_unique<GsMem>();
-    gs->upload(d + tex, file.size() - tex);
 
     // Two walks over the same packets: first collect texture use, then emit.
     auto forEach = [&](const std::function<void(uint32_t, int, int, const Packet&)>& fn) {
@@ -186,9 +204,7 @@ bool Course::load(const std::vector<uint8_t>& file) {
     });
     // Sky: model 0 is the clouds, 1 the gradient dome, 2 the sun's glow.
     auto skyModel = [&](uint32_t i, const std::function<void(int, const Packet&)>& fn) {
-        const uint8_t* s = d + sky;
-        const size_t ssize = tex - sky;
-        if (ssize < 16 + size_t(i + 1) * 16 || i >= u32(s)) return;
+        if (!s || ssize < 16 + size_t(i + 1) * 16 || i >= u32(s)) return;
         const size_t n = size_t(u32(s + 16 + i * 16) & 0xffff) * 16, o = u32(s + 20 + i * 16);
         if (o + n <= ssize) walkVif(s + o, n, fn);
     };
@@ -198,15 +214,14 @@ bool Course::load(const std::vector<uint8_t>& file) {
         dims(k.tex0, w, h);
         textures.add({k.tex0, 5}, uvBounds(k.uv.p, k.uv.num, float(w), float(h)));
     });
-    textures.build(*gs);
+    textures.build(gs);
     {
-        const Sampler tex(*gs, kReflection);
+        const Sampler tex(gs, kReflection);
         mirrorTex = {tex.w, tex.h, true, {}};
         mirrorTex.px.resize(size_t(tex.w) * tex.h);
         for (int y = 0; y < tex.h; ++y)
             for (int x = 0; x < tex.w; ++x) mirrorTex.px[size_t(y) * tex.w + x] = tex(uint32_t(x), uint32_t(y));
     }
-    gs.reset();
     // Exact sizes up front: growing these by doubling nearly exhausts the Vita's heap.
     vertices.reserve(vertexCount);
     indices.reserve(indexCount);

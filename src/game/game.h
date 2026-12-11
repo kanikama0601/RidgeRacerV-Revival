@@ -10,6 +10,7 @@
 #include "data/course.h"
 #include "data/courseintro.h"
 #include "data/disc.h"
+#include "data/opening.h"
 #include "data/road.h"
 #include "data/showroom.h"
 #include "game/carsound.h"
@@ -17,10 +18,13 @@
 #include "game/hud.h"
 #include "game/loader.h"
 #include "game/menus.h"
+#include "game/namcologo.h"
+#include "game/opening.h"
 #include "game/replay.h"
 #include "game/rival.h"
 #include "game/save.h"
 #include "game/sequence.h"
+#include "game/title.h"
 #include "game/vehicle.h"
 #include "render/renderer.h"
 
@@ -41,7 +45,11 @@ public:
 
     bool select(int course, int car, int variant = 0, int time = -1);  // loads and puts the car on the grid
     // Straight to choosing the course and car of a time attack, past the menus before.
-    void skipMenus() { screen_ = kSetup; mode_ = kTimeAttack; }
+    void skipMenus();
+    void skipBoot();
+    void startNamcoLogo();
+    void startOpening();
+    void startTitle();
     void startIntro();
     void startEnding();
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
@@ -67,7 +75,8 @@ private:
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
+    enum Screen { kNamcoLogo, kOpening, kTitle,
+                  kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
                   kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
@@ -257,8 +266,13 @@ private:
     Renderer& r_;
     Hud display_;
     Menus menus_;
+    std::shared_ptr<OpeningData> openingData_;
+    std::unique_ptr<NamcoLogo> namcoLogo_;
+    std::unique_ptr<OpeningSequence> opening_;
+    std::unique_ptr<TitleScreen> title_;
     std::unique_ptr<IntroSequence> intro_;
     std::unique_ptr<EndingSequence> ending_;
+    void leaveBoot();
     Screen screen_ = kTop, after_ = kTop;
     Mode mode_ = kTimeAttack;
     int screenFrame_ = 0, topChoice_ = 0, optionChoice_ = 0;

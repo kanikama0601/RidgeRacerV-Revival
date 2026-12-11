@@ -236,7 +236,7 @@ Mac の検証用プログラム(画面外に描画し、自動運転で PPM 画�
 
 ```sh
 cmake -S . -B build && cmake --build build
-./build/rrv_headless disc.bin out/shot 0 0 60 5   # コース 0〜6、車 0〜21、秒数、撮影間隔(RRV_MENU=1 でメインメニューから始めて自動では走らない、RRV_SLIDE=1 で時々滑らせる、RRV_PCM=ファイル名 で音を 48kHz 16bit ステレオで保存、RRV_SONG=1〜15 で曲を選択、RRV_KEYS=600s,700d,820a のように、指定したフレームでキーを押す。s: START、a: ×、b: ○、c: △、u/d/l/r: 上下左右。RRV_SAVE=ファイル名 でセーブを読み書き)
+./build/rrv_headless disc.bin out/shot 0 0 60 5   # コース 0〜6、車 0〜21、秒数、撮影間隔(RRV_BOOT=1 で namco ロゴ〜オープニング〜タイトルから開始、RRV_NAMCO=1 / RRV_OPENING=1 / RRV_TITLE=1 で各画面を単独テスト、RRV_MENU=1 でメインメニューから開始、RRV_SLIDE=1 で時々滑らせる、RRV_PCM=ファイル名 で音を 48kHz 16bit ステレオで保存、RRV_SONG=1〜15 で曲を選択、RRV_KEYS=600s,700d,820a のように、指定したフレームでキーを押す。s: START、a: ×、b: ○、c: △、u/d/l/r: 上下左右。RRV_SAVE=ファイル名 でセーブを読み書き)
 ```
 
 ## リリース

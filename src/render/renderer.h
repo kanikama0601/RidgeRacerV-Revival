@@ -36,6 +36,7 @@ class Renderer {
 public:
     bool init(int width, int height);
     void setCourse(const Course& c, bool pages = true);  // `c` must outlive its use here
+    void clearCourse();
     // With setCourse(c, false), the course's pictures are sent later, `n` at a time; true once
     // all are there. Until then the course is not drawn.
     bool addCoursePages(int n);
@@ -50,6 +51,8 @@ public:
 
     // `black`: the screen cleared to black, as the original's menus are, not to the course's haze.
     void begin(const Camera& cam, int frame, bool black = false);
+    void beginView(const Mat4& view, const Mat4& proj, Vec3 eye, int frame, bool black = false,
+                   Vec3 hazeColor = {}, float fogNear = 0, float fogFar = 0);
     void drawCourse(const std::vector<uint16_t>& blocks);
     void drawCar(const CarPose& pose, int slot = 0);
     void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot);
@@ -90,6 +93,17 @@ public:
     void hudTriangles(HudPage page, HudBlend blend, const HudCorner* c, int count);
     void hudFan(const Vec3* at, const uint32_t* colours, int count, HudBlend blend = kBlendAlpha);  // plain colours, x and y
     void hudBar(const HudCorner* quad, float most) { barMost_ = most; hudTriangles(kBar, quad, 6); }  // adds what has no more alpha
+
+    // Pre-lit dynamic 3D triangles (Namco 3D letters, Opening Ai Fukami) and screen feedback.
+    struct DynVertex { float x, y, z, u, v; uint8_t r, g, b, a; };
+    void setDynamicTextures(const std::vector<Page>& pages);
+    void clearDynamicTextures();
+    void drawDynamicMesh(int texIndex, const DynVertex* verts, int count, HudBlend blend = kBlendAlpha,
+                         bool depthTest = true, bool depthWrite = true, bool cullBack = false);
+    void feedbackClear();
+    void feedbackBegin(int target, bool clearDepth = true);
+    void feedbackBlit(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend = kBlendAlpha);
+    void feedbackEnd();
 
     void beginHud();
     void rect(float x, float y, float w, float h, uint32_t rgba);
@@ -165,6 +179,14 @@ private:
     int uIntroScale_ = -1, uIntroBlitAlpha_ = -1;
     int introW_ = 0, introH_ = 0;
     bool introReady_ = false, introPrepared_ = false, introPending_ = false;
+    unsigned dynProg_ = 0, dynVbo_ = 0, fbProg_ = 0, fbVbo_ = 0;
+    int uDynMvp_ = -1, uFbOffset_ = -1, uFbTint_ = -1;
+    std::vector<unsigned> dynTex_;
+    unsigned fbFbo_[2] = {}, fbTex_[2] = {}, fbDepth_ = 0;
+    int fbW_ = 0, fbH_ = 0;
+    unsigned prevFbo_ = 0;
+    bool fbBound_ = false;
+    void ensureFeedbackFbo();
     enum IntroPart { kFillB, kFillA, kScreen, kBuildings, kRoad, kMarkers, kEnd };
     size_t introAt_[kEnd + 1] = {};
     void ensureIntroFbo();

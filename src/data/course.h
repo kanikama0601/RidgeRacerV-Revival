@@ -7,6 +7,8 @@
 
 namespace rrv {
 
+class GsMem;
+
 struct Course {
     struct Range { uint32_t first, count, vertex, vertexEnd; };  // of indices, and the vertices they span
     // A street lamp's glare at night.
@@ -47,6 +49,7 @@ struct Course {
     struct Stats { uint32_t strips = 0, instances = 0, skipped = 0, badUv = 0; } stats;
 
     bool load(const std::vector<uint8_t>& file);
+    bool loadParts(const uint8_t* geo, size_t geoSize, const uint8_t* skyData, size_t skySize, const GsMem& gs);
     int pages() const { return int(textures.pages.size()); }
 
 private:
