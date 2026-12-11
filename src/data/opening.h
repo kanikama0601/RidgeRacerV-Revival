@@ -28,6 +28,8 @@ struct OpeningData {
             int16_t bones[4]{-1, -1, -1, -1};
             uint16_t nV = 0;
             uint32_t vStart = 0;
+            uint32_t posOff = 0;   // byte offset of this chunk's vertices, relative to the submesh pos base
+            uint32_t normOff = 0;  // byte offset of this chunk's normals, relative to the submesh norm base
             std::vector<uint8_t> weights;  // nV * 4
         };
         std::vector<Chunk> chunks;

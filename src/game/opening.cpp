@@ -507,9 +507,13 @@ void OpeningSequence::drawScene3d(Renderer& r) const {
             data_->buildAiSubmesh(s, aiSkins_, aiRootPos_, morphA, morphB, morphT, clothFz, cutFrame_,
                                   aiLightDirs_, aiLightInt_, aiAmbient_, aiMeshScratch_);
             if (!aiMeshScratch_.empty()) {
+                // Ai Fukami is drawn opaque with an alpha-tested cutout: the texture alpha is low
+                // over the body (so plain alpha blending would make her see-through) and near zero
+                // in the gaps of the hair sheets, so we discard only the hair gaps and keep the
+                // rest solid.
                 r.drawDynamicMesh(data_->aiModel.submeshes[size_t(s)].texPage,
                                   aiMeshScratch_.data(), int(aiMeshScratch_.size()),
-                                  Renderer::kBlendAlpha, true, true, false);
+                                  Renderer::kBlendAlpha, true, true, false, 0.3f);
             }
         }
     }

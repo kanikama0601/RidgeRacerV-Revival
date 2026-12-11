@@ -99,7 +99,8 @@ public:
     void setDynamicTextures(const std::vector<Page>& pages);
     void clearDynamicTextures();
     void drawDynamicMesh(int texIndex, const DynVertex* verts, int count, HudBlend blend = kBlendAlpha,
-                         bool depthTest = true, bool depthWrite = true, bool cullBack = false);
+                         bool depthTest = true, bool depthWrite = true, bool cullBack = false,
+                         float alphaRef = -1.f);
     void feedbackClear();
     void feedbackBegin(int target, bool clearDepth = true);
     void feedbackBlit(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend = kBlendAlpha);
@@ -180,7 +181,7 @@ private:
     int introW_ = 0, introH_ = 0;
     bool introReady_ = false, introPrepared_ = false, introPending_ = false;
     unsigned dynProg_ = 0, dynVbo_ = 0, fbProg_ = 0, fbVbo_ = 0;
-    int uDynMvp_ = -1, uFbOffset_ = -1, uFbTint_ = -1;
+    int uDynMvp_ = -1, uDynAlphaRef_ = -1, uFbOffset_ = -1, uFbTint_ = -1;
     std::vector<unsigned> dynTex_;
     unsigned fbFbo_[2] = {}, fbTex_[2] = {}, fbDepth_ = 0;
     int fbW_ = 0, fbH_ = 0;

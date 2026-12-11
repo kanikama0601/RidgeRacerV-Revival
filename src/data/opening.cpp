@@ -200,17 +200,21 @@ bool loadAnim(const uint8_t* rotP, size_t rotS, const uint8_t* trP, size_t trS,
     return true;
 }
 
-void unrollStrips(const uint8_t* p, size_t off, size_t maxSize,
+void unrollStrips(const uint8_t* p, size_t off, size_t maxSize, size_t stride,
                   std::vector<OpeningData::Submesh::TriVert>& outTris) {
+    // Each strip begins with a length in the first 2 bytes of its first element; every element
+    // then carries the vertex's (pos, norm, uv) indices at +2/+4/+6. Rigid submeshes pack one
+    // vertex per 8 bytes; skinned submeshes use 16-byte elements (the extra 8 bytes hold the
+    // per-vertex skin data), so the stride must match or the strip reads garbled connectivity.
     size_t pos = off;
-    while (pos + 8 <= maxSize) {
+    while (pos + stride <= maxSize) {
         const int16_t w0 = s16(p + pos);
         if (w0 < 0) break;
         const int len = w0;
-        if (len < 3 || pos + size_t(len) * 8 > maxSize) break;
+        if (len < 3 || pos + size_t(len) * stride > maxSize) break;
         OpeningData::Submesh::TriVert v0{}, v1{};
         for (int i = 0; i < len; ++i) {
-            const uint8_t* e = p + pos + size_t(i) * 8;
+            const uint8_t* e = p + pos + size_t(i) * stride;
             const OpeningData::Submesh::TriVert v{u16(e + 2), u16(e + 4), u16(e + 6)};
             if (i >= 2) {
                 if ((i & 1) == 0) {
@@ -226,7 +230,7 @@ void unrollStrips(const uint8_t* p, size_t off, size_t maxSize,
             v0 = v1;
             v1 = v;
         }
-        pos += size_t(len) * 8;
+        pos += size_t(len) * stride;
     }
 }
 
@@ -273,26 +277,10 @@ bool loadFyModel(const uint8_t* p, size_t size, const GsMem& gsPart2, const GsMe
         const bool usePart2 = (s >= 34);  // submeshes 34..43 use cbp=0x2300 from part 2
         sub.texPage = internPage(usePart2, tex0);
 
-        sub.pos.resize(nV);
-        for (uint16_t i = 0; i < nV && size_t(oPos) + size_t(i + 1) * 6 <= size; ++i) {
-            const uint8_t* vp = p + oPos + size_t(i) * 6;
-            sub.pos[i] = {float(s16(vp + 0)) * scale, float(s16(vp + 2)) * scale,
-                          float(s16(vp + 4)) * scale};
-        }
-        sub.norm.resize(nN);
-        for (uint16_t i = 0; i < nN && size_t(oNorm) + size_t(i + 1) * 6 <= size; ++i) {
-            const uint8_t* np = p + oNorm + size_t(i) * 6;
-            sub.norm[i] = {float(s16(np + 0)) / 4096.f, float(s16(np + 2)) / 4096.f,
-                           float(s16(np + 4)) / 4096.f};
-        }
-        sub.uv.resize(nUV);
-        for (uint16_t i = 0; i < nUV && size_t(oUV) + size_t(i + 1) * 8 <= size; ++i) {
-            const uint8_t* tp = p + oUV + size_t(i) * 8;
-            sub.uv[i] = {float(s16(tp + 0)) / (16.f * tw), float(s16(tp + 4)) / (16.f * th)};
-        }
-
-        unrollStrips(p, oStrips, size, sub.tris);
-
+        // Parse skinning chunks first. Each chunk records its own byte offset for positions and
+        // normals (padded for DMA), so a skinned submesh's vertices are NOT a single contiguous
+        // run from oPos: they must be read per chunk, or later chunks read misaligned data and
+        // the mesh connects spatially distant vertices into a garbled soup of triangles.
         if (nChunks > 0 && size_t(oChunks) + size_t(nChunks) * 32 <= size) {
             sub.chunks.resize(nChunks);
             uint32_t vCursor = 0;
@@ -301,7 +289,9 @@ bool loadFyModel(const uint8_t* p, size_t size, const GsMem& gsPart2, const GsMe
                 auto& ch = sub.chunks[c];
                 for (int b = 0; b < 4; ++b) ch.bones[b] = s16(cp + b * 2);
                 ch.nV = u16(cp + 8);
+                ch.posOff = u32(cp + 16);
                 const uint32_t offW = u32(cp + 20);
+                ch.normOff = u32(cp + 24);
                 ch.vStart = vCursor;
                 vCursor += ch.nV;
                 ch.weights.resize(size_t(ch.nV) * 4);
@@ -310,6 +300,56 @@ bool loadFyModel(const uint8_t* p, size_t size, const GsMem& gsPart2, const GsMe
                 }
             }
         }
+
+        sub.pos.resize(nV);
+        sub.norm.resize(nN);
+        if (!sub.chunks.empty()) {
+            for (const auto& ch : sub.chunks) {
+                for (uint16_t k = 0; k < ch.nV; ++k) {
+                    const size_t vi = size_t(ch.vStart) + size_t(k);
+                    if (vi >= nV) break;
+                    const size_t po = size_t(oPos) + size_t(ch.posOff) + size_t(k) * 6;
+                    if (po + 6 <= size) {
+                        sub.pos[vi] = {float(s16(p + po)) * scale, float(s16(p + po + 2)) * scale,
+                                       float(s16(p + po + 4)) * scale};
+                    }
+                    if (vi < size_t(nN)) {
+                        const size_t no = size_t(oNorm) + size_t(ch.normOff) + size_t(k) * 6;
+                        if (no + 6 <= size) {
+                            sub.norm[vi] = {float(s16(p + no)) / 4096.f, float(s16(p + no + 2)) / 4096.f,
+                                            float(s16(p + no + 4)) / 4096.f};
+                        }
+                    }
+                }
+            }
+        } else {
+            for (uint16_t i = 0; i < nV && size_t(oPos) + size_t(i + 1) * 6 <= size; ++i) {
+                const uint8_t* vp = p + oPos + size_t(i) * 6;
+                sub.pos[i] = {float(s16(vp + 0)) * scale, float(s16(vp + 2)) * scale,
+                              float(s16(vp + 4)) * scale};
+            }
+            for (uint16_t i = 0; i < nN && size_t(oNorm) + size_t(i + 1) * 6 <= size; ++i) {
+                const uint8_t* np = p + oNorm + size_t(i) * 6;
+                sub.norm[i] = {float(s16(np + 0)) / 4096.f, float(s16(np + 2)) / 4096.f,
+                               float(s16(np + 4)) / 4096.f};
+            }
+        }
+        sub.uv.resize(nUV);
+        for (uint16_t i = 0; i < nUV && size_t(oUV) + size_t(i + 1) * 8 <= size; ++i) {
+            const uint8_t* tp = p + oUV + size_t(i) * 8;
+            sub.uv[i] = {float(s16(tp + 0)) / (16.f * tw), float(s16(tp + 4)) / (16.f * th)};
+        }
+
+        // Strip data is stored last in each submesh and runs contiguously in submesh order,
+        // so this submesh's strips end where the next submesh's strips begin (F_2334a0).
+        // Bounding here is essential: without it the parser reads on into the following
+        // submeshes' strips and generates a garbled explosion of spurious triangles.
+        size_t stripEnd = size;
+        if (s + 1u < nSub) {
+            const uint32_t nextStrips = u32(p + 16 + size_t(s + 1) * 48 + 16);
+            if (nextStrips > oStrips && nextStrips <= size) stripEnd = nextStrips;
+        }
+        unrollStrips(p, oStrips, stripEnd, 8, sub.tris);
     }
     return true;
 }

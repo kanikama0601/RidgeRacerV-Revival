@@ -204,10 +204,16 @@ void main() {
     vCol = vec4(aCol.rgb * 1.992, min(aCol.a * 1.992, 1.0));
 })";
 const char* kDynFs = GLSL R"(
-uniform sampler2D uTex; varying vec2 vUv; varying vec4 vCol;
+uniform sampler2D uTex; uniform float uAlphaRef; varying vec2 vUv; varying vec4 vCol;
 void main() {
     vec4 t = texture2D(uTex, vUv);
-    gl_FragColor = vec4(t.rgb * vCol.rgb, t.a * vCol.a);
+    float a = t.a * vCol.a;
+    if (uAlphaRef >= 0.0) {
+        if (a < uAlphaRef) discard;   // opaque pass with alpha-tested cutout (character skin/clothes/hair)
+        gl_FragColor = vec4(t.rgb * vCol.rgb, 1.0);
+    } else {
+        gl_FragColor = vec4(t.rgb * vCol.rgb, a);
+    }
 })";
 const char* kFbVs = GLSL R"(
 attribute vec3 aPos; uniform vec2 uOffset;
@@ -328,6 +334,7 @@ bool Renderer::init(int width, int height) {
     fbProg_ = compile(kFbVs, kFbFs);
     if (!dynProg_ || !fbProg_) return false;
     uDynMvp_ = glGetUniformLocation(dynProg_, "uMvp");
+    uDynAlphaRef_ = glGetUniformLocation(dynProg_, "uAlphaRef");
     glUseProgram(dynProg_);
     glUniform1i(glGetUniformLocation(dynProg_, "uTex"), 0);
     uFbOffset_ = glGetUniformLocation(fbProg_, "uOffset");
@@ -1453,11 +1460,12 @@ void Renderer::clearDynamicTextures() {
 }
 
 void Renderer::drawDynamicMesh(int texIndex, const DynVertex* verts, int count, HudBlend blend,
-                               bool depthTest, bool depthWrite, bool cullBack) {
+                               bool depthTest, bool depthWrite, bool cullBack, float alphaRef) {
     if (!verts || count <= 0 || !dynProg_) return;
     if (!dynVbo_) glGenBuffers(1, &dynVbo_);
     glUseProgram(dynProg_);
     glUniform4fv(uDynMvp_, 4, vp_.m);
+    glUniform1f(uDynAlphaRef_, alphaRef);
     glBindBuffer(GL_ARRAY_BUFFER, dynVbo_);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(size_t(count) * sizeof(DynVertex)), verts, GL_STREAM_DRAW);
     glDisableVertexAttribArray(aSide);
