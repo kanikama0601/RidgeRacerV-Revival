@@ -811,6 +811,10 @@ void Game::newSeeds() {
 bool Game::loadRivals() {
     RivalsRead r;
     if (!readRivals(r)) return false;
+    for (size_t k = 0; k < r.looks.size(); ++k) {
+        if (!readRivalCar(r, k)) return false;
+        useRivalCar(r, k);
+    }
     useRivals(r);
     return true;
 }
@@ -862,13 +866,22 @@ bool Game::readRivals(RivalsRead& r) {
         const int key = ((x.model * 8 + x.livery) * 8 + x.rims) * 8 + x.colours;
         const auto at = std::find(keys.begin(), keys.end(), key);
         if (at != keys.end()) { r.car[size_t(i)] = int(at - keys.begin()); continue; }
-        Car car;
-        if (!car.load(disc_, x.model, x.livery, x.rims, x.colours, line_)) return false;
         r.car[size_t(i)] = int(keys.size());
         keys.push_back(key);
-        r.cars.push_back(std::move(car));
+        r.looks.push_back(x);
     }
+    r.cars.resize(r.looks.size());
     return true;
+}
+
+bool Game::readRivalCar(RivalsRead& r, size_t k) {
+    const Rival::Entry& x = r.looks[k];
+    return r.cars[k].load(disc_, x.model, x.livery, x.rims, x.colours, line_);
+}
+
+void Game::useRivalCar(RivalsRead& r, size_t k) {
+    r_.setCar(r.cars[k], 1 + int(k));
+    strip(r.cars[k]);
 }
 
 void Game::strip(Car& c) {
@@ -882,10 +895,6 @@ void Game::strip(Car& c) {
 }
 
 void Game::useRivals(RivalsRead& r) {
-    for (size_t k = 0; k < r.cars.size(); ++k) {
-        r_.setCar(r.cars[k], 1 + int(k));
-        strip(r.cars[k]);
-    }
     r_.clearCars(1 + int(r.cars.size()));
     rivalCars_ = std::move(r.cars);
     rivalCar_ = std::move(r.car);
@@ -2710,22 +2719,16 @@ void Game::loadRaceThen(int course, int car, int time, bool rivals, std::functio
     auto k = std::make_shared<CarRead>();
     loader_.add({[=] { return readCar(*k, car, variant_); }, [=] { return useCar(*k); }});
     if (rivals) {
-        // Each rival's car goes to the GPU on a frame of its own.
+        // The table, then each rival's car read and sent to the GPU in a step of its own.
         auto r = std::make_shared<RivalsRead>();
         loader_.add({[=] { return readRivals(*r); }, [=] {
-                         for (size_t i = 0; i < r->cars.size(); ++i)
-                             loader_.add({{}, [=] {
-                                              r_.setCar(r->cars[i], 1 + int(i));
-                                              strip(r->cars[i]);
+                         for (size_t k = 0; k < r->looks.size(); ++k)
+                             loader_.add({[=] { return readRivalCar(*r, k); }, [=] {
+                                              useRivalCar(*r, k);
                                               return true;
                                           }});
                          loader_.add({{}, [=] {
-                                          r_.clearCars(1 + int(r->cars.size()));
-                                          rivalCars_ = std::move(r->cars);
-                                          rivalCar_ = std::move(r->car);
-                                          rivalGrid_ = std::move(r->grid);
-                                          entries_ = std::move(r->entries);
-                                          seedFrom_ = r->seed;
+                                          useRivals(*r);
                                           return true;
                                       }});
                          return true;

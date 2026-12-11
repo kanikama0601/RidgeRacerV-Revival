@@ -126,7 +126,10 @@ private:
     struct RivalsRead {
         std::vector<Rival::Entry> entries;
         std::vector<int> grid, car;
-        std::vector<Car> cars;  // each different car once
+        // Each different car once: how it looks, then the car, read one at a time (a car
+        // decoded takes some 7 MB until the GPU has it, too much for thirteen at once).
+        std::vector<Rival::Entry> looks;
+        std::vector<Car> cars;
         uint32_t seed = 0;
     };
     struct IntroRead {
@@ -138,7 +141,9 @@ private:
     void useCourse(CourseRead& c, bool pagesLater = false);  // later: by Renderer::addCoursePages
     bool readCar(CarRead& k, int car, int variant);
     bool useCar(CarRead& k);
-    bool readRivals(RivalsRead& r);
+    bool readRivals(RivalsRead& r);  // the table; then each of r.looks by readRivalCar
+    bool readRivalCar(RivalsRead& r, size_t k);
+    void useRivalCar(RivalsRead& r, size_t k);  // to the GPU, and what it holds let go
     void useRivals(RivalsRead& r);
     void loadCourseStep(int course, int time);  // adds the steps, when the course is another
     // The race after SELECT YOUR CAR, or a Grand Prix's next: its course, the player's car,
