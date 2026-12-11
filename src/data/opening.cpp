@@ -118,9 +118,12 @@ OpeningData::SpriteSpec parseSprite32(const uint8_t* p, uint64_t* outTex0 = null
     s.h = float(u16(p + 14)) / 16.f;
     s.cx = float(s16(p + 16)) / 16.f;
     s.cy = float(s16(p + 18)) / 16.f;
+    // Screen position is a GS XY in 12.4 fixed point, centred on (2048,2048); the field is
+    // 640x224 shown doubled to 640x448, so Y is scaled x2. Both are unsigned: the Y of the FM
+    // line is ~0x8020, which as a signed 16-bit would wrongly read negative and fly off-screen.
     const uint32_t packed = u32(p + 20);
-    s.scrX = float(int16_t(packed & 0xffffu)) / 16.f - 1728.f;
-    s.scrY = (float(int16_t((packed >> 16) & 0xffffu)) / 16.f - 1936.f) * 2.f;
+    s.scrX = float(uint16_t(packed & 0xffffu)) / 16.f - 1728.f;
+    s.scrY = (float(uint16_t((packed >> 16) & 0xffffu)) / 16.f - 1936.f) * 2.f;
     s.delay = int(u32(p + 24));
     return s;
 }

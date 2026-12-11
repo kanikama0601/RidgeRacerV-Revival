@@ -75,9 +75,12 @@ bool NamcoLogo::start(Disc& disc, Renderer& r) {
     loadPixels(raw.data() + off0, off1 - off0, r);
     loadTextures(disc, p1, p1Size, r);
 
+    // F_2b7b30 per-letter init (style s7==2): centre-out delay -4*|k-2| so the middle 'm'
+    // lands first, spin length c4 = 60 frames, start rotated -pi/2 about X (edge-on), glow 128.
     for (int k = 0; k < 5; ++k) {
-        letters_[k].delay = -(k * 2);
-        letters_[k].spinFrames = 52 + ((k * 3) % 7);
+        const int d = k - 2;
+        letters_[k].delay = -4 * (d < 0 ? -d : d);
+        letters_[k].spinFrames = 60;
         letters_[k].timer = letters_[k].delay;
         letters_[k].glowAlpha = 128;
         letters_[k].flags = 1;
@@ -300,13 +303,16 @@ void NamcoLogo::drawLetters3d(Renderer& r) const {
                     const Vec3 pPs2{rv.p.x, rv.p.y * cx - rv.p.z * sx + 4.f, rv.p.y * sx + rv.p.z * cx};
                     const Vec3 nPs2{rv.n.x, rv.n.y * cx - rv.n.z * sx, rv.n.y * sx + rv.n.z * cx};
                     const Vec3 pGl = toView(pPs2);
+                    // F_2b79d0 lights: ambient 0.25 + 3 white directional lights (0.5/0.3/0.2).
+                    // The diffuse (lambert) term is the silver base that reads grey edge-on and
+                    // white face-on; the env-map adds the sweeping metallic highlights on top.
                     float lit = 0.25f;
                     for (int li = 0; li < 3; ++li) lit += lcol[li] * std::max(0.f, dot(ldir[li], nPs2));
                     const uint8_t c = uint8_t(clampf(lit, 0.f, 1.f) * 128.f);
                     const float eu = clampf(nPs2.x * 0.48f + 0.5f, 0.01f, 0.99f);
                     const float ev = clampf(nPs2.y * 0.48f + 0.5f, 0.01f, 0.99f);
-                    matte.push_back({pGl.x, pGl.y, pGl.z, 0.5f, 0.5f, 0, 0, 0, 0x80});
-                    chrome.push_back({pGl.x, pGl.y, pGl.z, eu, ev, c, c, c, 0x80});
+                    matte.push_back({pGl.x, pGl.y, pGl.z, 0.5f, 0.5f, c, c, c, 0x80});
+                    chrome.push_back({pGl.x, pGl.y, pGl.z, eu, ev, 0x80, 0x80, 0x80, 0x80});
                 }
             }
         }
