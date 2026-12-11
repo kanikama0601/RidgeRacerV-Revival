@@ -272,7 +272,8 @@ private:
     std::unique_ptr<TitleScreen> title_;
     std::unique_ptr<IntroSequence> intro_;
     std::unique_ptr<EndingSequence> ending_;
-    void leaveBoot();
+    // forMenus: the boot is over for good, and the opening's data (some 45 MB) is let go.
+    void leaveBoot(bool forMenus = false);
     Screen screen_ = kTop, after_ = kTop;
     Mode mode_ = kTimeAttack;
     int screenFrame_ = 0, topChoice_ = 0, optionChoice_ = 0;

@@ -1013,15 +1013,19 @@ void Game::toEnding() {
     audio_.music.play(kEndingTune.file, float(kEndingTune.level) / 65536 * kMusicLevel, false);
 }
 
-void Game::leaveBoot() {
+void Game::leaveBoot(bool forMenus) {
     if (namcoLogo_) { namcoLogo_->stop(r_); namcoLogo_.reset(); }
-    if (opening_) { opening_->stop(r_, audio_.music); opening_.reset(); courseId_ = -1; }
+    // The opening used the renderer's course and car slots and cleared them: both are read again.
+    if (opening_) { opening_->stop(r_, audio_.music); opening_.reset(); courseId_ = -1; model_ = -1; }
     if (title_) { title_->stop(r_, audio_.voices); title_.reset(); }
+    // Kept through the boot for the title's return to the opening; in the 128 MB Vita heap the
+    // menus' next course read (CONTINUE) runs out of memory with it.
+    if (forMenus) openingData_.reset();
 }
 
 void Game::skipMenus() {
     loader_.finish();
-    leaveBoot();
+    leaveBoot(true);
     leaveSequence();
     if (courseId_ < 0) select(0, 0);
     screen_ = kSetup;
@@ -1030,7 +1034,7 @@ void Game::skipMenus() {
 
 void Game::skipBoot() {
     loader_.finish();
-    leaveBoot();
+    leaveBoot(true);
     leaveSequence();
     toMenu();
     toScreen(kTop);
@@ -1081,6 +1085,7 @@ void Game::startTitle() {
     title_ = std::make_unique<TitleScreen>();
     if (!title_->start(disc_, r_)) {
         title_.reset();
+        leaveBoot(true);
         toMenu();
         toScreen(kTop);
     }
@@ -1099,9 +1104,6 @@ void Game::sequenceFrame() {
     } else if (screen_ == kOpening && opening_) {
         opening_->step(false, r_);
         if (opening_->finished()) startTitle();
-    } else if (screen_ == kTitle && title_) {
-        title_->step(false, audio_.voices);
-        if (title_->timedOut()) startOpening();
     } else if (screen_ == kIntro && intro_) {
         intro_->step(r_);
         if (intro_->finished()) {
@@ -1959,11 +1961,18 @@ void Game::menu(const Input& in) {
         if (ok && opening_ && opening_->frame() >= 15) startTitle();
         break;
     case kTitle:
-        if (ok && title_ && title_->frame() >= 15) {
-            beep(kChoose);
-            leaveBoot();
-            toMenu();
-            toScreen(kTop);
+        // F_24efc0 state 1: only START leaves, with the decide sound, after a fade out.
+        if (title_) {
+            const bool was = title_->startedLeaving();
+            title_->step(in.start, audio_.voices);
+            if (!was && title_->startedLeaving()) beep(kChoose);
+            if (title_->accepted()) {
+                leaveBoot(true);
+                toMenu();
+                toScreen(kTop);
+            } else if (title_->timedOut()) {
+                startOpening();
+            }
         }
         break;
     case kTop: {
@@ -2577,7 +2586,11 @@ void Game::draw() {
     if (state_ == Menu && (screen_ == kNamcoLogo || screen_ == kOpening || screen_ == kTitle)) {
         if (screen_ == kNamcoLogo && namcoLogo_) namcoLogo_->draw(r_);
         else if (screen_ == kOpening && opening_) opening_->draw(r_);
-        else if (screen_ == kTitle && title_) title_->draw(r_);
+        else if (screen_ == kTitle && title_) {
+            r_.begin(view, frame_, true);
+            r_.endEffects();
+            title_->draw(r_);
+        }
         return;
     }
     // The menus before the course and car stand on their own, on black.
