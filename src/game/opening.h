@@ -7,6 +7,7 @@
 #include "data/car.h"
 #include "data/course.h"
 #include "data/opening.h"
+#include "game/effects.h"
 #include "render/renderer.h"
 
 namespace rrv {
@@ -35,6 +36,7 @@ private:
     void drawOverlayFx(Renderer& r) const;
     void drawIntertitle(Renderer& r) const;
 
+    const Disc* disc_ = nullptr;
     std::shared_ptr<OpeningData> data_;
     Course course_;
     std::vector<uint16_t> allBlocks_;
@@ -42,6 +44,7 @@ private:
 
     Car car1_, car2_;
     Ambience ambience_;
+    Effects effects_;
 
     size_t scriptCursor_ = 0;
     int currentCut_ = 0;  // 1..39
@@ -75,6 +78,7 @@ private:
     std::vector<Mat4> car1Skins_;
     std::vector<Mat4> car2Skins_;
     mutable std::vector<Renderer::DynVertex> aiMeshScratch_;
+    mutable std::vector<Vec3> aiShadow_;
 };
 
 }  // namespace rrv

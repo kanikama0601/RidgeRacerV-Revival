@@ -160,7 +160,11 @@ void Effects::step(const Vehicle& v, const Road& road, int model, Vec3 light) {
     if (cooldown_ > 0) --cooldown_;
     int bottomed = 0;
     for (const Vehicle::Wheel& w : v.wheel) bottomed += w.bottomed;
-    if (cooldown_ == 0 && bottomed >= 2 && v.speed > kFast) throwSparks(v, road);
+    if (cooldown_ == 0 && bottomed >= 2 && v.speed > kFast) {
+        Vec3 at = v.pos * 16;
+        at.y += road.ground(v.pos, {0, 1, 0}, v.point).distance * 16;
+        throwSparks(at, norm(v.vel) * -1);
+    }
 }
 
 // ---- Sparks --------------------------------------------------------------
@@ -178,13 +182,15 @@ Effects::Spark Effects::spark(Vec3 at, Vec3 dir) {
     return s;
 }
 
-void Effects::throwSparks(const Vehicle& v, const Road& road) {
+void Effects::stepOpeningSparks(Vec3 at, Vec3 previous) {
+    throwSparks(at, norm(previous - at));
+    moveSparks();
+}
+
+void Effects::throwSparks(Vec3 at, Vec3 dir) {
     for (Shower& s : showers_) {
         if (!s.sparks.empty()) continue;
         s.age = 0;
-        Vec3 at = v.pos * 16;
-        at.y += road.ground(v.pos, {0, 1, 0}, v.point).distance * 16;
-        const Vec3 dir = norm(v.vel) * -1;
         for (int i = 0; i < 72; ++i) {
             const float x = float(random15()) / 4096 - 4, z = float(random15()) / 4096 - 4;
             s.sparks.push_back(spark(at + Vec3{x, 0, z}, dir));
@@ -221,6 +227,10 @@ void Effects::moveSparks() {
 
 void Effects::draw(Renderer& r, const Vehicle& v) const {
     for (const Puff& p : puffs_) r.puff(toView(p.state == 3 ? p.pos : v.pos + v.toWorld * p.pos), p.size / 256, p.colour, p.alpha / 128, p.scroll);
+    drawSparks(r);
+}
+
+void Effects::drawSparks(Renderer& r) const {
     for (const Shower& s : showers_)
         for (const Spark& k : s.sparks) {
             const Vec3 p[3] = {toView(k.p[0] * (1 / 16.f)), toView(k.p[1] * (1 / 16.f)), toView(k.p[2] * (1 / 16.f))};

@@ -19,6 +19,9 @@ public:
     // One frame, after the car's. `light`: on the car, 1 = full.
     void step(const Vehicle& v, const Road& road, int model, Vec3 light);
     void draw(Renderer& r, const Vehicle& v) const;
+    // Animated contact point, in disc units (1/16 m, Y down).
+    void stepOpeningSparks(Vec3 at, Vec3 previous);
+    void drawSparks(Renderer& r) const;
 
     struct Count { int puffs = 0, sparks = 0; } count;  // so far, for tests
 
@@ -36,7 +39,7 @@ private:
     struct Shower { std::vector<Spark> sparks; int age = 0; };
     void spawn(const Vehicle& v, int wheel, Vec3 light);
     void flames(const Vehicle& v, int model);
-    void throwSparks(const Vehicle& v, const Road& road);
+    void throwSparks(Vec3 at, Vec3 dir);
     void moveSparks();
     float random();   // 0..1
     int random15();

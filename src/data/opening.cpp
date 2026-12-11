@@ -50,42 +50,16 @@ const uint8_t* partPtr(const std::vector<uint8_t>& raw, const std::vector<uint32
     return raw.data() + offs[idx];
 }
 
-Page decodeTex0(const GsMem& gs, uint64_t tex0, bool premul) {
+Page decodeRegion(const GsMem& gs, uint64_t tex0, int w, int h, bool premul, int u = 0, int v = 0) {
     Page p;
-    const int tw = 1 << ((tex0 >> 26) & 0xfu);
-    const int th = 1 << ((tex0 >> 30) & 0xfu);
-    if (tw <= 0 || th <= 0 || tw > 1024 || th > 1024) return p;
-    p.w = tw;
-    p.h = th;
-    p.px.resize(size_t(tw) * size_t(th));
     Sampler s(gs, tex0, false);
-    for (int y = 0; y < th; ++y) {
-        for (int x = 0; x < tw; ++x) {
-            const uint32_t c = s(uint32_t(x), uint32_t(y));
-            if (!premul) {
-                p.px[size_t(y) * size_t(tw) + size_t(x)] = c;
-            } else {
-                const uint32_t a = (c >> 24) & 0xffu;
-                const uint32_t r = ((c & 0xffu) * a + 127u) / 255u;
-                const uint32_t g = (((c >> 8) & 0xffu) * a + 127u) / 255u;
-                const uint32_t b = (((c >> 16) & 0xffu) * a + 127u) / 255u;
-                p.px[size_t(y) * size_t(tw) + size_t(x)] = r | (g << 8) | (b << 16) | (a << 24);
-            }
-        }
-    }
-    return p;
-}
-
-// Decode a fixed sub-rectangle from a GsMem region (used for small 64x64 flares / 16x16 dot / 512x56 FM).
-Page decodeRegion(const GsMem& gs, uint64_t tex0, int w, int h, bool premul) {
-    Page p;
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || u < 0 || v < 0 || u + w > s.w || v + h > s.h) return p;
     p.w = w;
     p.h = h;
     p.px.resize(size_t(w) * size_t(h));
-    Sampler s(gs, tex0, false);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
-            const uint32_t c = s(uint32_t(x), uint32_t(y));
+            const uint32_t c = s(uint32_t(u + x), uint32_t(v + y));
             if (!premul) {
                 p.px[size_t(y) * size_t(w) + size_t(x)] = c;
             } else {
@@ -116,12 +90,12 @@ OpeningData::SpriteSpec parseSprite32(const uint8_t* p, uint64_t* outTex0 = null
     s.h = float(u16(p + 14)) / 16.f;
     s.cx = float(s16(p + 16)) / 16.f;
     s.cy = float(s16(p + 18)) / 16.f;
-    // Screen position is a GS XY in 12.4 fixed point, centred on (2048,2048); the field is
-    // 640x224 shown doubled to 640x448, so Y is scaled x2. Both are unsigned: the Y of the FM
-    // line is ~0x8020, which as a signed 16-bit would wrongly read negative and fly off-screen.
+    // Flying letters store unsigned GS XY in 12.4 fixed point, with Y in field lines.
     const uint32_t packed = u32(p + 20);
-    s.scrX = float(uint16_t(packed & 0xffffu)) / 16.f - 1728.f;
-    s.scrY = (float(uint16_t((packed >> 16) & 0xffffu)) / 16.f - 1936.f) * 2.f;
+    const float x = float(packed & 0xffffu) / 16.f, y = float(packed >> 16) / 16.f;
+    // Composite words use coordinates within the 640x360 letterboxed picture.
+    s.scrX = x >= 1728.f ? x - 1728.f : x;
+    s.scrY = y >= 1936.f ? (y - 1936.f) * 2.f : y + 44.f;
     s.delay = int(u32(p + 24));
     return s;
 }
@@ -249,7 +223,8 @@ bool loadFyModel(const uint8_t* p, size_t size, const GsMem& gsPart2, const GsMe
         for (const auto& kv : pageKeys) {
             if (kv.first == key) return kv.second;
         }
-        Page page = decodeTex0(usePart2 ? gsPart2 : gsPart3, tex0, false);
+        Page page = decodeRegion(usePart2 ? gsPart2 : gsPart3, tex0,
+                                 1 << ((tex0 >> 26) & 15), 1 << ((tex0 >> 30) & 15), false);
         const int id = int(dynPages.size());
         dynPages.push_back(std::move(page));
         pageKeys.push_back({key, id});
@@ -277,6 +252,11 @@ bool loadFyModel(const uint8_t* p, size_t size, const GsMem& gsPart2, const GsMe
         const float th = float(1 << ((tex0 >> 30) & 0xfu));
         const bool usePart2 = (s >= 34);  // submeshes 34..43 use cbp=0x2300 from part 2
         sub.texPage = internPage(usePart2, tex0);
+        // Submesh 11 is a gloss mask. Its palette contains only alpha, so
+        // multiplying its black RGB into the painted lips would erase them.
+        if (s == 11) {
+            for (auto& c : dynPages[size_t(sub.texPage)].px) c |= 0x00ffffffu;
+        }
 
         // Parse skinning chunks first. Each chunk records its own byte offset for positions and
         // normals (padded for DMA), so a skinned submesh's vertices are NOT a single contiguous
@@ -372,7 +352,16 @@ bool loadFzPart(const uint8_t* p, size_t size, OpeningData::FzPart& out) {
         const uint32_t nFrames = u32(d + 20);
 
         if (nFrames > 0) {
+            const size_t timeOff = u32(d + 16);
+            if (!frameStride || nFrames > size / frameStride || timeOff > size ||
+                nFrames > (size - timeOff) / 2) return false;
             OpeningData::ClothTarget ct;
+            const int start = u16(p + 12);
+            for (uint32_t f = 0; f < nFrames; ++f) {
+                const int t = u16(p + timeOff + f * 2) - start;
+                if (t < 0 || (!ct.times.empty() && t <= ct.times.back())) return false;
+                ct.times.push_back(uint16_t(t));
+            }
             ct.submesh = sub;
             ct.nV = nV;
             ct.nFrames = nFrames;
@@ -457,6 +446,16 @@ bool OpeningData::load(Disc& disc) {
     const uint8_t* p0 = partPtr(raw0897, offs0897, 0, p0Sz);
     if (!loadFyModel(p0, p0Sz, gs2, gs3, rigidBones, aiModel, dynPages)) return false;
 
+    // The original close-ups have muted skin and hair colours. Do this once
+    // on the actor pages, leaving the alpha masks and the HUD untouched.
+    for (Page& page : dynPages) {
+        for (auto& c : page.px) {
+            const int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
+            const int grey = (r + 2 * g + b) / 4;
+            c = (c & 0xff000000u) | ((r + grey) / 2) | (((g + grey) / 2) << 8) | (((b + grey) / 2) << 16);
+        }
+    }
+
     fzParts.resize(32);
     for (int i = 0; i < 32; ++i) {
         size_t fzSz = 0;
@@ -516,7 +515,7 @@ bool OpeningData::load(Disc& disc) {
         }
     }
 
-    // Overlays: part 140 (sun flare), 141 (sparkle dot), 147 (FM 76.5MHz)
+    // Overlays: part 140 (sun flare), 141 (spark), 147 (FM 76.5MHz)
     size_t fSz = 0;
     if (const uint8_t* fp = partPtr(raw0897, offs0897, 140, fSz)) {
         GsMem gs;
@@ -530,13 +529,13 @@ bool OpeningData::load(Disc& disc) {
     if (const uint8_t* dp = partPtr(raw0897, offs0897, 141, fSz)) {
         GsMem gs;
         gs.upload(dp, fSz);
-        dotPage = decodeRegion(gs, makeTex0(0x1a80, 1, 0x0, 4, 4, 0), 16, 16, true);
+        sparkPage = decodeRegion(gs, makeTex0(0x1a80, 1, 0, 4, 4, 0), 16, 16, true);
     }
     if (const uint8_t* fmp = partPtr(raw0897, offs0897, 147, fSz)) {
         GsMem gs;
         gs.upload(fmp, fSz);
         // part 147 is the finished "RIDGE CITY FM 76.5MHz" banner: one 512x56 PSMT8 page at
-        // GS 0x1a80 with its CLUT at 0x1b00 (matches the sprite TEX0 in table 0x302cd8).
+        // GS 0x1a80 with its CLUT at 0x1b00 (F_23bdf0).
         fmPage = decodeRegion(gs, makeTex0(0x1a80, 8, 0x13, 9, 6, 0x1b00), 512, 56, true);
     }
 
@@ -595,7 +594,27 @@ bool OpeningData::loadChunk(int chunkIdx, Course& outCourse) const {
     const uint8_t* gP = partPtr(raw0896, offs0896, size_t(3 + chunkIdx), gSz);
     const uint8_t* sP = partPtr(raw0896, offs0896, size_t(13 + chunkIdx), sSz);
     if (!gP || !sP) return false;
-    return outCourse.loadParts(gP, gSz, sP, sSz, gsCity);
+    if (!outCourse.loadParts(gP, gSz, sP, sSz, gsCity)) return false;
+
+    // Approximate the opening's deeper blacks and cooler tint when uploading
+    // the city. Keep the normal race pages and the transparent edges intact.
+    uint32_t red[256], green[256], blue[256];
+    for (int i = 0; i < 256; ++i) {
+        red[i] = uint32_t(clampf(1.06f * i - 26, 0, 255));
+        green[i] = uint32_t(clampf(1.08f * i - 25, 0, 255)) << 8;
+        blue[i] = uint32_t(clampf(1.13f * i - 21, 0, 255)) << 16;
+    }
+    for (Page& page : outCourse.textures.pages) {
+        for (auto& c : page.px) {
+            c = (c & 0xff000000u) | red[c & 255] | green[(c >> 8) & 255] | blue[(c >> 16) & 255];
+        }
+    }
+    for (auto& v : outCourse.sky) {
+        v.r = uint8_t(v.r * 0.74f);
+        v.g = uint8_t(v.g * 0.78f);
+        v.b = uint8_t(v.b * 0.88f);
+    }
+    return true;
 }
 
 void OpeningData::evalSkeleton(const Skeleton& skel, const Anim& anim, int frame,
@@ -673,11 +692,19 @@ void OpeningData::buildAiSubmesh(int subIdx, const std::vector<Mat4>& skins, con
     srcN = sub.norm;
 
     if (cloth && cloth->nV == nV) {
-        const uint32_t cf = std::min(uint32_t(std::max(0, clothFrame)), cloth->nFrames - 1);
-        const size_t base = size_t(cf) * nV;
+        // FZ keys are sparse (typically four camera frames apart). Interpolate in
+        // model space, before applying the head transform, and hold the last key.
+        const auto next = std::upper_bound(cloth->times.begin(), cloth->times.end(), clothFrame);
+        const size_t i1 = std::min(size_t(next - cloth->times.begin()), cloth->times.size() - 1);
+        const size_t i0 = next == cloth->times.begin() ? 0 : size_t(next - cloth->times.begin() - 1);
+        const float t = i0 == i1 ? 0.f : float(clothFrame - cloth->times[i0]) / (cloth->times[i1] - cloth->times[i0]);
+        auto sample = [&](const std::vector<Vec3>& keys, size_t i) {
+            const Vec3 a = keys[i0 * nV + i];
+            return a + (keys[i1 * nV + i] - a) * t;
+        };
         for (size_t i = 0; i < nV; ++i) {
-            srcP[i] = cloth->pos[base + i];
-            if (i < srcN.size()) srcN[i] = cloth->norm[base + i];
+            srcP[i] = sample(cloth->pos, i);
+            if (i < srcN.size()) srcN[i] = norm(sample(cloth->norm, i));
         }
     } else if (mA && mA->pos.size() == nV) {
         if (mB && mB->pos.size() == nV && morphT > 0.f) {
@@ -743,7 +770,20 @@ void OpeningData::buildAiSubmesh(int subIdx, const std::vector<Mat4>& skins, con
         for (int li = 0; li < 3; ++li) {
             lit += lightInt[li] * std::max(0.f, dot(lightDirs[li], nPs2));
         }
-        const uint8_t c = uint8_t(clampf(lit, 0.f, 1.f) * 128.f);
+        // A narrow specular layer lights the lip mask. Preserve dark roots
+        // and a broader sheen on the strands facing the key light.
+        if (subIdx == 11) {
+            const float h = std::max(0.f, dot(lightDirs[0], nPs2));
+            lit = 0.10f + 1.45f * std::pow(h, 10.f);
+        } else if (subIdx >= 34) {
+            const float h = std::max(0.f, dot(lightDirs[0], nPs2));
+            lit = 0.45f * lit + 0.55f * h * h * h * h;
+        } else {
+            lit = std::max(0.f, lit * 0.94f - 0.16f);
+        }
+        // GS vertex modulation has headroom above unity (0x80), particularly
+        // on sunlit hair and skin.
+        const uint8_t c = uint8_t(clampf(lit * 128.f, 0.f, 255.f));
         // Skinning happens in PS2 1/16m Y-down space; convert to GL world metres and add rootPosGl.
         const Vec3 pGl = Vec3{pPs2.x, -pPs2.y, -pPs2.z} * (1.f / 16.f) + rootPosGl;
         outVerts.push_back({pGl.x, pGl.y, pGl.z, tc.u, tc.v, c, c, c, 0x80});
@@ -766,21 +806,19 @@ bool OpeningData::unpackIntertitle(int idx, Intertitle& out) const {
 
     const auto& specs = interTables[idx];
     const auto& tex0s = interTex0s[idx];
-    std::vector<uint64_t> uniqueTex;
-    out.sprites.resize(specs.size());
+    // TEX0s with different palettes point into the same large sheet. Copying
+    // each whole page overflows the HUD atlas and aliases later layers to (0,0).
+    out.sprites = specs;
     for (size_t i = 0; i < specs.size(); ++i) {
-        out.sprites[i] = specs[i];
-        const uint64_t t0 = tex0s[i];
-        int pg = -1;
-        for (size_t k = 0; k < uniqueTex.size(); ++k) {
-            if (uniqueTex[k] == t0) { pg = int(k); break; }
-        }
-        if (pg < 0) {
-            pg = int(out.pages.size());
-            uniqueTex.push_back(t0);
-            out.pages.push_back(decodeTex0(gs, t0, true));
-        }
-        out.sprites[i].page = pg;
+        auto& sp = out.sprites[i];
+        const int u = int(sp.u), v = int(sp.v);
+        const int w = int(std::ceil(sp.u + sp.w)) - u, h = int(std::ceil(sp.v + sp.h)) - v;
+        Page crop = decodeRegion(gs, tex0s[i], w, h, true, u, v);
+        if (crop.px.empty()) return false;
+        sp.u -= u;
+        sp.v -= v;
+        sp.page = int(out.pages.size());
+        out.pages.push_back(std::move(crop));
     }
 
     // Identify dot tile (32x32) and main word layers

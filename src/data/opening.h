@@ -49,6 +49,7 @@ struct OpeningData {
         uint16_t submesh = 0;
         uint32_t nV = 0;
         uint32_t nFrames = 0;
+        std::vector<uint16_t> times;  // key times relative to the start of this cut
         std::vector<Vec3> pos;   // nFrames * nV
         std::vector<Vec3> norm;  // nFrames * nV
     };
@@ -102,7 +103,7 @@ struct OpeningData {
 
     struct Intertitle {
         int duration = 120;
-        std::vector<Page> pages;
+        std::vector<Page> pages;  // cropped to each sprite, including fractional UVs
         std::vector<SpriteSpec> sprites;  // trailing sprites are dot tile + main word layers
         int dotIdx = -1;
         int wordFirst = 0;
@@ -147,10 +148,10 @@ struct OpeningData {
     CamTrack cams[32];  // parts 108..139
 
     Page fmPage;                          // part 147: "RIDGE CITY FM 76.5MHz" banner, drawn 1:1
+    Page sparkPage;                       // part 141: 16x16 spark core
     Page flarePages[5];                   // part 140
     FlareEntry flareEntries[13]{};
     Vec3 sunPos{400.28717f, -800.323181f, -646.086426f};
-    Page dotPage;                         // part 141
 
     int interDurations[5]{120, 80, 80, 80, 240};
     std::vector<SpriteSpec> interTables[5];

@@ -101,6 +101,7 @@ public:
     void drawDynamicMesh(int texIndex, const DynVertex* verts, int count, HudBlend blend = kBlendAlpha,
                          bool depthTest = true, bool depthWrite = true, bool cullBack = false,
                          float alphaRef = -1.f);
+    void drawProjectedShadow(const std::vector<Vec3>& triangles, float groundY, Vec3 light);
     void feedbackClear();
     void feedbackBegin(int target, bool clearDepth = true);
     void feedbackBlit(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend = kBlendAlpha);

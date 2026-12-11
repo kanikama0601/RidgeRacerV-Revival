@@ -1180,6 +1180,35 @@ void Renderer::drawShadow(const CarPose& pose, const CarGpu& g) {
     stats.triangles += g.shadowCount / 3 * 2;
 }
 
+// Project the animated silhouette onto the floor. Stencil starts at zero
+// in beginView. Each covered pixel receives the shadow only once.
+void Renderer::drawProjectedShadow(const std::vector<Vec3>& triangles, float groundY, Vec3 light) {
+    if (triangles.empty()) return;
+    const Vec3 slope = Vec3{-light.x, 0, -light.z} * (1.f / std::max(light.y, 0.5f));
+    const Mat4 m = vp_ * basis({1, 0, 0}, slope, {0, 0, 1},
+                               {-groundY * slope.x, groundY + 0.005f, -groundY * slope.z});
+    glUseProgram(shadow_);
+    glUniform4fv(uShadowMvp_, 4, m.m);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDisableVertexAttribArray(aUv);
+    glDisableVertexAttribArray(aCol);
+    glDisableVertexAttribArray(aNormal);
+    glEnableVertexAttribArray(aPos);
+    glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, sizeof(Vec3), triangles.data());
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_STENCIL_TEST);
+    glStencilFunc(GL_EQUAL, 0, 0xff);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+    glDrawArrays(GL_TRIANGLES, 0, GLsizei(triangles.size()));
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    ++stats.draws;
+    stats.triangles += int(triangles.size() / 3);
+}
+
 void Renderer::setSmoke(const Page& p) {
     if (smokeTex_) glDeleteTextures(1, &smokeTex_);
     smokeTex_ = makeTexture(p, false);
@@ -1233,6 +1262,7 @@ void Renderer::spark(const Vec3 p[3], int b) {
     const float f = float(b);
     for (float s : {1.f, -1.f}) line(c[2], s, c[0], s * 0.5f, {98, f / 4, 0}, float(b >> (dim + 1)) / 128, {16, 0, 0});
     line(c[2], 0, c[1], 0, {128, 128, 98}, float(b >> dim) / 128, {128, f, 0});
+    glares_ = glows_.size();  // sparks need depth testing even in views without drawGlares()
 }
 
 // A flare is hidden by what lies before a point somewhat nearer than its place.

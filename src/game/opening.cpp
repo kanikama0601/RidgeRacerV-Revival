@@ -100,7 +100,7 @@ const CutSpec kCuts[39] = {
     {136, -1, 0, 16, {-479.025f, 0.0f, 497.7625f}, 0x2f7570, 6, 33, 0x2f7b48, -1, -1},
     // 36: Red Fiera finale pass
     {137, -1, 0, -1, {}, 0, -1, -1, 0, 13, -1},
-    // 37: Ai finale close-up + morph 7 + cloth 34 + sparkles
+    // 37: Ai finale close-up + morph 7 + cloth 34
     {138, -1, 0, 17, {-517.496f, -0.0009f, 504.906f}, 0x2f73b8, 7, 34, 0x2f7ba0, -1, -1},
     // 38: Ai standing in front of R5 tower + cloth 35
     {139, -1, 0, 18, {-536.808f, -0.0009f, 501.7552f}, 0x2f7410, -1, 35, 0x2f7bf8, -1, -1},
@@ -108,34 +108,75 @@ const CutSpec kCuts[39] = {
     {-1, 4, 0, -1, {}, 0, -1, -1, 0, -1, -1},
 };
 
+// The opening camera fills a 360-line picture inside the 448-line frame.
+// Using the full race viewport here cuts off the feet and their shadows.
+constexpr float kOpeningZoom = 0.46f * 360.f / 448.f;
+
 struct ScreenMap {
-    float xOff = 0, scaleX = 1, scaleY = 1;
+    float xOff, yOff, scaleX, scaleY;
     explicit ScreenMap(const Renderer& r) {
-        scaleY = float(r.height()) / 448.f;
-        scaleX = float(r.height()) * (4.f / 3.f) / 640.f;
-        xOff = (float(r.width()) - 640.f * scaleX) * 0.5f;
+        // Fit the filmed area, preserving the pixel aspect of 640x448 on a
+        // 4:3 display. The city meshes stop just outside the original frame.
+        scaleY = std::min(r.height() / 360.f, r.width() / 640.f * (480.f / 448.f));
+        scaleX = scaleY * (448.f / 480.f);
+        xOff = (r.width() - 640.f * scaleX) * 0.5f;
+        yOff = (r.height() - 448.f * scaleY) * 0.5f;
     }
     float sx(float x) const { return xOff + x * scaleX; }
-    float sy(float y) const { return y * scaleY; }
+    float sy(float y) const { return yOff + y * scaleY; }
 };
 
 uint32_t gsCol(int r, int g, int b, int a) {
-    auto cl = [](int v) { return uint8_t(v < 0 ? 0 : v > 255 ? 255 : v); };
+    // Renderer::hudTriangles takes GS factors (128 = unity), unlike rect().
+    auto cl = [](int v) { return uint8_t((std::clamp(v, 0, 255) + 1) / 2); };
     return (uint32_t(cl(r)) << 24) | (uint32_t(cl(g)) << 16) | (uint32_t(cl(b)) << 8) | uint32_t(cl(a));
 }
 
 void drawSpr(Renderer& r, const ScreenMap& m, Renderer::HudPage page, Renderer::HudBlend blend,
              float x, float y, float w, float h, float u0, float v0, float rw, float rh,
-             int pw, int ph, uint32_t col) {
+             int pw, int ph, uint32_t col, float shear = 0, float tilt = 0) {
     const float sx0 = m.sx(x), sy0 = m.sy(y), sx1 = m.sx(x + w), sy1 = m.sy(y + h);
     const float fw = float(pw), fh = float(ph);
     const float in[4] = {(u0 + 0.5f) / fw, (v0 + 0.5f) / fh, (u0 + rw - 0.5f) / fw, (v0 + rh - 0.5f) / fh};
     const Renderer::HudCorner a{sx0, sy0, u0 / fw, v0 / fh, col, {in[0], in[1], in[2], in[3]}};
-    const Renderer::HudCorner b{sx1, sy0, (u0 + rw) / fw, v0 / fh, col, {in[0], in[1], in[2], in[3]}};
-    const Renderer::HudCorner c{sx0, sy1, u0 / fw, (v0 + rh) / fh, col, {in[0], in[1], in[2], in[3]}};
-    const Renderer::HudCorner d{sx1, sy1, (u0 + rw) / fw, (v0 + rh) / fh, col, {in[0], in[1], in[2], in[3]}};
+    const Renderer::HudCorner b{sx1, sy0 + tilt * m.scaleY, (u0 + rw) / fw, v0 / fh, col, {in[0], in[1], in[2], in[3]}};
+    const Renderer::HudCorner c{sx0 + shear * m.scaleX, sy1, u0 / fw, (v0 + rh) / fh, col, {in[0], in[1], in[2], in[3]}};
+    const Renderer::HudCorner d{sx1 + shear * m.scaleX, sy1 + tilt * m.scaleY, (u0 + rw) / fw, (v0 + rh) / fh, col, {in[0], in[1], in[2], in[3]}};
     const Renderer::HudCorner tri[6] = {a, b, c, c, b, d};
     r.hudTriangles(page, blend, tri, 6);
+}
+
+// F_245d28: nine staggered waves of perspective sprites. The same seed
+// recreates the endpoints every frame. Four closely spaced samples form a trail.
+void drawSparkTrails(Renderer& r, const ScreenMap& m, int frame) {
+    uint32_t seed = 128;
+    auto random = [&]() {
+        seed = seed * 0x41c64e6du + 12345u;
+        return float(seed & 0x7fffffffu) / 1073741824.f;
+    };
+    const int age = frame + 60;
+    const int red = 112 * (128 - age) / 128;
+    for (int wave = 0; wave < 9; ++wave) {
+        const int phase = age * 48 - wave * 320;
+        const int alpha = phase < 0 ? 0 : std::max(0, 128 - phase / 32);
+        const int gb = red * alpha / 128;
+        // Four additive samples overlap at each spark. Share their intensity.
+        const uint32_t colour = gsCol(red * 2, gb * 2, gb * 2, alpha / 2);
+        for (int i = 0; i < 32; ++i) {
+            const Vec3 a{random() - 1, random() - 1, random() + 5};
+            const Vec3 b{-random(), random() + 0.8f, random() + 4.5f};
+            if (!alpha) continue;
+            for (int j = 0; j < 4; ++j) {
+                const float t = std::sin((phase + i * 2 + j * 16) * (kPi / 8392.f));
+                const Vec3 p = b + (a - b) * t;
+                const float x = 320 + 2880 * p.x / p.z, y = 224 + 1472 * p.y / p.z;
+                const float radius = (26.f - 0.26f * j) / p.z;
+                drawSpr(r, m, Renderer::kSeqOverlay, Renderer::kBlendAdd,
+                        x - radius, y - radius, 2 * radius, 2 * radius,
+                        0.5f, 0.5f, 15, 15, 16, 16, colour);
+            }
+        }
+    }
 }
 
 void drawLetterbox(Renderer& r, const ScreenMap& m) {
@@ -143,6 +184,10 @@ void drawLetterbox(Renderer& r, const ScreenMap& m) {
     const float yTop = m.sy(46.f), yBot = m.sy(402.f);
     r.rect(0, 0, fw, yTop, 0x000000ffu);
     r.rect(0, yBot, fw, fh - yBot, 0x000000ffu);
+    if (m.xOff > 0) {
+        r.rect(0, 0, m.xOff, fh, 0x000000ffu);
+        r.rect(fw - m.xOff, 0, m.xOff, fh, 0x000000ffu);
+    }
 }
 
 Mat4 carPoseWorld(const Mat4& ps2) {
@@ -158,19 +203,19 @@ Mat4 carPoseWorld(const Mat4& ps2) {
     return g;
 }
 
-CarLight neutralCarLight() {
+CarLight openingCarLight() {
     CarLight l;
     l.to[0] = norm({0.4f, 0.7f, 0.5f});
     l.to[1] = norm({-0.6f, 0.3f, -0.5f});
     l.to[2] = norm({0.2f, -0.3f, 0.8f});
-    l.colour[0] = {0.75f, 0.72f, 0.70f};
+    l.colour[0] = {0.65f, 0.67f, 0.72f};
     l.colour[1] = {0.35f, 0.40f, 0.48f};
     l.colour[2] = {0.25f, 0.25f, 0.25f};
-    l.ambient = {0.42f, 0.42f, 0.45f};
+    l.ambient = {0.19f, 0.20f, 0.24f};
     return l;
 }
 
-void readLightParams(Disc& disc, uint32_t va, Vec3 dirs[3], float ints[3], float& ambient) {
+void readLightParams(const Disc& disc, uint32_t va, Vec3 dirs[3], float ints[3], float& ambient) {
     const uint8_t* p = va ? disc.table(va) : nullptr;
     if (!p) {
         dirs[0] = norm({6, 9, 4});
@@ -184,18 +229,15 @@ void readLightParams(Disc& disc, uint32_t va, Vec3 dirs[3], float ints[3], float
     }
     for (int i = 0; i < 3; ++i) {
         const Vec3 v{f32(p + size_t(i) * 12), f32(p + size_t(i) * 12 + 4), f32(p + size_t(i) * 12 + 8)};
-        const float mag = std::sqrt(dot(v, v));
-        dirs[i] = mag > 1e-5f ? v * (1.f / mag) : Vec3{0, -1, 0};
+        dirs[i] = norm({v.x, -v.y, -v.z});
+        // The pre-lit mesh currently carries a single intensity per vertex.
+        const uint8_t* colour = p + 36 + i * 12;
+        ints[i] = (f32(colour) + f32(colour + 4) + f32(colour + 8)) / 3.f;
     }
-    // Normalized weights from 2f7620 layout: keep facial shading soft and legible
-    ints[0] = 0.60f;
-    ints[1] = 0.25f;
-    ints[2] = 0.20f;
-    const float c = f32(p + 36);
-    ambient = clampf(0.35f + (c > 0.f ? (c - 1.f) * 0.25f : 0.f), 0.35f, 0.65f);
+    ambient = (f32(p + 72) + f32(p + 76) + f32(p + 80)) / 3.f;
 }
 
-void readVisibility(Disc& disc, uint32_t va, uint16_t hidden[44]) {
+void readVisibility(const Disc& disc, uint32_t va, uint16_t hidden[44]) {
     std::memset(hidden, 0, 44 * sizeof(uint16_t));
     if (!va) return;
     if (const uint8_t* p = disc.table(va)) {
@@ -226,7 +268,8 @@ bool OpeningSequence::start(Disc& disc, Renderer& r, Music& music,
     r.setDynamicTextures(data_->dynPages);
 
     r.setHudPage(Renderer::kSeq0, data_->fmPage);
-    r.setHudPage(Renderer::kSeqOverlay, data_->dotPage);
+    r.setHudPage(Renderer::kSeqOverlay, data_->sparkPage);
+    disc_ = &disc;
 
     // Pack the 5 flare 64x64 pages into one 512x64 HUD sheet on kSeq1.
     Page flareAtlas{512, 64, false, std::vector<uint32_t>(512 * 64, 0)};
@@ -255,10 +298,7 @@ bool OpeningSequence::start(Disc& disc, Renderer& r, Music& music,
         finished_ = true;
         return false;
     }
-    // Load dynamic light/vis tables for cut 1 (plus future mid-cut updates via step())
     enterCut(currentCut_, r);
-    readLightParams(disc, kCuts[currentCut_ - 1].lightVa, aiLightDirs_, aiLightInt_, aiAmbient_);
-    readVisibility(disc, kCuts[currentCut_ - 1].visVa, aiHidden_);
     return true;
 }
 
@@ -271,6 +311,7 @@ void OpeningSequence::stop(Renderer& r, Music& music) {
     r.clearHudPage(Renderer::kSeq1);
     r.clearHudPage(Renderer::kSeq2);
     r.clearHudPage(Renderer::kSeqOverlay);
+    disc_ = nullptr;
     course_ = Course{};
     allBlocks_.clear();
     activeChunk_ = -1;
@@ -310,6 +351,7 @@ void OpeningSequence::enterCut(int cutId, Renderer& r) {
         return;
     }
     const CutSpec& cs = kCuts[cutId - 1];
+    effects_.clear();
     cutFrame_ = 0;
     camIdx_ = (cs.camPart >= 108) ? (cs.camPart - 108) : -1;
     blackFrames_ = cs.blackFrames;
@@ -332,26 +374,8 @@ void OpeningSequence::enterCut(int cutId, Renderer& r) {
         cutDuration_ = 1;
     }
 
-    // Apply per-cut visibility and lighting tables from ELF (disc already loaded them into tables_)
-    std::memset(aiHidden_, 0, sizeof(aiHidden_));
-    if (cs.visVa == 0x2f75c8u) {
-        for (auto& h : aiHidden_) h = 1;
-    } else if (cs.visVa == 0x2f73b8u) {
-        static constexpr int kHide[] = {6, 8, 13, 14, 18, 19, 20, 21, 22, 23, 24};
-        for (int idx : kHide) aiHidden_[idx] = 1;
-    } else if (cs.visVa == 0x2f7410u) {
-        static constexpr int kHide[] = {0, 1, 2, 5, 9, 10, 11, 29, 30, 31, 32};
-        for (int idx : kHide) aiHidden_[idx] = 1;
-    } else if (cs.visVa == 0x2f7468u) {
-        static constexpr int kHide[] = {6, 8, 13, 14, 20, 21, 22, 23, 24};
-        for (int idx : kHide) aiHidden_[idx] = 1;
-    } else if (cs.visVa == 0x2f7518u) {
-        static constexpr int kHide[] = {0, 1, 2, 5, 9, 10, 11, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43};
-        for (int idx : kHide) aiHidden_[idx] = 1;
-    } else if (cs.visVa == 0x2f7570u) {
-        static constexpr int kHide[] = {4, 6, 7, 8, 12, 13, 14, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
-        for (int idx : kHide) aiHidden_[idx] = 1;
-    }
+    readVisibility(*disc_, cs.visVa, aiHidden_);
+    if (showAi_) readLightParams(*disc_, cs.lightVa, aiLightDirs_, aiLightInt_, aiAmbient_);
 
     if (showAi_) {
         data_->evalSkeleton(data_->aiSkel, data_->aiAnims[aiAnimIdx_], 0, {}, {}, aiSkins_);
@@ -382,7 +406,7 @@ void OpeningSequence::uploadIntertitlePages(int interIdx, Renderer& r) {
             yCur += rowH;
             rowH = 0;
         }
-        if (yCur + src.h > atlas.h) break;
+        if (src.w > atlas.w || yCur + src.h > atlas.h) { activeInterIdx_ = -1; return; }
         pagePos[pi] = {xCur, yCur};
         for (int y = 0; y < src.h; ++y) {
             std::memcpy(&atlas.px[size_t(yCur + y) * atlas.w + size_t(xCur)],
@@ -397,6 +421,7 @@ void OpeningSequence::uploadIntertitlePages(int interIdx, Renderer& r) {
             sp.v += float(pagePos[size_t(sp.page)].oy);
         }
     }
+    activeIntertitle_.pages.clear();
     r.setHudPage(Renderer::kSeq2, atlas);
 }
 
@@ -411,15 +436,8 @@ void OpeningSequence::step(bool skipPressed, Renderer& r) {
     ++cutFrame_;
 
     // Mid-cut visibility switches from F_235bf0
-    if (currentCut_ == 2 && cutFrame_ == 55) {
-        static constexpr int kHide[] = {0, 1, 2, 5, 9, 10, 11, 29, 30, 31, 32};
-        std::memset(aiHidden_, 0, sizeof(aiHidden_));
-        for (int idx : kHide) aiHidden_[idx] = 1;
-    } else if (currentCut_ == 4 && cutFrame_ == 49) {
-        std::memset(aiHidden_, 0, sizeof(aiHidden_));
-        aiHidden_[13] = 1;
-        aiHidden_[14] = 1;
-    }
+    if (currentCut_ == 2 && cutFrame_ == 55) readVisibility(*disc_, 0x2f7410, aiHidden_);
+    if (currentCut_ == 4 && cutFrame_ == 49) readVisibility(*disc_, 0x2f74c0, aiHidden_);
 
     if (cutFrame_ >= cutDuration_) {
         if (!advanceScript(r)) {
@@ -434,7 +452,16 @@ void OpeningSequence::step(bool skipPressed, Renderer& r) {
         data_->evalSkeleton(data_->aiSkel, data_->aiAnims[aiAnimIdx_], cutFrame_, {}, {}, aiSkins_);
     }
     if (showCar1_) {
+        // F_235bf0 emits from the last car bone, opposite its motion.
+        const bool emit = (currentCut_ == 13 && cutFrame_ >= 10) || (currentCut_ == 36 && cutFrame_ >= 30);
+        auto contact = [&]() {
+            const float* p = car1Skins_[9].m + 12;
+            return Vec3{p[0], p[1], p[2]};
+        };
+        const bool sparks = emit && car1Skins_.size() > 9;
+        const Vec3 previous = sparks ? contact() : Vec3{};
         data_->evalSkeleton(data_->carSkel, data_->carAnims[car1Anim_], cutFrame_, {}, {}, car1Skins_);
+        if (sparks) effects_.stepOpeningSparks(contact(), previous);
     }
     if (showCar2_) {
         data_->evalSkeleton(data_->carSkel, data_->carAnims[car2Anim_], cutFrame_, {}, {}, car2Skins_);
@@ -455,27 +482,39 @@ void OpeningSequence::drawScene3d(Renderer& r) const {
     const Vec3 up = upLen > 1e-4f ? rawUp * (1.f / upLen) : Vec3{0, 1, 0};
 
     const float zoom = std::max(100.f, cf.zoom);
-    const float fovY = 2.f * std::atan(112.f / (zoom * 0.46f));
+    const float fovY = 2.f * std::atan(r.height() / (4.f * ScreenMap(r).scaleY * zoom * kOpeningZoom));
     const float aspect = float(r.width()) / float(std::max(1, r.height()));
-    r.beginView(lookAt(eye, at, up), perspective(fovY, aspect, 0.25f, 4000.f), eye,
+    // The camera looking up at the boots is only 6 cm above the pavement.
+    const float nearPlane = currentCut_ == 17 ? 0.04f : 0.25f;
+    r.beginView(lookAt(eye, at, up), perspective(fovY, aspect, nearPlane, 4000.f), eye,
                 totalFrame_, true, {}, 0.f, 0.f);
 
     if (!allBlocks_.empty()) r.drawCourse(allBlocks_);
 
-    const CarLight cl = neutralCarLight();
-    if (showCar1_ && !car1Skins_.empty()) {
+    auto drawCar = [&](int slot, int animIndex, const std::vector<Mat4>& skins) {
+        if (animIndex < 0 || skins.empty()) return;
         CarPose p;
-        p.world = carPoseWorld(car1Skins_[0]);
-        p.light = cl;
+        p.world = carPoseWorld(skins[0]);
+        p.light = openingCarLight();
+        // Start below the axle and let the course depth clip the shadow volume.
+        p.shadowPlane.m[13] = -0.12f;
+        p.shadowDepth = 3.f;
         p.reflection = {2, 0.7f, float(totalFrame_) * 0.5f, 0.f, 0.f, false};
-        r.drawCar(p, 0);
-    }
-    if (showCar2_ && !car2Skins_.empty()) {
-        CarPose p;
-        p.world = carPoseWorld(car2Skins_[0]);
-        p.light = cl;
-        p.reflection = {2, 0.7f, float(totalFrame_) * 0.5f, 0.f, 0.f, false};
-        r.drawCar(p, 1);
+        // The four wheel bones are right/left, front then rear. The renderer
+        // uses the opposite side order and rolls around the negative X axis.
+        const auto& anim = data_->carAnims[animIndex];
+        if (anim.nFrames > 0 && anim.nBones >= 5 && anim.rots.size() / anim.nBones >= size_t(anim.nFrames)) {
+            const size_t base = size_t(cutFrame_ % anim.nFrames) * anim.nBones;
+            for (int i = 0; i < 4; ++i) p.spin[i] = -anim.rots[base + 1 + (i ^ 1)].x;
+            if (anim.nBones >= 7) p.steer = anim.rots[base + 5].y;
+        }
+        r.drawCar(p, slot);
+    };
+    drawCar(0, car1Anim_, car1Skins_);
+    drawCar(1, car2Anim_, car2Skins_);
+    if (effects_.count.sparks) {
+        effects_.drawSparks(r);
+        r.endEffects();
     }
 
     if (showAi_ && !aiSkins_.empty()) {
@@ -501,24 +540,33 @@ void OpeningSequence::drawScene3d(Renderer& r) const {
             clothFz = &data_->fzParts[size_t(aiClothPart_ - 4)];
         }
 
+        aiShadow_.clear();
         const int nSub = int(data_->aiModel.submeshes.size());
         for (int s = 0; s < nSub; ++s) {
             if (s < 44 && aiHidden_[s] != 0) continue;
             data_->buildAiSubmesh(s, aiSkins_, aiRootPos_, morphA, morphB, morphT, clothFz, cutFrame_,
                                   aiLightDirs_, aiLightInt_, aiAmbient_, aiMeshScratch_);
             if (!aiMeshScratch_.empty()) {
-                // Ai Fukami is drawn opaque with an alpha-tested cutout. The PS2 draws her with
-                // TEST_1 = 0x547f7 (F_233b38): a transparent pass (ATST=LEQUAL, AREF=127) paired
-                // with an opaque pass, so texels with alpha>=128 are solid, 1..127 are alpha-blended,
-                // and only alpha==0 (the gaps in the hair sheets and the denim/boot cut-outs) is
-                // discarded. We approximate that single-pass by keeping every non-zero texel solid
-                // and discarding only alpha==0 -- a higher reference carves spikes out of the
-                // low-alpha denim shorts and boots and drops them entirely.
-                r.drawDynamicMesh(data_->aiModel.submeshes[size_t(s)].texPage,
-                                  aiMeshScratch_.data(), int(aiMeshScratch_.size()),
-                                  Renderer::kBlendAlpha, true, true, false, 1.f / 255.f);
+                // Gloss and lashes are separate alpha masks over the painted face.
+                // Hair has opaque strands and soft edges. Keep the low-alpha clothing
+                // in the depth-writing pass so the body cannot show through it.
+                const bool mask = s == 11 || (s >= 29 && s <= 32);
+                const bool hair = s >= 34;
+                const int page = data_->aiModel.submeshes[size_t(s)].texPage;
+                const auto* verts = aiMeshScratch_.data();
+                const int count = int(aiMeshScratch_.size());
+                if (!mask) r.drawDynamicMesh(page, verts, count, Renderer::kBlendAlpha,
+                                             true, true, false, hair ? 120.f / 255.f : 1.f / 255.f);
+                if (!mask && eye.y > aiRootPos_.y) {
+                    for (const auto& v : aiMeshScratch_) aiShadow_.push_back({v.x, v.y, v.z});
+                }
+                if (mask || hair) {
+                    const auto blend = s == 11 ? Renderer::kBlendAdd : Renderer::kBlendAlpha;
+                    r.drawDynamicMesh(page, verts, count, blend, true, false, false);
+                }
             }
         }
+        if (!aiShadow_.empty()) r.drawProjectedShadow(aiShadow_, aiRootPos_.y, toView(aiLightDirs_[0]));
     }
 }
 
@@ -530,22 +578,12 @@ void OpeningSequence::drawOverlayFx(Renderer& r) const {
         return;
     }
 
-    // Cut 1: "RIDGE CITY FM 76.5 MHz" radio banner (frames 120..480).
-    // The PS2 builds this from a per-glyph sprite table (F_245ac8 / 0x302cd8) that flies the
-    // pieces in with a centre-zoom, but the artwork in part 147 (uploaded to GS 0x1a80 as one
-    // 512x56 PSMT8 page, CLUT 0x1b00) is already the finished "RIDGE CITY FM 76.5MHz" strip.
-    // Drawing that strip 1:1 reproduces the resting frame pixel-for-pixel; the fade+centre-zoom
-    // below mirrors F_245ac8's 0.8->1.0 scale ramp so the entrance reads like the original.
-    if (currentCut_ == 1 && cutFrame_ >= 120 && cutFrame_ < 480) {
-        const int t = cutFrame_ - 120;
-        const int fade = t < 30 ? t * 255 / 30 : t > 330 ? std::max(0, (360 - t) * 255 / 30) : 255;
-        const float zoom = 0.8f + 0.2f * clampf(float(t) / 60.f, 0.f, 1.f);  // F_245ac8 f13 ramp
-        const float texU = 0.f, texV = 8.f, texW = 340.f, texH = 34.f;  // text region of the page
-        const float cx = 320.f, cy = 221.f;                              // banner centre (640x448)
-        const float sw = texW * zoom, sh = texH * zoom;
-        drawSpr(r, m, Renderer::kSeq0, Renderer::kBlendAlpha, cx - sw * 0.5f, cy - sh * 0.5f, sw, sh,
-                texU, texV, texW, texH, data_->fmPage.w, data_->fmPage.h,
-                gsCol(255, 255, 255, fade));
+    // F_23bdf0 draws the entire 512x56 upload, including the tall chequered mark.
+    // GS corners (0x7580,0x7f20)..(0x9580,0x80e0), UV (0,0)..(512,56).
+    if (currentCut_ == 1 && cutFrame_ >= 120 && cutFrame_ < 480 && data_->fmPage.w) {
+        const int fade = std::min({cutFrame_ - 120, 60, 480 - cutFrame_});
+        drawSpr(r, m, Renderer::kSeq0, Renderer::kBlendAlpha, 152, 196, 512, 56,
+                0, 0, 512, 56, data_->fmPage.w, data_->fmPage.h, gsCol(255, 255, 255, fade * 255 / 60));
     }
 
     // Cut 2: sun lens flare (F_23c0c0)
@@ -561,7 +599,7 @@ void OpeningSequence::drawOverlayFx(Renderer& r) const {
         if (z > 1.f) {
             const Vec3 right = norm(cross(fwd, {0, 1, 0}));
             const Vec3 upv = cross(right, fwd);
-            const float fScale = std::max(100.f, cf.zoom) * 0.46f / 112.f;
+            const float fScale = std::max(100.f, cf.zoom) * kOpeningZoom / 112.f;
             const float sx = 320.f + (dot(toSun, right) / z) * fScale * 224.f;
             const float sy = 224.f - (dot(toSun, upv) / z) * fScale * 224.f;
             const float dx = 320.f - sx, dy = 224.f - sy;
@@ -582,22 +620,13 @@ void OpeningSequence::drawOverlayFx(Renderer& r) const {
         }
     }
 
-    // Cut 37: ending sparkle dots + initial white bloom
-    if (currentCut_ == 37) {
-        if (cutFrame_ < 28) {
-            const int a = (28 - cutFrame_) * 180 / 28;
-            r.rect(0, 0, float(r.width()), float(r.height()), (0xffffff00u) | uint32_t(a));
-        }
-        const int nSparkles = 22;
-        for (int i = 0; i < nSparkles; ++i) {
-            const float phase = float((cutFrame_ + i * 7) % 80) / 80.f;
-            const float x = std::fmod(float(i * 173 + cutFrame_ * (1.2f + (i % 3) * 0.4f)), 640.f);
-            const float y = 60.f + std::fmod(float(i * 97 + cutFrame_ * 0.9f), 320.f);
-            const float sz = 10.f + 18.f * std::sin(phase * kPi);
-            const int a = int(std::sin(phase * kPi) * 180.f);
-            drawSpr(r, m, Renderer::kSeqOverlay, Renderer::kBlendAdd, x, y, sz, sz,
-                    0, 0, 16, 16, 16, 16, gsCol(140, 200, 255, a));
-        }
+    if (currentCut_ == 37 && cutFrame_ < 128 && data_->sparkPage.w) drawSparkTrails(r, m, cutFrame_);
+    if (currentCut_ == 37 && cutFrame_ < 30) {
+        const int alpha = int(255 * (1.f - std::sin(cutFrame_ * kPi / 60)));
+        r.rect(0, 0, float(r.width()), float(r.height()), 0xffffff00u | uint32_t(alpha));
+    } else if (currentCut_ == 38 && cutFrame_ < 15) {
+        const int alpha = (15 - cutFrame_) * 255 / 15;
+        r.rect(0, 0, float(r.width()), float(r.height()), 0xffffff00u | uint32_t(alpha));
     }
 
     drawLetterbox(r, m);
@@ -608,77 +637,96 @@ void OpeningSequence::drawIntertitle(Renderer& r) const {
     const int idx = kCuts[currentCut_ - 1].interIdx;
     if (idx < 0 || idx >= 5 || activeInterIdx_ != idx) return;
 
-    // Intertitle 4 ("RIDGE RACER V") plays orange horizontal flare -> crisp silver logo on black.
-    if (idx == 4) {
-        const float f = float(cutFrame_);
-        if (f < 55.f) {
-            const float glowA = clampf(std::sin((f / 55.f) * kPi), 0.f, 1.f);
-            const float barH = 120.f - f * 1.4f;
-            r.rect(0, m.sy(224.f - barH * 0.5f), float(r.width()), m.sy(barH),
-                   gsCol(255, 110, 15, int(glowA * 180.f)));
+    const auto& title = activeIntertitle_;
+    if (title.dotIdx < 0 || title.wordCount < (idx == 4 ? 4 : 3)) return;
+    const float f = float(cutFrame_);
+    auto ramp = [f](float from, float to) { return clampf((f - from) / (to - from), 0.f, 1.f); };
+    auto sprite = [&](int i, float sx, float sy, uint32_t colour, Renderer::HudBlend blend) {
+        const auto& sp = title.sprites[size_t(i)];
+        drawSpr(r, m, Renderer::kSeq2, blend, sp.scrX - sp.cx * sx, sp.scrY - sp.cy * sy,
+                sp.w * sx, sp.h * sy, sp.u, sp.v, sp.w, sp.h, 1024, 512, colour);
+    };
+    const int first = title.wordFirst;
+    const bool warm = idx == 1 || idx == 4;
+    const uint32_t tint = warm ? gsCol(255, 145, 16, 220) : gsCol(30, 170, 255, 220);
+
+    // The last card starts with NEW RIDGE RACER. Its three following sprites
+    // are the hot logo, silver logo and radial flash, each with its own timing.
+    if (idx == 4 && f >= 38) {
+        const float scale = 1.f + (f - 48) / 800.f;
+        const float collapse = 1.f - ramp(40, 68);
+        if (collapse > 0) {
+            sprite(first + 3, 14.f, 14.f * collapse * collapse, gsCol(255, 255, 255, 255), Renderer::kBlendAdd);
         }
-        const int alpha = cutFrame_ < 20 ? cutFrame_ * 255 / 20
-                          : cutFrame_ > 200 ? std::max(0, (240 - cutFrame_) * 255 / 40) : 255;
-        for (int wi = activeIntertitle_.wordFirst;
-             wi < activeIntertitle_.wordFirst + activeIntertitle_.wordCount; ++wi) {
-            const auto& sp = activeIntertitle_.sprites[size_t(wi)];
-            if (sp.w < 100.f) continue;
-            const float x = 320.f - sp.w * 0.5f;
-            const float y = 224.f - sp.h * 0.5f;
-            drawSpr(r, m, Renderer::kSeq2, Renderer::kBlendAlpha, x, y, sp.w, sp.h,
-                    sp.u, sp.v, sp.w, sp.h, 1024, 512, gsCol(255, 255, 255, alpha));
-        }
+        const float fade = 1.f - ramp(float(cutDuration_ - 8), float(cutDuration_));
+        sprite(first + 2, scale, scale, gsCol(255, 255, 255, int(255 * fade)), Renderer::kBlendAlpha);
+        if (f < 96) sprite(first + 1, scale, scale, gsCol(255, 255, 255, int(255 * (1 - ramp(48, 96)))), Renderer::kBlendAdd);
         return;
     }
 
-    // Intertitles 0..3: animated blue dot grid backdrop + per-glyph reveal + main crisp text
-    const int dIdx = activeIntertitle_.dotIdx;
-    if (dIdx >= 0 && size_t(dIdx) < activeIntertitle_.sprites.size()) {
-        const auto& dp = activeIntertitle_.sprites[size_t(dIdx)];
-        const float bgA = clampf(std::sin(clampf(float(cutFrame_) / float(cutDuration_), 0.f, 1.f) * kPi) * 1.3f, 0.f, 1.f);
-        const float scrollX = std::fmod(float(cutFrame_) * 1.4f, 32.f);
-        const float scrollY = std::fmod(float(cutFrame_) * 0.8f, 32.f);
-        for (int gy = -1; gy <= 14; ++gy) {
-            for (int gx = -1; gx <= 20; ++gx) {
-                const float x = float(gx) * 32.f - scrollX;
-                const float y = float(gy) * 32.f - scrollY;
-                const float band = 0.25f + 0.75f * clampf(y / 448.f, 0.f, 1.f);
-                const uint32_t col = gsCol(25, 110, 255, int(band * bgA * 220.f));
-                drawSpr(r, m, Renderer::kSeq2, Renderer::kBlendAdd, x, y, 32.f, 32.f,
-                        dp.u, dp.v, 32.f, 32.f, 1024, 512, col);
-            }
+    // Project the dot sheet in rows. The first and last cards look along
+    // the grid, while the middle cards bank and scroll across it.
+    const auto& dot = title.sprites[size_t(title.dotIdx)];
+    const bool straight = idx == 0 || idx == 4;
+    const float fadeIn = idx == 0 ? ramp(4, 38) : 1.f;
+    const float zoom = idx == 0 ? 0.54f + f / 78.f : 1.f;
+    const float scroll = std::fmod(f * 0.052f, 1.f);
+    for (int row = -6; row < 24; ++row) {
+        const float y = 44 + (row + scroll) * (straight ? 36 : 26) * zoom;
+        const float t = clampf((y - 44) / 360, 0.f, 1.f);
+        const float pitch = (straight ? 67.f : 55.f) * zoom * (0.92f + 0.25f * t);
+        const float drift = std::fmod((straight ? 0.f : -f * 3.f) - (y - 224) * (straight ? 0.f : 0.75f), pitch);
+        const float strength = (straight ? 1.f : 0.48f) * fadeIn * (1 - 0.32f * t);
+        const uint32_t colour = warm ? gsCol(255, int(90 * t), 0, int(255 * strength))
+                                     : gsCol(0, int(195 * t), 255, int(255 * strength));
+        for (float x = 320 + drift - std::ceil(480.f / pitch) * pitch; x < 800; x += pitch) {
+            const float h = (straight ? 55.f : 38.f) * zoom;
+            const float slope = straight ? (x - 320) * 0.0012f : -0.35f;
+            const float tilt = straight ? 0.f : 0.23f;
+            const float top = y + tilt * (x - 320);
+            if (top > 404 || top + h + pitch * tilt * 1.3f < 44) continue;
+            drawSpr(r, m, Renderer::kSeq2, Renderer::kBlendAdd, x, top, pitch * 1.32f, h,
+                    dot.u, dot.v, dot.w, dot.h, 1024, 512, colour, slope * h, pitch * 1.32f * tilt);
         }
     }
+    // Layer the wash over the dots so their contrast falls off towards the bottom.
+    auto wash = [&](float top, float bottom, uint32_t a, uint32_t b) {
+        const Vec3 area[] = {{0, m.sy(top), 0}, {float(r.width()), m.sy(top), 0},
+                             {float(r.width()), m.sy(bottom), 0}, {0, m.sy(bottom), 0}};
+        const uint32_t gradient[] = {a, a, b, b};
+        r.hudFan(area, gradient, 4, Renderer::kBlendAlpha);
+    };
+    const uint32_t mid = warm ? gsCol(214, 41, 0, 178) : gsCol(0, straight ? 126 : 85, 234, int((straight ? 132 : 175) * fadeIn));
+    const uint32_t bottom = warm ? gsCol(255, 153, 0, 248) : gsCol(0, 208, 255, int((straight ? 220 : 248) * fadeIn));
+    wash(44, 224, warm ? gsCol(0, 0, 0, 166) : 0, mid);
+    wash(224, 404, mid, bottom);
 
-    const int endFade = cutFrame_ > cutDuration_ - 16
-                            ? std::max(0, (cutDuration_ - cutFrame_) * 255 / 16)
-                            : 255;
-    // Main crisp composite title sprites (centered)
-    const int wEnd = activeIntertitle_.wordFirst + activeIntertitle_.wordCount;
-    for (int wi = activeIntertitle_.wordFirst; wi < wEnd; ++wi) {
-        const auto& sp = activeIntertitle_.sprites[size_t(wi)];
-        const int fadeIn = clampf((float(cutFrame_) - 10.f) / 14.f, 0.f, 1.f) * float(endFade);
-        const float x = 320.f - sp.w * 0.5f;
-        const float y = 224.f - sp.h * 0.5f;
-        drawSpr(r, m, Renderer::kSeq2, Renderer::kBlendAlpha, x, y, sp.w, sp.h,
-                sp.u, sp.v, sp.w, sp.h, 1024, 512, gsCol(255, 255, 255, fadeIn));
+    // Stretch the entering letters about their individual baselines. The thin
+    // vertical streaks disappear as each letter settles into the word.
+    for (int i = 0; i < title.dotIdx; ++i) {
+        const auto& sp = title.sprites[size_t(i)];
+        const float t = (f - sp.delay) / 21.f;
+        if (t < 0 || t >= 1) continue;
+        const float stretch = (1 - t) * (1 - t);
+        const float sx = 1.f + 0.35f * stretch;
+        const float sy = 1.f + 10.f * stretch;
+        sprite(i, sx, sy, (tint & 0xffffff00u) | uint32_t(96 * t), Renderer::kBlendAdd);
+        const float x = m.sx(sp.scrX);
+        r.rect(x, m.sy(44), 1, m.scaleY * 360, (warm ? 0xffb03000u : 0x38cfff00u) | uint32_t(145 * stretch));
     }
-    // Animated flying letters during entry
-    if (cutFrame_ < 34) {
-        for (int li = 0; li < dIdx; ++li) {
-            const auto& sp = activeIntertitle_.sprites[size_t(li)];
-            if (cutFrame_ < sp.delay) continue;
-            const float lt = clampf(float(cutFrame_ - sp.delay) / 16.f, 0.f, 1.f);
-            const float a = std::sin(lt * kPi);
-            const float scale = 2.0f - lt;
-            const float dw = sp.w * scale, dh = sp.h * scale;
-            const float cx = sp.scrX;
-            const float cy = sp.scrY;
-            drawSpr(r, m, Renderer::kSeq2, Renderer::kBlendAdd,
-                    cx - dw * 0.5f, cy - dh * 0.5f, dw, dh,
-                    sp.u, sp.v, sp.w, sp.h, 1024, 512,
-                    gsCol(255, 255, 255, int(a * 160.f)));
-        }
+    // The outlines, solid lettering and blurred halo are separate layers.
+    const int solid = first + title.wordCount - 2;
+    const int outlineEnd = idx == 4 ? first + 1 : solid;
+    const float reveal = ramp(14, 30);
+    const float scale = 1.f + (f - 40) * (idx == 0 ? 0.0025f : 0.005f);
+    for (int i = first; i < outlineEnd; ++i) {
+        const float strength = reveal * (idx == 4 ? 1.f : 1.f - ramp(32, 42));
+        if (strength > 0) sprite(i, 1, 1, (tint & 0xffffff00u) | uint32_t(128 * strength), Renderer::kBlendAdd);
+    }
+    if (idx != 4 && f >= 34) {
+        const float glow = 0.70f + 0.30f * (1 - ramp(39, 54));
+        sprite(solid + 1, scale, scale, gsCol(255, 255, 255, int(255 * glow * ramp(34, 38))), Renderer::kBlendAdd);
+        sprite(solid, scale, scale, gsCol(255, 255, 255, int(255 * ramp(35, 41))), Renderer::kBlendAlpha);
     }
 }
 
@@ -688,6 +736,7 @@ void OpeningSequence::draw(Renderer& r) const {
         r.beginHud();
         r.rect(0, 0, float(r.width()), float(r.height()), 0x000000ffu);
         drawIntertitle(r);
+        drawLetterbox(r, ScreenMap(r));
         r.endHud();
         return;
     }
