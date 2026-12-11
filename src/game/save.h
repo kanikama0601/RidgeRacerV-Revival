@@ -17,6 +17,11 @@ struct SaveData {
     int32_t course = 0, car = 0, variant = 0, song = 0, camera = 0;
     bool manual = false;
     int32_t races = 0;  // run to the finish
+    int32_t difficulty = 0;  // the career's, chosen at NEW ENTRY: 0 EASY, 1 NORMAL, 2 HARD (version 2 on)
+    // Entered at NEW ENTRY (version 3 on): the team's name (16 letters at most) and its
+    // driver's (8), empty when none was entered, and its paint, TYPE A to D as 0 to 3.
+    char team[17] = {}, driver[9] = {};
+    int32_t paint = 0;
     SaveData();
 };
 
@@ -29,6 +34,7 @@ public:
     // False: none, or not one of these files; `out` is then left alone.
     bool load(SaveData& out) const;
     bool save(const SaveData& in) const;
+    long long stamp() const;  // when it was last written; -1: not there
     const std::string& path() const { return path_; }
 
 private:

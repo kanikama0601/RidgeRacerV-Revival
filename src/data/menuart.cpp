@@ -19,6 +19,9 @@ const Upload kPanel[] = {{758, -1}};
 // What the shared bundle sends just before the buttons under the panel are drawn: the
 // letters of their words, then the buttons.
 const Upload kGuide[] = {{524, 3}, {524, 9}};
+// NEW ENTRY's four paints (99 to 102), and the radio's mark on its WELCOME (218).
+const Upload kPaints[] = {{755, -1}};
+const Upload kRadio[] = {{759, -1}};
 // The information's letters, sent each frame before they are drawn.
 const Upload kInfo[] = {{525, -1}};
 // Addresses in the executable.
@@ -96,11 +99,14 @@ bool MenuArt::load(Disc& disc, Page& page) {
     const uint8_t* sprites = disc.table(kSpriteTable);
     const uint8_t* fonts = disc.table(kFontTable);
     if (!sprites || !fonts || !disc.table(kCells) || !disc.table(kAdvances)) return false;
-    GsMem menu, emblems, panel, guide, info;
+    GsMem menu, emblems, panel, guide, info, paints, radio;
     if (!upload(disc, kMenuFiles, sizeof kMenuFiles / sizeof kMenuFiles[0], menu) || !upload(disc, kEmblems, 1, emblems) ||
-        !upload(disc, kPanel, 1, panel) || !upload(disc, kGuide, sizeof kGuide / sizeof kGuide[0], guide) || !upload(disc, kInfo, 1, info))
+        !upload(disc, kPanel, 1, panel) || !upload(disc, kGuide, sizeof kGuide / sizeof kGuide[0], guide) || !upload(disc, kInfo, 1, info) ||
+        !upload(disc, kPaints, 1, paints) || !upload(disc, kRadio, 1, radio))
         return false;
     auto from = [&](int sprite) -> const GsMem& {
+        if (sprite >= 99 && sprite <= 102) return paints;
+        if (sprite == 218) return radio;
         return (sprite >= 17 && sprite <= 24) || (sprite >= 96 && sprite <= 98) ? emblems : sprite == 27 ? panel : sprite >= 71 && sprite <= 81 ? guide : menu;
     };
 

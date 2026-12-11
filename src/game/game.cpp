@@ -35,6 +35,7 @@ constexpr float kCountdown = 239 / 60.f;
 constexpr float kEffects = 0xb17b / 65536.f, kMusicLevel = 0xb53b / 65536.f;
 struct Tune { const char* name; int file, level; };
 const Tune kMenuTune{"", 3, 0xcb66}, kCarTune{"", 4, 0xc340}, kCountTune{"", 37, 0xffff};
+const Tune kIntroTune{"", 1, 0xffff}, kEndingTune{"", 22, 0xffff};
 const Tune kSongs[] = {
     {"FOGBOUND", 5, 0xb055}, {"DRFTDVL", 6, 0xd8ef}, {"DAREDEVIL", 7, 0xd2ff}, {"EUPHORIA", 8, 0xffff}, {"SAMURAI ROCKET", 9, 0xcb58},
     {"RARE HERO 2000", 10, 0xb4c4}, {"PARIS", 11, 0xd03e}, {"TSUI TSUI", 12, 0xd34f}, {"BURNOUT", 13, 0xa4e4}, {"ELECTROGRIDE", 14, 0xffff},
@@ -44,6 +45,7 @@ constexpr int kSongCount = int(sizeof kSongs / sizeof kSongs[0]);
 const int kCourseSong[] = {4, 5, 8, 5, 2, 0, 0};  // the original's choice for driving alone
 
 constexpr float kRest = 1;  // seconds for a car to settle on its springs
+constexpr int kPagesAFrame = 8;  // of a course's pictures sent to the GPU while loading
 
 // The executable's words, by address: the modes and what they are, the main menu's.
 constexpr uint32_t kSelectMode = 0x32b9a8, kExitName = 0x32b9c0, kExitNote = 0x32ba40;
@@ -64,7 +66,23 @@ constexpr int kRivalTables[3] = {62, 104, 146};
 constexpr uint32_t kDuelCourses = 0x304330;
 constexpr int kDuels = 5;
 constexpr uint32_t kDefaultName = 0x32d098;  // the team's name when none was entered
-constexpr uint32_t kLoadComplete = 0x32e6a8, kNoSaveData = 0x32e618, kDataError = 0x32e590, kSaveFailed = 0x32e1f0;
+constexpr uint32_t kDefaultDriver = 0x32d0a8;  // and its driver's
+// NEW ENTRY's letters, 14 to a row, eight rows (F_284bb0 copies them from here).
+constexpr uint32_t kNameLetters = 0x32d020;
+// Messages of part 0: the steps of screen 19 (F_285548).
+constexpr int kTeamNameMessage = 9, kDriverNameMessage = 10, kPaintMessage = 11, kConfirmMessage = 12, kWelcomeMessage = 14;
+// The card's words (F_2ac8b0, F_2acb40, F_2ad418).
+constexpr uint32_t kCreateArea = 0x32e3d8, kOnThisCard = 0x32e408, kNowCreating = 0x32e428, kDoNotTurnOff = 0x32e440,
+                   kMemoryCardLine = 0x32e3a8, kOverwrite = 0x32e4a0, kNowSaving = 0x32e200, kSaveFailedWord = 0x32e1f0,
+                   kLoadFailed = 0x32e5a0;
+constexpr int kCardCreate = 20;  // its message as the new data area is asked about
+constexpr uint32_t kLoadComplete = 0x32e6a8, kSaveComplete = 0x32e4b0, kDataError = 0x32e590, kSaveFailed = 0x32e1f0;
+// The memory card's messages (part 13 of bundle 526, as F_2ad418 and F_2af120 take them):
+// checking; no data in this file; choose a file to save; save here?; save over it?; saving;
+// saved; not saved; choose a file to load; loaded; not loaded.
+constexpr int kCardChecking = 44, kCardEmpty = 22, kCardPickSave = 23, kCardAskSave = 24, kCardAskOver = 25, kCardSaving = 26,
+              kCardSaved = 27, kCardSaveFailed = 28, kCardPickLoad = 34, kCardLoaded = 35, kCardLoadFailed = 36;
+constexpr int kSaveGameDataMessage = 13;  // of the menus' own part: "Save game data?"
 
 // Where the headlights flare, in 1/16 m on the car's axes (and mirrored), and how much
 // nearer something must be to hide them.
@@ -96,8 +114,7 @@ std::string clock(float t) {
 
 bool Game::open(const std::string& path, const std::string& savePath) {
     if (!disc_.open(path)) { error_ = disc_.error(); return false; }
-    saveFile_ = SaveFile(savePath);
-    savedRead_ = saveFile_.load(saved_);
+    savePath_ = savePath;
     audio_.music.open(path);
     audio_.voices.setLevel(kEffects);
     audio_.voices.setSteadyLevel(kEffects);
@@ -106,14 +123,28 @@ bool Game::open(const std::string& path, const std::string& savePath) {
     gpRead_ = gpTables();
     name_ = disc_.text(kDefaultName);
     // Without its pictures the course and car are chosen straight away, as before.
-    screen_ = menus_.load(disc_) ? kTop : kSetup;
-    // The options hold from the start; the last course and car come back by [Continue].
-    if (savedRead_) {
-        song_ = saved_.song >= 0 && saved_.song <= kSongCount + 1 ? saved_.song : 0;
-        manual_ = saved_.manual;
-        cam_ = saved_.camera & 1;
+    const bool hasMenus = menus_.load(disc_);
+    screen_ = hasMenus ? kTop : kSetup;
+    // The file written last comes back at the start: its options hold, and [Continue] goes on
+    // with its team, course and car.
+    long long newest = -1;
+    for (int k = 0; k < kSaveSlots; ++k) {
+        SaveData s;
+        const SaveFile f = saveSlot(k);
+        if (f.stamp() > newest && f.load(s)) {
+            newest = f.stamp();
+            lastSlot_ = k;
+            useSave(s);
+            teamReady_ = true;
+        }
     }
-    return select(0, 0);
+    if (!select(0, 0)) return false;
+    if (hasMenus) {
+        startNamcoLogo();
+    } else {
+        toMenu();  // the menu tune
+    }
+    return true;
 }
 
 bool Game::restore() {
@@ -124,54 +155,95 @@ bool Game::select(int course, int car, int variant, int time) {
     course = (course + kCourseCount) % kCourseCount;
     car = (car + kCarCount) % kCarCount;
     if (!Ambience::validTime(course, time)) time = Ambience::defaultTime(course);
-    std::vector<uint8_t> buf;
     if (course != courseId_ || time != courseTime_) {
-        course_ = Course{};
-        if (!disc_.load(kCourses[course].line, line_) || !road_.load(line_, course) || !ambience_.load(disc_, course, int(road_.points.size()), time) ||
-            !cameras_.load(disc_, course, time) || !disc_.load(41 + course * 3 + time, buf) || !course_.load(buf)) {
-            error_ = std::string("cannot load ") + kCourses[course].name;
-            return false;
-        }
-        std::vector<uint8_t>().swap(buf);
-        r_.setCourse(course_);
-        r_.setAmbience(ambience_);
-        Page smoke;
-        if (!Effects::loadSmoke(line_, smoke)) { error_ = "cannot load the smoke"; return false; }
-        r_.setSmoke(smoke);
-        // The GPU has its own copies now.
+        CourseRead c;
+        if (!readCourse(c, course, time)) return false;
+        useCourse(c);
+    }
+    CarRead k;
+    if (!readCar(k, car, variant) || !useCar(k)) return false;
+    toMenu(false);
+    return true;
+}
+
+// Reads nothing the main thread uses meanwhile but the race display's art and the course's
+// sounds, which are not used in the menus.
+bool Game::readCourse(CourseRead& c, int course, int time) {
+    c.course = course;
+    c.time = time;
+    std::vector<uint8_t> buf;
+    if (!disc_.load(kCourses[course].line, c.line) || !c.road.load(c.line, course) || !c.ambience.load(disc_, course, int(c.road.points.size()), time) ||
+        !c.cameras.load(disc_, course, time) || !disc_.load(41 + course * 3 + time, buf) || !c.data.load(buf)) {
+        error_ = std::string("cannot load ") + kCourses[course].name;
+        return false;
+    }
+    if (!Effects::loadSmoke(c.line, c.smoke)) { error_ = "cannot load the smoke"; return false; }
+    sound_.loadCourse(disc_, course);
+    // Without its pictures the plain display does.
+    c.artRead = display_.readCourse(disc_, course, c.art);
+    return true;
+}
+
+void Game::useCourse(CourseRead& c, bool pagesLater) {
+    line_.swap(c.line);
+    road_ = std::move(c.road);
+    ambience_ = std::move(c.ambience);
+    cameras_ = std::move(c.cameras);
+    course_ = std::move(c.data);
+    r_.setCourse(course_, !pagesLater);
+    r_.setAmbience(ambience_);
+    r_.setSmoke(c.smoke);
+    // The GPU has its own copies now; of the pages, once they are sent.
+    if (!pagesLater)
         for (Page& p : course_.textures.pages) std::vector<uint32_t>().swap(p.px);
-        std::vector<Vertex>().swap(course_.vertices);
-        for (Page* p : {&ambience_.sky, &ambience_.scenery[0], &ambience_.scenery[1], &ambience_.scenery[2], &course_.mirrorTex}) std::vector<uint32_t>().swap(p->px);
-        mark_.assign(course_.blocks.size(), 0);
-        sound_.loadCourse(disc_, course);
-        // Without its pictures the plain display does.
-        if (display_.loadCourse(disc_, course) && !recordsRead_) {
+    std::vector<Vertex>().swap(course_.vertices);
+    for (Page* p : {&ambience_.sky, &ambience_.scenery[0], &ambience_.scenery[1], &ambience_.scenery[2], &course_.mirrorTex}) std::vector<uint32_t>().swap(p->px);
+    mark_.assign(course_.blocks.size(), 0);
+    if (c.artRead) {
+        display_.useCourse(c.course, c.art);
+        if (!recordsRead_) {
             const HudArt& a = display_.art();
             std::copy(&a.record[0][0], &a.record[0][0] + 21, &records_[0][0]);
             std::copy(&a.sector[0][0][0], &a.sector[0][0][0] + 63, &fastest_[0][0][0]);
             recordsRead_ = true;
             applySave();
         }
-        courseId_ = course;
-        courseTime_ = time;
     }
-    const int model = modelOf(car), paint = paintOf(car, variant);
-    if (model != model_ || variant != variant_ || paint != paint_) {
-        car_ = Car{};
-        if (!car_.load(disc_, model, variant, variant, paint, line_)) { error_ = "cannot load car"; return false; }
-        r_.setCar(car_);
-        model_ = model;
-        variant_ = variant;
-        paint_ = paint;
-    }
-    if (car != carId_) {
-        if (!disc_.load(specOf(car), buf) || !spec_.load(buf)) { error_ = "cannot load car data"; return false; }
+    courseId_ = c.course;
+    courseTime_ = c.time;
+}
+
+// The body only when it is another than the one the renderer has; the rest when the car is.
+bool Game::readCar(CarRead& k, int car, int variant) {
+    k.car = car;
+    k.model = modelOf(car);
+    k.variant = variant;
+    k.paint = paintOf(car, variant);
+    k.body = k.model != model_ || variant != variant_ || k.paint != paint_;
+    if (k.body && !k.c.load(disc_, k.model, variant, variant, k.paint, line_)) { error_ = "cannot load car"; return false; }
+    k.data = car != carId_;
+    if (k.data) {
+        if (!disc_.load(specOf(car), k.spec)) { error_ = "cannot load car data"; return false; }
         // Without its sounds the game can still be played.
         sound_.loadCar(disc_, car);
-        display_.loadMeter(disc_, car);
-        carId_ = car;
+        k.meterRead = display_.readMeter(disc_, car, k.meter, k.bar);
     }
-    toMenu();
+    return true;
+}
+
+bool Game::useCar(CarRead& k) {
+    if (k.body) {
+        car_ = std::move(k.c);
+        r_.setCar(car_);
+        model_ = k.model;
+        variant_ = k.variant;
+        paint_ = k.paint;
+    }
+    if (k.data) {
+        if (!spec_.load(k.spec)) { error_ = "cannot load car data"; return false; }
+        if (k.meterRead) display_.useMeter(k.car, k.meter, k.bar);
+        carId_ = k.car;
+    }
     return true;
 }
 
@@ -184,7 +256,7 @@ void Game::applySave() {
             }
 }
 
-bool Game::keep() {
+void Game::keep() {
     // Only what beats the disc's records is kept as a record.
     if (recordsRead_) {
         const HudArt& a = display_.art();
@@ -201,10 +273,43 @@ bool Game::keep() {
     saved_.song = song_;
     saved_.camera = cam_;
     saved_.manual = manual_;
-    if (!saveFile_.enabled()) return true;
-    if (!saveFile_.save(saved_)) return false;
+    saved_.difficulty = difficulty_;
+    std::snprintf(saved_.team, sizeof saved_.team, "%s", teamEntered_ ? name_.c_str() : "");
+    std::snprintf(saved_.driver, sizeof saved_.driver, "%s", driver_.c_str());
+    saved_.paint = teamPaint_;
+}
+
+// FILE 1 is the path given, FILE 2 and 3 have their number before its ending.
+SaveFile Game::saveSlot(int k) const {
+    if (savePath_.empty() || k == 0) return SaveFile(savePath_);
+    std::string p = savePath_;
+    const size_t dot = p.find_last_of('.'), slash = p.find_last_of("/\\");
+    const size_t at = dot != std::string::npos && (slash == std::string::npos || dot > slash) ? dot : p.size();
+    p.insert(at, std::to_string(k + 1));
+    return SaveFile(p);
+}
+
+void Game::useSave(const SaveData& s) {
+    saved_ = s;
     savedRead_ = true;
-    return true;
+    song_ = saved_.song >= 0 && saved_.song <= kSongCount + 1 ? saved_.song : 0;
+    v_.engine.manual = manual_ = saved_.manual;
+    cam_ = saved_.camera & 1;
+    difficulty_ = std::clamp(int(saved_.difficulty), 0, 2);
+    // A file from before the names keeps the original's own.
+    teamEntered_ = saved_.team[0] != 0;
+    name_ = teamEntered_ ? std::string(saved_.team) : disc_.text(kDefaultName);
+    driver_ = saved_.driver;
+    teamPaint_ = std::clamp(int(saved_.paint), 0, 3);
+    discRecords();
+    if (recordsRead_) applySave();
+}
+
+void Game::discRecords() {
+    if (!recordsRead_) return;
+    const HudArt& a = display_.art();
+    std::copy(&a.record[0][0], &a.record[0][0] + 21, &records_[0][0]);
+    std::copy(&a.sector[0][0][0], &a.sector[0][0][0] + 63, &fastest_[0][0][0]);
 }
 
 void Game::resetRace() {
@@ -384,10 +489,11 @@ void Game::clockSectors() {
     ++sectorAt_;
 }
 
-void Game::toMenu() {
+void Game::toMenu(bool music) {
     state_ = Menu;
     menus_.resetPanel();
     resetRace();
+    if (!music) return;
     audio_.music.setFade(1);
     if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
 }
@@ -586,7 +692,7 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); }
+    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); saveAskFrame(); saveFilesFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (replay_) ++replayFrame_;
     countSections();
@@ -658,7 +764,7 @@ void Game::step(const Controls& given) {
                 int& t = saved_.total[recordClass()][courseId_];
                 if (t < 0 || ms < t) t = ms;
                 ++saved_.races;
-                saveFailed_ = !keep();
+                keep();
             }
         }
     }
@@ -708,8 +814,17 @@ void Game::newSeeds() {
 // the BATTLE ROYAL's four, rows 4 to 7, at the back beside the player; Pac-Man's four ghosts,
 // rows 8 to 11, at the back in an order of chance.
 bool Game::loadRivals() {
-    entries_.clear();
-    rivalGrid_.clear();
+    RivalsRead r;
+    if (!readRivals(r)) return false;
+    for (size_t k = 0; k < r.looks.size(); ++k) {
+        if (!readRivalCar(r, k)) return false;
+        useRivalCar(r, k);
+    }
+    useRivals(r);
+    return true;
+}
+
+bool Game::readRivals(RivalsRead& r) {
     const int g = carGrade();
     int file = kRivalTables[g] + 7 * gp_ + courseId_, first = 0, count = kRivals;
     if (mode_ == kTrial) file = 188 + 7 * g + courseId_;
@@ -720,72 +835,77 @@ bool Game::loadRivals() {
     }
     std::vector<uint8_t> f;
     if (!disc_.load(file, f) || f.size() < 4 + 276 * size_t(first + count)) return false;
-    std::vector<Rival::Entry> e(static_cast<size_t>(count));
+    std::vector<Rival::Entry>& e = r.entries;
+    e.assign(static_cast<size_t>(count), {});
     for (int i = 0; i < count; ++i)
         if (!e[size_t(i)].load(&f[4 + 276 * size_t(first + i)], 276)) return false;
     // Places from 14 less the cars (the player last, 13) on; Pac-Man's ghosts swapped four
     // times, two places of chance each (the original draws them from its shared sequence).
-    for (int i = 0; i < count; ++i) rivalGrid_.push_back(kRivals + 1 - count - 1 + i);
+    r.seed = seedFrom_;
+    for (int i = 0; i < count; ++i) r.grid.push_back(kRivals + 1 - count - 1 + i);
     if (mode_ == kPacMan)
         for (int k = 0; k < 4; ++k) {
-            seedFrom_ = seedFrom_ * 0x41c64e6du + 0x3039u;
-            const int a = int(seedFrom_ >> 16 & 3);
-            seedFrom_ = seedFrom_ * 0x41c64e6du + 0x3039u;
-            std::swap(rivalGrid_[size_t(a)], rivalGrid_[size_t(seedFrom_ >> 16 & 3)]);
+            r.seed = r.seed * 0x41c64e6du + 0x3039u;
+            const int a = int(r.seed >> 16 & 3);
+            r.seed = r.seed * 0x41c64e6du + 0x3039u;
+            std::swap(r.grid[size_t(a)], r.grid[size_t(r.seed >> 16 & 3)]);
         }
     // In a Grand Prix (F_21aac0: mode 0, not the last course) the player's car takes the
     // livery of the rivals with the same model; if there is none, one with a model of its
     // grade becomes the player's.
     if (mode_ == kGrandPrix && courseId_ < 6) {
         bool same = false;
-        for (Rival::Entry& r : e)
-            if (r.model == model_) { r.livery = variant_; same = true; }
+        for (Rival::Entry& x : e)
+            if (x.model == model_) { x.livery = variant_; same = true; }
         if (!same) {
             const int other = (model_ % 6 + 2) % 6 + model_ / 6 * 6;
-            for (Rival::Entry& r : e)
-                if (r.model == other) { r.model = model_; r.livery = variant_; }
+            for (Rival::Entry& x : e)
+                if (x.model == other) { x.model = model_; x.livery = variant_; }
         }
     }
     // Each different car once.
-    rivalCars_.clear();
-    rivalCar_.assign(size_t(count), 0);
+    r.car.assign(size_t(count), 0);
     std::vector<int> keys;
     for (int i = 0; i < count; ++i) {
-        const Rival::Entry& r = e[size_t(i)];
-        const int key = ((r.model * 8 + r.livery) * 8 + r.rims) * 8 + r.colours;
+        const Rival::Entry& x = e[size_t(i)];
+        const int key = ((x.model * 8 + x.livery) * 8 + x.rims) * 8 + x.colours;
         const auto at = std::find(keys.begin(), keys.end(), key);
-        if (at != keys.end()) { rivalCar_[size_t(i)] = int(at - keys.begin()); continue; }
-        Car car;
-        if (!car.load(disc_, r.model, r.livery, r.rims, r.colours, line_)) return false;
-        r_.setCar(car, 1 + int(keys.size()));
-        // What the GPU holds need not be kept twice.
-        for (Car::Part* p : {&car.body, &car.inside, &car.glass, &car.hub[0], &car.hub[1], &car.hub[2], &car.hub[3], &car.wheel[0], &car.wheel[1], &car.wheel[2],
-                             &car.wheel[3], &car.moving[0].part, &car.moving[0].glass, &car.moving[1].part, &car.moving[1].glass}) {
-            std::vector<CarVertex>().swap(p->vertices);
-            std::vector<uint16_t>().swap(p->indices);
-        }
-        for (Page* p : {&car.bodyTex, &car.detailTex, &car.wheelTex, &car.frameTex, &car.paneTex}) std::vector<uint32_t>().swap(p->px);
-        std::vector<Vec3>().swap(car.shadow);
-        rivalCar_[size_t(i)] = int(keys.size());
+        if (at != keys.end()) { r.car[size_t(i)] = int(at - keys.begin()); continue; }
+        r.car[size_t(i)] = int(keys.size());
         keys.push_back(key);
-        rivalCars_.push_back(std::move(car));
+        r.looks.push_back(x);
     }
-    r_.clearCars(1 + int(keys.size()));
-    entries_.swap(e);
+    r.cars.resize(r.looks.size());
     return true;
 }
 
-// A Duel, a 99 Trial or Pac-Man: the course and its time, the rivals, then their course's
-// introduction. The original's modes 1, 4 and 5 race 3, 99 and 3 laps, the course forwards.
-bool Game::startRivalRace(int course, int car, int time) {
-    if (!select(course, car, variant_, time)) return false;
-    newSeeds();
-    gpResult_ = kGpRacing;
-    finishPlace_ = 0;
-    if (!loadRivals()) { error_ = "cannot load the rivals"; entries_.clear(); return false; }
-    state_ = Countdown;  // so that the race is set up with its rivals
-    resetRace();
-    return true;
+bool Game::readRivalCar(RivalsRead& r, size_t k) {
+    const Rival::Entry& x = r.looks[k];
+    return r.cars[k].load(disc_, x.model, x.livery, x.rims, x.colours, line_);
+}
+
+void Game::useRivalCar(RivalsRead& r, size_t k) {
+    r_.setCar(r.cars[k], 1 + int(k));
+    strip(r.cars[k]);
+}
+
+void Game::strip(Car& c) {
+    for (Car::Part* p : {&c.body, &c.inside, &c.glass, &c.hub[0], &c.hub[1], &c.hub[2], &c.hub[3], &c.wheel[0], &c.wheel[1], &c.wheel[2],
+                         &c.wheel[3], &c.moving[0].part, &c.moving[0].glass, &c.moving[1].part, &c.moving[1].glass}) {
+        std::vector<CarVertex>().swap(p->vertices);
+        std::vector<uint16_t>().swap(p->indices);
+    }
+    for (Page* p : {&c.bodyTex, &c.detailTex, &c.wheelTex, &c.frameTex, &c.paneTex}) std::vector<uint32_t>().swap(p->px);
+    std::vector<Vec3>().swap(c.shadow);
+}
+
+void Game::useRivals(RivalsRead& r) {
+    r_.clearCars(1 + int(r.cars.size()));
+    rivalCars_ = std::move(r.cars);
+    rivalCar_ = std::move(r.car);
+    rivalGrid_ = std::move(r.grid);
+    entries_ = std::move(r.entries);
+    seedFrom_ = r.seed;
 }
 
 bool Game::startGp() {
@@ -836,13 +956,16 @@ void Game::afterRace() {
         const GpResult r = gpResult_;
         if (r == kGpNext) {
             ++gpAt_;
-            if (loadRace(false)) {
-                toCourseIntro();
-                return;
-            }
+            loadRaceThen(gpRace_[gp_][gpAt_].course, carId_, gpRace_[gp_][gpAt_].time, true, [] {});
+            return;
         }
         entries_.clear();
         rivals_.clear();
+        if (r == kGpWon) {
+            toMenu(false);
+            toEnding();
+            return;
+        }
         toMenu();
         toGp();
         return;
@@ -854,6 +977,150 @@ void Game::afterRace() {
 }
 
 // ---- The menus ----
+
+void Game::startIntro() {
+    toMenu(false);
+    toIntro();
+}
+
+void Game::startEnding() {
+    toMenu(false);
+    toEnding();
+}
+
+void Game::toIntro() {
+    leaveSequence();
+    auto seq = std::make_unique<IntroSequence>();
+    if (!seq->start(disc_, r_)) {
+        toDifficulty();
+        return;
+    }
+    intro_ = std::move(seq);
+    toScreen(kIntro);
+    audio_.music.play(kIntroTune.file, float(kIntroTune.level) / 65536 * kMusicLevel, false);
+}
+
+void Game::toEnding() {
+    leaveSequence();
+    auto seq = std::make_unique<EndingSequence>();
+    if (!seq->start(disc_, r_)) {
+        toMenu();
+        toGp();
+        return;
+    }
+    ending_ = std::move(seq);
+    toScreen(kEnding);
+    audio_.music.play(kEndingTune.file, float(kEndingTune.level) / 65536 * kMusicLevel, false);
+}
+
+void Game::leaveBoot(bool forMenus) {
+    if (namcoLogo_) { namcoLogo_->stop(r_); namcoLogo_.reset(); }
+    // The opening used the renderer's course and car slots and cleared them: both are read again.
+    if (opening_) { opening_->stop(r_, audio_.music); opening_.reset(); courseId_ = -1; model_ = -1; }
+    if (title_) { title_->stop(r_, audio_.voices); title_.reset(); }
+    // Kept through the boot for the title's return to the opening; in the 128 MB Vita heap the
+    // menus' next course read (CONTINUE) runs out of memory with it.
+    if (forMenus) openingData_.reset();
+}
+
+void Game::skipMenus() {
+    loader_.finish();
+    leaveBoot(true);
+    leaveSequence();
+    if (courseId_ < 0) select(0, 0);
+    screen_ = kSetup;
+    mode_ = kTimeAttack;
+}
+
+void Game::skipBoot() {
+    loader_.finish();
+    leaveBoot(true);
+    leaveSequence();
+    toMenu();
+    toScreen(kTop);
+}
+
+void Game::startNamcoLogo() {
+    loader_.finish();
+    leaveBoot();
+    leaveSequence();
+    toMenu(false);
+    audio_.music.play(-1, 0);
+    screen_ = kNamcoLogo;
+    screenFrame_ = 0;
+    namcoLogo_ = std::make_unique<NamcoLogo>();
+    if (!namcoLogo_->start(disc_, r_)) {
+        startOpening();
+        return;
+    }
+    if (!openingData_) openingData_ = std::make_shared<OpeningData>();
+    if (!openingData_->loaded) {
+        loader_.add({[this] { return openingData_->load(disc_); }, {}});
+    }
+}
+
+void Game::startOpening() {
+    loader_.finish();
+    leaveBoot();
+    leaveSequence();
+    toMenu(false);
+    screen_ = kOpening;
+    screenFrame_ = 0;
+    opening_ = std::make_unique<OpeningSequence>();
+    if (!opening_->start(disc_, r_, audio_.music, openingData_)) {
+        opening_.reset();
+        courseId_ = -1;
+        startTitle();
+    }
+}
+
+void Game::startTitle() {
+    loader_.finish();
+    leaveBoot();
+    leaveSequence();
+    toMenu(false);
+    audio_.music.play(-1, 0);
+    screen_ = kTitle;
+    screenFrame_ = 0;
+    title_ = std::make_unique<TitleScreen>();
+    if (!title_->start(disc_, r_)) {
+        title_.reset();
+        leaveBoot(true);
+        toMenu();
+        toScreen(kTop);
+    }
+}
+
+void Game::leaveSequence() {
+    if (intro_) { intro_->stop(r_); intro_.reset(); }
+    if (ending_) { ending_->stop(r_); ending_.reset(); }
+}
+
+void Game::sequenceFrame() {
+    if (screen_ == kNamcoLogo && namcoLogo_) {
+        loader_.poll();
+        namcoLogo_->step();
+        if (namcoLogo_->finished()) startOpening();
+    } else if (screen_ == kOpening && opening_) {
+        opening_->step(false, r_);
+        if (opening_->finished()) startTitle();
+    } else if (screen_ == kIntro && intro_) {
+        intro_->step(r_);
+        if (intro_->finished()) {
+            leaveSequence();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            toDifficulty();
+        }
+    } else if (screen_ == kEnding && ending_) {
+        ending_->step(r_);
+        if (ending_->frame() == 14100) audio_.music.play(-1, 0);
+        if (ending_->finished()) {
+            leaveSequence();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            toGp();
+        }
+    }
+}
 
 void Game::toScreen(Screen s) {
     screen_ = s;
@@ -1053,8 +1320,9 @@ void Game::gpFrame() {
         // notice of one shut has been shown 120 frames.
         v.view = 2;
         v.guide = gpClass_ == 1 ? 2 : 12;
-        if (gpClass_ == 0) gpInfo_ = 6;
-        else if (gpClass_ == 1) { if (gpTimer_++ == 0) gpInfo_ = 11 * gpSeries_ + 13; }
+        // Each GP's message is the difficulty's (F_262508: 0x1e2b9bd + 6, 11 * series + it + 13).
+        if (gpClass_ == 0) gpInfo_ = 6 + difficulty_;
+        else if (gpClass_ == 1) { if (gpTimer_++ == 0) gpInfo_ = 11 * gpSeries_ + difficulty_ + 13; }
         else gpInfo_ = 50;
         if (gpState_ == 3 || (gpCount_ >= 181 && accept)) {
             if (gpClass_ == 1 && locked(gpSeries_)) {
@@ -1111,6 +1379,7 @@ void Game::gpFrame() {
     v.dir = gpDir_;
     for (int k = 0; k < 4; ++k) v.locked[k] = locked(k);
     v.gp = gp_;
+    v.difficulty = difficulty_;
     v.frame = menuFrame_;
     v.info = gpInfo_;
 }
@@ -1350,37 +1619,44 @@ void Game::duelFrame() {
     ++dsCount_;
 }
 
-void Game::invalidateCarSlots() {
-    for (ShowroomSlot& s : carSlots_) s = {};
+void Game::raceCourse(int& course, int& time) const {
+    if (mode_ == kGrandPrix) {
+        course = gpRace_[gp_][0].course;
+        time = gpRace_[gp_][0].time;
+    } else {
+        course = pendingCourse_;
+        time = mode_ == kFreeRun || mode_ == kDuel || mode_ == kTrial || mode_ == kPacMan ? pendingTime_ : -1;
+    }
 }
 
-int Game::showroomCarSlot(int item) {
-    if (item < 0 || item >= int(carItems_.size())) return -1;
-    const int car = carItems_[size_t(item)].carId[0], model = modelOf(car), paint = paintOf(car, variant_);
-    for (int s = 0; s < kShowroomSlots; ++s)
-        if (carSlots_[s].model == model && carSlots_[s].variant == variant_ && carSlots_[s].paint == paint) {
-            carSlots_[s].stamp = ++csClock_;
-            return s + 1;
-        }
-    int best = 0;
-    for (int s = 1; s < kShowroomSlots; ++s)
-        if (carSlots_[s].stamp < carSlots_[best].stamp) best = s;
-    Car c;
-    if (!c.load(disc_, model, variant_, variant_, paint, line_)) return -1;
-    r_.setCar(c, best + 1);
-    const float midZ = (f32(&c.info[0x28]) + f32(&c.info[0x48])) * 0.5f;
-    carSlots_[best] = {model, variant_, paint, ++csClock_, f32(&c.info[0x60]) - c.wheelPos[0].y, midZ};
-    return best + 1;
+// As the race would have it: in the paint chosen, with the course's paints.
+void Game::readShowroomCar(int item) {
+    const int car = carItems_[size_t(item)].carId[0], model = modelOf(car), variant = variant_, paint = paintOf(car, variant);
+    auto c = std::make_shared<Car>();
+    auto ok = std::make_shared<bool>(false);
+    loader_.add({[=] { *ok = c->load(disc_, model, variant, variant, paint, line_); return true; },
+                 [=] {
+                     if (!*ok || item >= int(showroomCars_.size())) return true;  // without it, no car stands there
+                     ShowroomCar& s = showroomCars_[size_t(item)];
+                     r_.setCar(*c, kShowroomSlot + item);
+                     s.wheelY = f32(&c->info[0x60]) - c->wheelPos[0].y;
+                     s.midZ = (f32(&c->info[0x28]) + f32(&c->info[0x48])) * 0.5f;
+                     strip(*c);
+                     s.car = std::move(*c);
+                     s.model = model;
+                     s.variant = variant;
+                     s.paint = paint;
+                     return true;
+                 }});
 }
 
+// Before the screen comes in, NOW LOADING while all it shows is read: its room, the course
+// the car is chosen for (whose paints the cars wear), each car and its engines.
 void Game::toCarSelect() {
     if (!menus_.ready()) { toScreen(kSetup); return; }
-    if (!showroomLoaded_) {
-        if (!showroom_.load(disc_)) { toScreen(kSetup); return; }
-        r_.setShowroom(showroom_);
-        showroomLoaded_ = true;
-    }
-    if (line_.empty() && !disc_.load(kCourses[0].line, line_)) { toScreen(kSetup); return; }
+    const uint8_t* entries = disc_.table(0x303848);
+    const uint8_t* engines = disc_.table(0x303b88);
+    if (!entries || !engines) { toScreen(kSetup); return; }
 
     carItems_.clear();
     if (mode_ == kGrandPrix) {
@@ -1408,10 +1684,35 @@ void Game::toCarSelect() {
         for (int i = 0; i < 6; ++i) carItems_.push_back({{i * 3 + 1, i * 3 + 2}, 2});
         for (int i = 18; i < kCarCount; ++i) carItems_.push_back({{i, 0}, 1});
     }
-    invalidateCarSlots();
+    loader_.finish();
     r_.clearCars(1);
     r_.clearEngines();
+    showroomCars_.assign(carItems_.size(), {});
 
+    if (!showroomLoaded_)
+        loader_.add({[this] { return showroom_.load(disc_); }, [this] {
+                         r_.setShowroom(showroom_);
+                         showroomLoaded_ = true;
+                         return true;
+                     }});
+    int course = 0, time = 0;
+    raceCourse(course, time);
+    loadCourseStep(course, time);
+    for (int i = 0; i < int(carItems_.size()); ++i) readShowroomCar(i);
+    for (int i = 0; i < int(carItems_.size()); ++i)
+        for (int e = 0; e < carItems_[size_t(i)].engines; ++e) {
+            // The engine's first byte names its model: the four ghosts share one.
+            const int engine = engines[size_t(u16(entries + uint32_t(carItems_[size_t(i)].carId[e]) * 12 + 2)) * 46];
+            auto part = std::make_shared<Car::Part>();
+            auto tex = std::make_shared<Page>();
+            auto ok = std::make_shared<bool>(false);
+            loader_.add({[=] { *ok = Car::loadEngine(disc_, engine, *part, *tex); return true; },
+                         [=] { if (*ok) r_.setEngine(*part, *tex, i * 2 + e); return true; }});
+        }
+    toLoading([this] { startCarSelect(); });
+}
+
+void Game::startCarSelect() {
     csAt_ = 0;
     csEngAt_ = 0;
     for (int i = 0; i < int(carItems_.size()); ++i)
@@ -1438,6 +1739,7 @@ void Game::toCarSelect() {
 
 void Game::carSelectFrame() {
     if (screen_ != kCarSelect || carItems_.empty()) return;
+    loader_.poll();  // the cars in another paint; one that cannot be read is not shown
     const Input in = csKeys_;
     csKeys_ = {};
     const bool accept = in.accept || in.start;
@@ -1454,9 +1756,10 @@ void Game::carSelectFrame() {
         csOut_ += 4;
         csFade_ = csOut_;
         if (csOut_ >= 128) {
+            loader_.finish();
             r_.clearCars(1);
             r_.clearEngines();
-            invalidateCarSlots();
+            showroomCars_.clear();
             audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
             if (mode_ == kGrandPrix) toGp();
             else if (mode_ == kFreeRun || (mode_ == kDuel && duel_ < 4)) toCarClass();
@@ -1477,28 +1780,30 @@ void Game::carSelectFrame() {
             const int chosen = carItems_[size_t(csAt_)].carId[csEngAt_];
             csFadeState_ = kCsLive;
             csOut_ = 0;
+            // The car shown is the one raced, when it is in the paint chosen; the others go.
+            loader_.cancel();
+            const ShowroomCar& shown = showroomCars_[size_t(csAt_)];
+            if (shown.model == modelOf(chosen) && shown.variant == variant_ && shown.paint == paintOf(chosen, variant_)) {
+                r_.moveCar(kShowroomSlot + csAt_, 0);
+                car_ = std::move(showroomCars_[size_t(csAt_)].car);
+                model_ = shown.model;
+                variant_ = shown.variant;
+                paint_ = shown.paint;
+            }
             r_.clearCars(1);
             r_.clearEngines();
-            invalidateCarSlots();
-            if (mode_ == kGrandPrix) {
-                if (!select(gpRace_[gp_][0].course, chosen, variant_, gpRace_[gp_][0].time)) { toMenu(); notice(kDataError, kSetup); return; }
-                v_.engine.manual = manual_;
-                if (!keep()) saveFailed_ = true;
-                gpAt_ = 0;
-                gpLaps_ = gpLapTable_[gp_];
-                if (!loadRace(false)) { toMenu(); notice(kDataError, kSetup); return; }
-                toCourseIntro();
-            } else if (mode_ == kDuel || mode_ == kTrial || mode_ == kPacMan) {
-                if (!startRivalRace(pendingCourse_, chosen, pendingTime_)) { toMenu(); notice(kDataError, kSetup); return; }
-                if (!keep()) saveFailed_ = true;
-                toCourseIntro();
+            showroomCars_.clear();
+            int course = 0, time = 0;
+            raceCourse(course, time);
+            if (mode_ == kGrandPrix || mode_ == kDuel || mode_ == kTrial || mode_ == kPacMan) {
+                if (mode_ == kGrandPrix) {
+                    gpAt_ = 0;
+                    gpLaps_ = gpLapTable_[gp_];
+                }
+                loadRaceThen(course, chosen, time, true, [this] { keep(); });
             } else {
-                if (!select(pendingCourse_, chosen, variant_, mode_ == kFreeRun ? pendingTime_ : -1)) { toMenu(); notice(kDataError, kSetup); return; }
-                v_.engine.manual = manual_;
-                if (!keep()) saveFailed_ = true;
                 entries_.clear();
-                rivals_.clear();
-                toCourseIntro();
+                loadRaceThen(course, chosen, time, false, [this] { keep(); });
             }
         }
         return;
@@ -1582,21 +1887,22 @@ void Game::carSelectFrame() {
     csCamZ_ += (goalZ - csCamZ_) / (csCount_ < 270 ? 20.f : 8.f);
 
     if (csPhase_ == 0) {
-        for (int i = std::max(0, csAt_ - 2); i <= std::min(n - 1, csAt_ + 2); ++i) showroomCarSlot(i);
         csInfo_ = csCount_ < 270 ? 63 : curBody + 1;
         csGuide_ = 1;
         if (csFadeState_ == kCsLive && csCount_ >= 270) {
             if (in.left && csAt_ > 0) { --csAt_; beep(kMove); }
             else if (in.right && csAt_ + 1 < n) { ++csAt_; beep(kMove); }
-            if (in.next) { variant_ = (variant_ + 1) % Car::kVariants; invalidateCarSlots(); beep(kMove); }
-            if (accept) {
-                const ShowroomItem& it = carItems_[size_t(csAt_)];
-                for (int i = 0; i < it.engines; ++i) {
-                    Car::Part part;
-                    Page tex;
-                    // The engine's first byte names its model: the four ghosts share one.
-                    if (Car::loadEngine(disc_, engines[size_t(entryEngine(it.carId[i])) * 46], part, tex)) r_.setEngine(part, tex, i);
+            if (in.next) {
+                // Each car again in the next paint, the nearest first; until then, as it was.
+                variant_ = (variant_ + 1) % Car::kVariants;
+                loader_.cancel();
+                for (int d = 0; d < n; ++d) {
+                    if (csAt_ - d >= 0) readShowroomCar(csAt_ - d);
+                    if (d && csAt_ + d < n) readShowroomCar(csAt_ + d);
                 }
+                beep(kMove);
+            }
+            if (accept) {
                 csEngAt_ = 0;
                 csPhase_ = 1;
                 beep(kChoose);
@@ -1641,21 +1947,6 @@ void Game::notice(uint32_t words, Screen after) {
     toScreen(kMessage);
 }
 
-// [Load]: the save file again, in place of what is held now.
-void Game::loadSave() {
-    SaveData s;
-    if (!saveFile_.present()) { notice(kNoSaveData, kTop); return; }
-    if (!saveFile_.load(s)) { notice(kDataError, kTop); return; }
-    saved_ = s;
-    savedRead_ = true;
-    song_ = saved_.song >= 0 && saved_.song <= kSongCount + 1 ? saved_.song : 0;
-    v_.engine.manual = manual_ = saved_.manual;
-    cam_ = saved_.camera & 1;
-    applySave();
-    restore();
-    notice(kLoadComplete, kTop);
-}
-
 void Game::menu(const Input& in) {
     auto move = [&](int& at, int count) {
         const int to = (at + (in.down ? 1 : 0) + (in.up ? count - 1 : 0)) % count;
@@ -1663,20 +1954,53 @@ void Game::menu(const Input& in) {
     };
     const bool ok = in.accept || in.start;
     switch (screen_) {
+    case kNamcoLogo:
+        if (ok && namcoLogo_ && namcoLogo_->frame() >= 15) startOpening();
+        break;
+    case kOpening:
+        if (ok && opening_ && opening_->frame() >= 15) startTitle();
+        break;
+    case kTitle:
+        // F_24efc0 state 1: only START leaves, with the decide sound, after a fade out.
+        if (title_) {
+            const bool was = title_->startedLeaving();
+            title_->step(in.start, audio_.voices);
+            if (!was && title_->startedLeaving()) beep(kChoose);
+            if (title_->accepted()) {
+                leaveBoot(true);
+                toMenu();
+                toScreen(kTop);
+            } else if (title_->timedOut()) {
+                startOpening();
+            }
+        }
+        break;
     case kTop: {
         move(topChoice_, Menus::kTopItems);
         if (!ok) break;
-        const bool on[Menus::kTopItems] = {true, savedRead_, false, saveFile_.enabled(), true};
+        const bool on[Menus::kTopItems] = {true, teamReady_, false, !savePath_.empty(), true};
         if (!on[topChoice_]) { beep(kNotice); break; }
         beep(kChoose);
-        if (topChoice_ == Menus::kNewEntry) { select(0, 0, 0); menus_.resetPanel(); toModes(kModes); }
+        if (topChoice_ == Menus::kNewEntry) { menus_.resetPanel(); toIntro(); }
         else if (topChoice_ == Menus::kContinue) { restore(); menus_.resetPanel(); toModes(kModes); }
-        else if (topChoice_ == Menus::kLoad) loadSave();
+        else if (topChoice_ == Menus::kLoad) { menus_.resetPanel(); toSaveFiles(true, kTop, kTop); }
         else { optionChoice_ = 0; optionsFrom_ = kTop; toScreen(kOptions); }
         break;
     }
-    // As the original: nothing is taken while the screen comes in; left and right only once
-    // the picture has run 20 frames; triangle goes to EXIT, and from EXIT leaves.
+    case kIntro:
+        if (in.start) {
+            leaveSequence();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            toDifficulty();
+        }
+        break;
+    case kEnding:
+        if (in.start) {
+            leaveSequence();
+            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+            toGp();
+        }
+        break;
     case kModes:
         if (modeState_ != 1) break;
         if (modeCounter_ >= 20 && (in.left || in.right)) {
@@ -1684,11 +2008,13 @@ void Game::menu(const Input& in) {
             modeCounter_ = 0;
             beep(kMove);
         }
-        if (ok && modeChoice_ != kRace && modeChoice_ != kOption && modeChoice_ != kFactoryExit) beep(kNotice);  // DESIGN, GARAGE, RECORD and SAVE are not here yet
+        if (ok && (modeChoice_ == kDesign || modeChoice_ == kGarage || modeChoice_ == kRecord || (modeChoice_ == kSave && savePath_.empty())))
+            beep(kNotice);  // DESIGN, GARAGE and RECORD are not here yet
         else if (ok) {
             beep(kChoose);
             if (modeChoice_ == kRace) toModes(kRaceModes);
             else if (modeChoice_ == kOption) { optionChoice_ = 0; optionsFrom_ = kModes; toScreen(kOptions); }
+            else if (modeChoice_ == kSave) toSaveFiles(false, kModes, kModes);
             else toScreen(kTop);
         } else if (in.back) {
             beep(kBack);
@@ -1725,7 +2051,7 @@ void Game::menu(const Input& in) {
             // Back to SELECT GAME MODE as the original comes back to it: from its start.
             if (optionsFrom_ == kModes) toModes(kModes);
             else toScreen(kTop);
-            if (!keep()) notice(kSaveFailed, screen_);
+            keep();
         } else if (by && optionChoice_ == kGearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
         else if (by && optionChoice_ == kMusic) { song_ = (song_ + by + kSongCount + 2) % (kSongCount + 2); beep(kMove); }
         else if (by && optionChoice_ == kView) { cam_ ^= 1; beep(kMove); }
@@ -1742,13 +2068,20 @@ void Game::menu(const Input& in) {
     case kDuelSelect:
     case kCarSelect:
     case kCourseIntro:
+    case kDifficulty:
+    case kSaveAsk:
+    case kSaveFiles:
+    case kEntry:
+    case kWelcome:
         // Taken by its frame.
-        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_}) {
+        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_, &nkKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
             k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
             k->next |= in.next;
         }
         break;
+    case kLoading:
+        break;  // nothing is taken while the disc is read
     case kSetup: {
         if (saveFailed_) { saveFailed_ = false; notice(kSaveFailed, kSetup); break; }
         // A Grand Prix's courses are its own; a time attack's was chosen before.
@@ -1815,6 +2148,58 @@ void Game::menuHud() {
         // The original's option screen was not followed; these are this game's own.
         const std::vector<Menus::Item> items = {{"TRANSMISSION", manual_ ? "MT" : "AT"}, {"MUSIC", songName()}, {"VIEW", cam_ ? "DRIVER" : "BEHIND"}, {disc_.text(kExitWord), ""}};
         menus_.list(disc_.text(kOptionWord), items, optionChoice_, optionChoice_ == kOptionExit ? disc_.text(kBackNote) : std::string());
+        break;
+    }
+    case kDifficulty: {
+        Menus::Difficulty v;
+        v.count = dfAnim_;
+        v.at = dfAt_;
+        v.was = dfWas_;
+        v.frame = menuFrame_;
+        v.fade = dfFade_;
+        v.info = dfInfo_;
+        menus_.difficulty(v);
+        break;
+    }
+    case kEntry: {
+        Menus::Entry v = en_;
+        v.frame = menuFrame_;
+        v.fade = enFade_;
+        menus_.entry(v);
+        break;
+    }
+    case kWelcome:
+        menus_.welcome(wcFrame_, menuFrame_, wcOut_);
+        break;
+    case kSaveAsk: {
+        Menus::SaveAsk v;
+        v.yes = saYes_;
+        v.frame = menuFrame_;
+        v.fade = saFade_;
+        v.info = kSaveGameDataMessage;
+        menus_.saveAsk(v);
+        break;
+    }
+    case kSaveFiles: {
+        Menus::SaveFiles v;
+        v.load = sfLoad_;
+        v.at = sfAt_;
+        v.count = sfCount_;
+        v.fade = sfFade_;
+        v.busy = sfState_ >= 3 && sfState_ <= 4;
+        v.ask = sfAsk_;
+        v.promptCount = sfPrompt_;
+        const std::string spin(1, "|\\-/"[sfTimer_ / 4 % 4]);
+        auto spun = [&](uint32_t a) { std::string t = disc_.text(a); const size_t at = t.find("%c"); if (at != std::string::npos) t.replace(at, 2, spin); return t; };
+        if (sfState_ == 7) v.prompt = {{disc_.text(kCreateArea), -1, 89}, {disc_.text(kOnThisCard), -1, 109}};
+        else if (sfState_ == 8) v.prompt = {{spun(kNowCreating), 200, 69}, {disc_.text(kDoNotTurnOff), -1, 89}, {disc_.text(kMemoryCardLine), -1, 109}};
+        else if (sfState_ == 2 && slots_[sfAt_].used) v.prompt = {{disc_.text(kOverwrite), -1, 109}};
+        else if (sfState_ == 3 && !sfLoad_) v.prompt = {{spun(kNowSaving), 200, 109}};
+        else if (sfState_ >= 4 && sfState_ != 5 && sfState_ <= 6)
+            v.prompt = {{disc_.text(sfOk_ ? (sfLoad_ ? kLoadComplete : kSaveComplete) : (sfLoad_ ? kLoadFailed : kSaveFailedWord)), -1, 109}};
+        v.info = sfInfo_;
+        for (int k = 0; k < kSaveSlots; ++k) v.files[k] = slots_[k];
+        menus_.saveFiles(v);
         break;
     }
     case kMessage:
@@ -1916,6 +2301,9 @@ void Game::menuHud() {
         menus_.carSelect(v);
         break;
     }
+    case kLoading:
+        menus_.loading(loadCount_);
+        break;
     case kCourseIntro: {
         Menus::CourseIntro v;
         v.frame = ciFrame_;
@@ -1938,6 +2326,16 @@ void Game::menuHud() {
         menus_.courseIntro(v);
         break;
     }
+    case kNamcoLogo:
+    case kOpening:
+    case kTitle:
+        break;
+    case kIntro:
+        if (intro_) intro_->draw(r_);
+        break;
+    case kEnding:
+        if (ending_) ending_->draw(r_);
+        break;
     case kSetup:
         break;
     }
@@ -2142,10 +2540,10 @@ void Game::draw() {
                 r_.drawSpotlight(toView({0, 0, z}), 4 * 13.6f / 16.f);
             }
             for (int i = from; i <= to; ++i) {
-                const int slot = showroomCarSlot(i);
-                if (slot < 1) continue;
+                if (i >= int(showroomCars_.size()) || showroomCars_[size_t(i)].model < 0) continue;
+                const int slot = kShowroomSlot + i;
                 const float z = (-1800.f + float(i) * 200.f) / 16.f;
-                const ShowroomSlot& sl = carSlots_[slot - 1];
+                const ShowroomCar& sl = showroomCars_[size_t(i)];
                 CarPose p;
                 p.world = basis({0, 0, 1}, {0, 1, 0}, {-1, 0, 0}, {-sl.midZ, sl.wheelY, -z});
                 p.light = litCar;
@@ -2168,7 +2566,7 @@ void Game::draw() {
                 const float z = (-1800.f + float(csAt_ + i) * 200.f) / 16.f;
                 const Mat4 rot = basis({0, 0, 1}, {0, 1, 0}, {-1, 0, 0}, {});
                 const Mat4 world = basis({0, 0, 0.28f}, {0, 0.28f, 0}, {-0.28f, 0, 0}, toView({0, -17.f / 16.f, z}));
-                r_.drawEngine(world, rot, litEng, 1.f, i);
+                r_.drawEngine(world, rot, litEng, 1.f, csAt_ * 2 + i);
             }
         }
         if (csPhase_ < 3) {
@@ -2183,6 +2581,16 @@ void Game::draw() {
         r_.beginHud();
         hud();
         r_.endHud();
+        return;
+    }
+    if (state_ == Menu && (screen_ == kNamcoLogo || screen_ == kOpening || screen_ == kTitle)) {
+        if (screen_ == kNamcoLogo && namcoLogo_) namcoLogo_->draw(r_);
+        else if (screen_ == kOpening && opening_) opening_->draw(r_);
+        else if (screen_ == kTitle && title_) {
+            r_.begin(view, frame_, true);
+            r_.endEffects();
+            title_->draw(r_);
+        }
         return;
     }
     // The menus before the course and car stand on their own, on black.
@@ -2285,6 +2693,10 @@ void Game::hud() {
     const float W = float(r_.width()), H = float(r_.height()), s = H / 544;
     const uint32_t white = 0xffffffff, amber = 0xffb400ff, dim = 0x00000090;
     char b[64];
+    if (state_ == Menu && (screen_ == kIntro || screen_ == kEnding)) {
+        menuHud();
+        return;
+    }
     if (state_ == Menu && screen_ != kSetup) {
         menuHud();
     } else if (state_ == Menu) {
@@ -2365,7 +2777,7 @@ void Game::hud() {
 }
 
 int Game::introLogoIndex() const {
-    if (mode_ == kGrandPrix) return gp_ < 5 ? gp_ : 15;
+    if (mode_ == kGrandPrix) return 5 * difficulty_ + gp_;  // F_27d6ac: 0x1e2b9bd * 5 + 0x1e2b98a
     // F_27d6ac by mode: a duel's 16, a time attack's 17, a 99 Trial's 19, a free run's 20,
     // Pac-Man's 21.
     if (mode_ == kTimeAttack) return 17;
@@ -2394,6 +2806,113 @@ int Game::introDefaultBgm() const {
     return std::min(15, std::max(0, v - 4));
 }
 
+// ---- NOW LOADING ----
+
+void Game::loadCourseStep(int course, int time) {
+    course = (course + kCourseCount) % kCourseCount;
+    if (!Ambience::validTime(course, time)) time = Ambience::defaultTime(course);
+    if (course == courseId_ && time == courseTime_) return;
+    // Its pictures go to the GPU a few a frame, after the rest.
+    auto c = std::make_shared<CourseRead>();
+    loader_.add({[=] { return readCourse(*c, course, time); }, [=] {
+                     useCourse(*c, true);
+                     for (size_t i = 0; i < course_.textures.pages.size(); i += kPagesAFrame) loader_.add({{}, [this] { r_.addCoursePages(kPagesAFrame); return true; }});
+                     loader_.add({{}, [this] {
+                                      r_.addCoursePages(int(course_.textures.pages.size()));
+                                      for (Page& p : course_.textures.pages) std::vector<uint32_t>().swap(p.px);
+                                      return true;
+                                  }});
+                     return true;
+                 }});
+}
+
+void Game::loadRaceThen(int course, int car, int time, bool rivals, std::function<void()> then) {
+    loader_.cancel();
+    // Out of the race, if from one: nothing steps the cars being replaced, nothing of it is
+    // heard; the race itself is set up once all is read.
+    state_ = Menu;
+    replay_ = false;
+    rivals_.clear();
+    sound_.reset(audio_.voices);
+    if (rivals) {
+        newSeeds();
+        gpResult_ = kGpRacing;
+        finishPlace_ = 0;
+    }
+    car = (car + kCarCount) % kCarCount;
+    loadCourseStep(course, time);
+    auto k = std::make_shared<CarRead>();
+    loader_.add({[=] { return readCar(*k, car, variant_); }, [=] { return useCar(*k); }});
+    if (rivals) {
+        // The table, then each rival's car read and sent to the GPU in a step of its own.
+        auto r = std::make_shared<RivalsRead>();
+        loader_.add({[=] { return readRivals(*r); }, [=] {
+                         for (size_t k = 0; k < r->looks.size(); ++k)
+                             loader_.add({[=] { return readRivalCar(*r, k); }, [=] {
+                                              useRivalCar(*r, k);
+                                              return true;
+                                          }});
+                         loader_.add({{}, [=] {
+                                          useRivals(*r);
+                                          return true;
+                                      }});
+                         return true;
+                     }});
+    }
+    // The introduction, as toCourseIntro() would read it.
+    auto in = std::make_shared<IntroRead>();
+    loader_.add({[=] {
+                     in->ok = in->data.load(disc_, courseId_, mode_ == kGrandPrix && gp_ == 3);
+                     in->hasLogo = loadIntroLogo(disc_, introLogoIndex(), in->logo);
+                     return true;
+                 },
+                 [=] {
+                     courseIntro_ = std::move(in->data);
+                     if (in->ok) r_.setCourseIntro(courseIntro_);
+                     ciHasLogo_ = in->hasLogo;
+                     if (ciHasLogo_) menus_.setIntroLogo(in->logo);
+                     introRead_ = true;
+                     return true;
+                 }});
+    toLoading([=] {
+        if (rivals) {
+            menus_.resetPanel();
+            state_ = Countdown;  // so that the race is set up with its rivals
+            resetRace();
+        } else {
+            toMenu(false);
+        }
+        then();
+        toCourseIntro();
+    });
+}
+
+void Game::toLoading(std::function<void()> then) {
+    state_ = Menu;
+    toScreen(kLoading);
+    loadCount_ = 0;
+    loaded_ = std::move(then);
+}
+
+void Game::loadingFrame() {
+    if (screen_ != kLoading) return;
+    ++loadCount_;
+    if (!loader_.poll()) {
+        loader_.finish();
+        r_.addCoursePages(int(course_.textures.pages.size()));  // any not yet sent, for the screens after
+        introRead_ = false;
+        entries_.clear();
+        rivals_.clear();
+        toMenu();
+        notice(kDataError, kSetup);
+        return;
+    }
+    if (loader_.busy()) return;
+    const std::function<void()> then = std::move(loaded_);
+    loaded_ = nullptr;
+    if (then) then();
+}
+
 void Game::toCourseIntro() {
     state_ = Menu;
     screen_ = kCourseIntro;
@@ -2405,10 +2924,13 @@ void Game::toCourseIntro() {
     ciReverse_ = (mode_ == kGrandPrix && gp_ == 3);
     ciKeys_ = {};
 
-    if (courseIntro_.load(disc_, courseId_, ciReverse_)) r_.setCourseIntro(courseIntro_);
-    Page logo;
-    ciHasLogo_ = loadIntroLogo(disc_, introLogoIndex(), logo);
-    if (ciHasLogo_) menus_.setIntroLogo(logo);
+    if (!introRead_) {
+        if (courseIntro_.load(disc_, courseId_, ciReverse_)) r_.setCourseIntro(courseIntro_);
+        Page logo;
+        ciHasLogo_ = loadIntroLogo(disc_, introLogoIndex(), logo);
+        if (ciHasLogo_) menus_.setIntroLogo(logo);
+    }
+    introRead_ = false;
 
     ciSpline_ = introDefaultSpline();
     ciBgm_ = ciBgmWas_ = introDefaultBgm();
@@ -2474,6 +2996,400 @@ void Game::courseIntroFrame() {
             audio_.music.setFade(1.f);
             startDrive();
         }
+    }
+}
+
+// ---- NEW ENTRY and the save files ----
+
+// SELECT DIFFICULTY, as F_285390 runs it before F_2837c8 draws it: the black lifts by 4 a
+// frame while "Select difficulty." is said; from the 90th frame the choice's own message;
+// from the 61st, up and down move the choice once it has slid in (18 frames). Taken, the
+// difficulty is 2 less the choice (0x1e2b9bd).
+void Game::toDifficulty(int at) {
+    toScreen(kDifficulty);
+    dfState_ = 0;
+    dfCount_ = 0;
+    dfAnim_ = 18;
+    dfAt_ = dfWas_ = at;
+    dfIn_ = dfFade_ = 0x80;
+    dfOut_ = 0;
+    dfInfo_ = 5;
+    nkKeys_ = {};
+}
+
+void Game::difficultyFrame() {
+    if (screen_ != kDifficulty) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    ++menuFrame_;
+    if (dfAnim_ < 0x7fff) ++dfAnim_;
+    if (++dfCount_ == 90) dfInfo_ = 8 - dfAt_;
+    dfFade_ = 0;
+    if (dfState_ == 0) {
+        dfInfo_ = 5;
+        dfIn_ -= 4;
+        dfFade_ = dfIn_;
+        if (dfIn_ <= 0) dfState_ = 1;
+    } else if (dfState_ == 1) {
+        if (dfCount_ >= 61 && dfAnim_ >= 18 && (in.up || in.down)) {
+            dfWas_ = dfAt_;
+            dfAt_ = (dfAt_ + (in.down ? 1 : 2)) % 3;
+            dfAnim_ = 0;
+            dfInfo_ = 8 - dfAt_;
+            beep(kMove);
+        } else if (in.accept || in.start) {
+            beep(kChoose);
+            dfState_ = 2;
+        } else if (in.back) {
+            beep(kBack);
+            dfState_ = 3;
+        }
+    } else {
+        dfOut_ += 4;
+        dfFade_ = dfOut_;
+        if (dfOut_ >= 0x80) {
+            if (dfState_ == 3) { toScreen(kTop); return; }
+            difficulty_ = 2 - dfAt_;
+            toEntry(0);
+        }
+    }
+}
+
+// Screen 19, as F_285548 runs it. 0: the names as they were, or the original's own; then
+// TEAM NAME ENTRY (1) and DRIVER NAME ENTRY (2), each begun with no letter typed, so that the
+// first letter typed replaces the name shown; SELECT TEAM PAINT (3), left and right once the
+// paint has slid in (20 frames); START YOUR TEAM AS: (4), OK on to SAVE DATA?, NO back to the
+// team's name. The black comes in on entering and after OK or NO.
+void Game::toEntry(int state) {
+    if (state == 0) {
+        toScreen(kEntry);
+        en_ = Menus::Entry();
+        enTeamWas_ = name_;
+        enDriverWas_ = driver_;
+        en_.team = name_.empty() ? disc_.text(kDefaultName) : name_;
+        en_.driver = driver_.empty() ? disc_.text(kDefaultDriver) : driver_;
+        enIn_ = enFade_ = 0x80;
+        state = 1;
+    }
+    en_.state = state;
+    en_.column = en_.row = en_.scroll = 0;
+    en_.info = state == 1 ? kTeamNameMessage : state == 2 ? kDriverNameMessage : state == 3 ? kPaintMessage : kConfirmMessage;
+    enLen_ = 0;
+    enOut_ = 0;
+    nkKeys_ = {};
+}
+
+// F_284bb0: the grid's 14 columns and the column of BS, OK and EXIT beside its last three
+// rows; up and down past the edge scroll its eight rows four at a time. A letter is added
+// (a space only after another letter); BS, or back, takes the last off, or the whole name
+// when none was typed; START goes to OK. OK with no name, or one that begins with a space,
+// is refused. 1: taken; -1: EXIT.
+int Game::nameKeys(const Input& in) {
+    Menus::Entry& e = en_;
+    std::string& name = e.state == 1 ? e.team : e.driver;
+    const size_t most = e.state == 1 ? 16 : 8;
+    int done = 0;
+    const int last = e.row >= 1 && e.row <= 3 ? 14 : 13;
+    auto rub = [&] {
+        if (enLen_ > 0) name.resize(size_t(--enLen_));
+        else name.clear();
+    };
+    auto ok = [&] {
+        if (name.empty() || name[0] == ' ') { beep(kNotice); return 0; }
+        beep(kChoose);
+        return 1;
+    };
+    if (in.right) { beep(kMove); e.column = e.column == last ? 0 : e.column + 1; }
+    else if (in.left) { beep(kMove); e.column = e.column == 0 ? last : e.column - 1; }
+    else if (in.up) {
+        beep(kMove);
+        if (e.row == 0) {
+            if (e.scroll) --e.scroll;
+            else e.row = 3, e.scroll = 4;
+        } else {
+            if (e.column == 14 && e.row == 1) e.column = 13;
+            --e.row;
+        }
+    } else if (in.down) {
+        beep(kMove);
+        if (e.row == 3) {
+            if (e.scroll == 4) e.scroll = e.row = 0;
+            else ++e.scroll;
+        } else ++e.row;
+    } else if (in.accept && !in.start) {
+        if (e.column == 14) {
+            if (e.row == 1) { beep(kBack); rub(); }
+            else if (e.row == 2) done = ok();
+            else { beep(kBack); done = -1; }
+        } else {
+            const uint8_t* letters = disc_.table(kNameLetters);
+            const char c = letters ? char(letters[(e.scroll + e.row) * 14 + e.column]) : ' ';
+            if (c == ' ' && enLen_ == 0) beep(kNotice);
+            else {
+                beep(kChoose);
+                if (size_t(enLen_) < most) { name.resize(size_t(enLen_)); name += c; ++enLen_; }
+            }
+        }
+    } else if (in.back) {
+        beep(kBack);
+        if (e.column == 14 && e.row == 3) done = -1;
+        else rub();
+    }
+    if (in.start && !done) {
+        if (e.column == 14 && e.row == 2) done = ok();
+        else e.column = 14, e.row = 2;
+    }
+    if (done) e.column = e.row = e.scroll = 0;
+    return done;
+}
+
+void Game::entryFrame() {
+    if (screen_ != kEntry) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    ++menuFrame_;
+    Menus::Entry& e = en_;
+    enFade_ = 0;
+    if (enIn_ > 0) {
+        enIn_ -= 4;
+        enFade_ = std::max(enIn_, 0);
+        return;
+    }
+    if (enOut_ > 0) {
+        enOut_ += 4;
+        enFade_ = std::min(enOut_, 0x80);
+        if (enOut_ < 0x80) return;
+        enOut_ = 0;
+        if (e.state == 4 && e.yes) {
+            // The team: the disc's records, the first course and car, its difficulty and names.
+            name_ = e.team;
+            teamEntered_ = true;
+            driver_ = e.driver;
+            teamPaint_ = e.paint;
+            saved_ = SaveData();
+            discRecords();
+            select(0, 0, 0);
+            keep();
+            toSaveAsk();
+        } else toEntry(1);
+        enIn_ = enFade_ = 0x80;
+        return;
+    }
+    if (e.state <= 2) {
+        const int r = nameKeys(in);
+        if (r == 1) {
+            if (e.state == 1) toEntry(2);
+            else { e.count = 20; e.at = e.was = 0; toEntry(3); }
+        } else if (r == -1) {
+            if (e.state == 1) { name_ = enTeamWas_; toDifficulty(2 - difficulty_); }
+            else { e.driver = enDriverWas_.empty() ? disc_.text(kDefaultDriver) : enDriverWas_; toEntry(1); }
+        }
+    } else if (e.state == 3) {
+        if (e.count < 0x7fff) ++e.count;
+        if (e.count >= 20 && (in.left || in.right)) {
+            e.was = e.at;
+            e.at = (e.at + (in.right ? 1 : 3)) % 4;
+            e.count = 0;
+            beep(kMove);
+        } else if (in.accept) {
+            beep(kChoose);
+            e.paint = e.at;
+            e.yes = true;
+            toEntry(4);
+        } else if (in.back) {
+            beep(kBack);
+            toEntry(2);
+        }
+    } else {
+        if (in.left || in.right) { e.yes = !e.yes; beep(kMove); }
+        else if (in.accept) { beep(kChoose); enOut_ = 4; enFade_ = 4; }
+    }
+}
+
+// SAVE GAME DATA?: YES goes on to SELECT SAVE FILE, NO into the factory without saving.
+void Game::toSaveAsk() {
+    toScreen(kSaveAsk);
+    saState_ = 0;
+    saIn_ = saFade_ = 0x80;
+    saOut_ = 0;
+    saYes_ = true;
+    nkKeys_ = {};
+}
+
+void Game::saveAskFrame() {
+    if (screen_ != kSaveAsk) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    ++menuFrame_;
+    saFade_ = 0;
+    if (saState_ == 0) {
+        saIn_ -= 4;
+        saFade_ = saIn_;
+        if (saIn_ <= 0) saState_ = 1;
+    } else if (saState_ == 1) {
+        if (in.left || in.right) { saYes_ = !saYes_; beep(kMove); }
+        else if (in.accept) { beep(kChoose); saState_ = saYes_ ? 2 : 3; }
+    } else {
+        saOut_ += 4;
+        saFade_ = saOut_;
+        if (saOut_ >= 0x80) {
+            if (saState_ == 2) toSaveFiles(false, kSaveAsk, kWelcome);
+            else { teamReady_ = true; toWelcome(); }
+        }
+    }
+}
+
+// Screen 20, state 10: WELCOME until the button, then the black and the factory.
+void Game::toWelcome() {
+    toScreen(kWelcome);
+    wcFrame_ = wcOut_ = 0;
+    wcLeaving_ = false;
+    teamReady_ = true;
+    nkKeys_ = {};
+}
+
+void Game::welcomeFrame() {
+    if (screen_ != kWelcome) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    ++menuFrame_;
+    ++wcFrame_;
+    if (!wcLeaving_ && in.accept) { beep(kMove); wcLeaving_ = true; }
+    if (!wcLeaving_) return;
+    wcOut_ += 4;
+    if (wcOut_ >= 0x80) toModes(kModes);
+}
+
+void Game::readSlots() {
+    for (int k = 0; k < kSaveSlots; ++k) {
+        SaveData s;
+        Menus::SaveFiles::File& f = slots_[k];
+        f = {};
+        f.used = saveSlot(k).load(s);
+        if (!f.used) continue;
+        f.team = s.team[0] ? std::string(s.team) : disc_.text(kDefaultName);
+        f.difficulty = s.difficulty;
+    }
+}
+
+void Game::leaveTo(Screen s) {
+    if (s == kModes) toModes(kModes);
+    else if (s == kSaveAsk) toSaveAsk();
+    else if (s == kWelcome) toWelcome();
+    else toScreen(s);
+}
+
+// SELECT SAVE FILE / SELECT LOAD FILE: up and down choose of the three, once the choice has
+// slid 18 frames; a file to be saved over is asked about first.
+void Game::toSaveFiles(bool load, Screen back, Screen done) {
+    toScreen(kSaveFiles);
+    sfLoad_ = load;
+    sfBack_ = back;
+    sfDone_ = done;
+    sfState_ = 0;
+    sfAt_ = lastSlot_;
+    sfCount_ = 18;
+    sfIn_ = sfFade_ = 0x80;
+    sfOut_ = sfTimer_ = 0;
+    sfAsk_ = -1;
+    sfOk_ = false;
+    sfInfo_ = kCardChecking;
+    readSlots();
+    nkKeys_ = {};
+}
+
+void Game::saveFilesFrame() {
+    if (screen_ != kSaveFiles) return;
+    const Input in = nkKeys_;
+    nkKeys_ = {};
+    const bool ok = in.accept || in.start;
+    if (sfCount_ < 0x7fff) ++sfCount_;
+    if (sfPrompt_ < 0x7fff && sfState_ != 3) ++sfPrompt_;
+    if (sfState_ == 8) ++sfTimer_;
+    sfFade_ = 0;
+    switch (sfState_) {
+    case 0:
+        sfIn_ -= 4;
+        sfFade_ = sfIn_;
+        if (sfIn_ > 0) break;
+        // Saving with none of the three files there is a card without this game's data: the
+        // original asks to make room for it first.
+        if (!sfLoad_ && !slots_[0].used && !slots_[1].used && !slots_[2].used) { sfState_ = 7; sfAsk_ = 0; sfPrompt_ = 0; sfInfo_ = kCardCreate; }
+        else { sfState_ = 1; sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave; }
+        break;
+    case 7:
+        if (in.left || in.right) { sfAsk_ ^= 1; beep(kMove); }
+        else if (ok && sfAsk_ == 0) { beep(kChoose); sfAsk_ = -1; sfState_ = 8; sfPrompt_ = sfTimer_ = 0; sfInfo_ = kCardSaving; }
+        else if (ok) { beep(kBack); sfAsk_ = -1; sfState_ = 5; }
+        break;
+    case 8:
+        if (++sfTimer_ < 90) break;
+        sfState_ = 1;
+        sfCount_ = 18;
+        sfInfo_ = kCardPickSave;
+        break;
+    case 1:
+        if (sfCount_ >= 18 && (in.up || in.down)) {
+            sfAt_ = (sfAt_ + (in.down ? 1 : kSaveSlots - 1)) % kSaveSlots;
+            sfCount_ = 0;
+            sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave;
+            beep(kMove);
+        } else if (ok && sfLoad_ && !slots_[sfAt_].used) {
+            beep(kNotice);
+            sfInfo_ = kCardEmpty;
+        } else if (ok) {
+            beep(kChoose);
+            if (sfLoad_) { sfState_ = 3; sfTimer_ = 0; sfInfo_ = kCardChecking; }
+            else { sfState_ = 2; sfAsk_ = 0; sfPrompt_ = 0; sfInfo_ = slots_[sfAt_].used ? kCardAskOver : kCardAskSave; }
+        } else if (in.back) {
+            beep(kBack);
+            sfState_ = 5;
+        }
+        break;
+    case 2:
+        if (in.left || in.right) { sfAsk_ ^= 1; beep(kMove); }
+        else if (ok && sfAsk_ == 0) { beep(kChoose); sfAsk_ = -1; sfState_ = 3; sfTimer_ = sfPrompt_ = 0; sfInfo_ = kCardSaving; }
+        else if (ok || in.back) { beep(kBack); sfAsk_ = -1; sfState_ = 1; sfInfo_ = kCardPickSave; }
+        break;
+    case 3:
+        ++sfPrompt_;
+        // Written (or read) after a second, as the original's card takes its time.
+        if (++sfTimer_ < 60) break;
+        if (sfLoad_) {
+            SaveData s;
+            sfOk_ = saveSlot(sfAt_).load(s);
+            if (sfOk_) {
+                useSave(s);
+                restore();
+                teamReady_ = true;
+                lastSlot_ = sfAt_;
+            }
+            sfInfo_ = sfOk_ ? kCardLoaded : kCardLoadFailed;
+        } else {
+            keep();
+            sfOk_ = saveSlot(sfAt_).save(saved_);
+            if (sfOk_) {
+                savedRead_ = teamReady_ = true;
+                lastSlot_ = sfAt_;
+            }
+            readSlots();
+            sfInfo_ = sfOk_ ? kCardSaved : kCardSaveFailed;
+        }
+        sfState_ = 4;
+        sfPrompt_ = 0;
+        break;
+    case 4:
+        if (ok || in.back) {
+            beep(kChoose);
+            if (sfOk_) sfState_ = 6;
+            else { sfState_ = 1; sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave; }
+        }
+        break;
+    default:
+        sfOut_ += 4;
+        sfFade_ = sfOut_;
+        if (sfOut_ >= 0x80) leaveTo(sfState_ == 6 ? sfDone_ : sfBack_);
+        break;
     }
 }
 

@@ -27,22 +27,36 @@ uint32_t lowered(uint32_t colour, float fade) {
 
 bool Hud::loadCourse(Disc& disc, int course) {
     Page art;
+    if (!readCourse(disc, course, art)) return false;
+    useCourse(course, art);
+    return true;
+}
+
+bool Hud::readCourse(Disc& disc, int course, Page& art) {
     course_ = -1;
-    if (!art_.loadCourse(disc, course, art)) return false;
+    return art_.loadCourse(disc, course, art);
+}
+
+void Hud::useCourse(int course, const Page& art) {
     r_.setHudPage(Renderer::kArt, art);
     const HudArt::Spot& w = HudArt::spots[HudArt::kWhite];
     r_.setHudWhite(float(w.u + 2) / HudArt::kW, float(w.v + 2) / HudArt::kH);
     course_ = course;
-    return true;
 }
 
 bool Hud::loadMeter(Disc& disc, int type) {
     Page meter, bar;
-    if (!art_.loadMeter(disc, type, meter, bar)) return false;
+    if (!readMeter(disc, type, meter, bar)) return false;
+    useMeter(type, meter, bar);
+    return true;
+}
+
+bool Hud::readMeter(Disc& disc, int type, Page& meter, Page& bar) { return art_.loadMeter(disc, type, meter, bar); }
+
+void Hud::useMeter(int type, const Page& meter, const Page& bar) {
     r_.setHudPage(Renderer::kMeter, meter);
     r_.setHudPage(Renderer::kBar, bar);
     type_ = type;
-    return true;
 }
 
 // ---- Drawing on the original's 640 by 448 screen, which filled a 4:3 one ----

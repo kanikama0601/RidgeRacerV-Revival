@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -9,15 +10,21 @@
 #include "data/course.h"
 #include "data/courseintro.h"
 #include "data/disc.h"
+#include "data/opening.h"
 #include "data/road.h"
 #include "data/showroom.h"
 #include "game/carsound.h"
 #include "game/effects.h"
 #include "game/hud.h"
+#include "game/loader.h"
 #include "game/menus.h"
+#include "game/namcologo.h"
+#include "game/opening.h"
 #include "game/replay.h"
 #include "game/rival.h"
 #include "game/save.h"
+#include "game/sequence.h"
+#include "game/title.h"
 #include "game/vehicle.h"
 #include "render/renderer.h"
 
@@ -38,7 +45,13 @@ public:
 
     bool select(int course, int car, int variant = 0, int time = -1);  // loads and puts the car on the grid
     // Straight to choosing the course and car of a time attack, past the menus before.
-    void skipMenus() { screen_ = kSetup; mode_ = kTimeAttack; }
+    void skipMenus();
+    void skipBoot();
+    void startNamcoLogo();
+    void startOpening();
+    void startTitle();
+    void startIntro();
+    void startEnding();
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
     void update(const Input& in, float seconds);
     void draw();
@@ -62,7 +75,9 @@ private:
     // While in the menus: which. kModes is the original's SELECT GAME MODE (its factory
     // menu), kRaceModes its SELECT RACE MODE, kPickCourse Time Attack's SELECT COURSE; kSetup is
     // the car (and the course, when it was not chosen before).
-    enum Screen { kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect };
+    enum Screen { kNamcoLogo, kOpening, kTitle,
+                  kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
+                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
@@ -85,7 +100,8 @@ private:
     void toDuel();           // SELECT DUEL, from its start
     void duelFrame();        // what it does each frame
     void carClassFrame();    // what it does each frame
-    void toCarSelect();      // SELECT YOUR CAR, from its start
+    void toCarSelect();      // SELECT YOUR CAR: what it shows is read first, behind NOW LOADING
+    void startCarSelect();   // then it comes in, from its start
     void carSelectFrame();   // what it does each frame
     void toCourseIntro();
     void courseIntroFrame();
@@ -93,11 +109,60 @@ private:
     int introDefaultBgm() const;
     int introDefaultSpline() const;
     int introLogoIndex() const;
-    void invalidateCarSlots();
-    int showroomCarSlot(int item);
+    void raceCourse(int& course, int& time) const;  // the course and time the car is chosen for
+    void readShowroomCar(int item);  // its car in the paint chosen, by the loader
+    // ---- Loading behind NOW LOADING (the original's, F_27ac28) ----
+    // What select() reads, in two parts: from the disc (on the loading thread) and then put to
+    // use (on the main thread, which alone gives the GPU what was read).
+    struct CourseRead {
+        int course = -1, time = -1;
+        std::vector<uint8_t> line;
+        Road road;
+        Ambience ambience;
+        ReplayCameras cameras;
+        Course data;
+        Page smoke, art;
+        bool artRead = false;
+    };
+    struct CarRead {
+        int car = -1, model = -1, variant = 0, paint = -1;
+        bool body = false, data = false;  // read: the car's body, its numbers, sound and meter
+        Car c;
+        std::vector<uint8_t> spec;
+        Page meter, bar;
+        bool meterRead = false;
+    };
+    struct RivalsRead {
+        std::vector<Rival::Entry> entries;
+        std::vector<int> grid, car;
+        // Each different car once: how it looks, then the car, read one at a time (a car
+        // decoded takes some 7 MB until the GPU has it, too much for thirteen at once).
+        std::vector<Rival::Entry> looks;
+        std::vector<Car> cars;
+        uint32_t seed = 0;
+    };
+    struct IntroRead {
+        CourseIntroData data;
+        Page logo;
+        bool ok = false, hasLogo = false;
+    };
+    bool readCourse(CourseRead& c, int course, int time);
+    void useCourse(CourseRead& c, bool pagesLater = false);  // later: by Renderer::addCoursePages
+    bool readCar(CarRead& k, int car, int variant);
+    bool useCar(CarRead& k);
+    bool readRivals(RivalsRead& r);  // the table; then each of r.looks by readRivalCar
+    bool readRivalCar(RivalsRead& r, size_t k);
+    void useRivalCar(RivalsRead& r, size_t k);  // to the GPU, and what it holds let go
+    void useRivals(RivalsRead& r);
+    void loadCourseStep(int course, int time);  // adds the steps, when the course is another
+    // The race after SELECT YOUR CAR, or a Grand Prix's next: its course, the player's car,
+    // the rivals (with `rivals`) and the course's introduction; then `then`.
+    void loadRaceThen(int course, int car, int time, bool rivals, std::function<void()> then);
+    void toLoading(std::function<void()> then);
+    void loadingFrame();
+    static void strip(Car& c);  // what the GPU holds need not be kept twice
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
-    void loadSave();
     std::string songName() const;
     int laps() const { return mode_ == kFreeRun || mode_ == kTrial ? 99 : mode_ == kGrandPrix ? gpLaps_ : kRaceLaps; }
     // Races with rivals: the original's modes 0 (Grand Prix) and 4 (99 Trial) show the gaps
@@ -108,7 +173,8 @@ private:
     void resetRace();
     void startReplay();
     void startDrive();
-    void toMenu();
+    // music: switch to the menu tune. Loading a race keeps what plays (the car select's tune runs on into the course intro).
+    void toMenu(bool music = true);
     void playSong();
     enum Beep { kMove = 0, kBack = 1, kChoose = 2, kNotice = 6, kExtend = 7, kWhoosh = 8, kRound = 9, kPage = 10, kOpen = 11 };  // of the menus' bank
     void beep(Beep b, int volume = 65535, int pan = 64) { audio_.voices.play(beeps_, b, Mixer::kPlain, volume, pan, true); }
@@ -122,7 +188,29 @@ private:
     void raceHud();
     void clockSectors();
     int sectorEnd(int k) const;  // from the start line, cm: k = 0, 1
-    bool keep();          // the records and choices, to the save file
+    void keep();          // the records and choices, into what a save writes (nothing is saved unasked)
+    // The three save files, FILE 1 the one this game wrote before there were three.
+    static constexpr int kSaveSlots = 3;
+    SaveFile saveSlot(int k) const;
+    void useSave(const SaveData& s);  // as loaded: the options, the difficulty, the records
+    void discRecords();               // the records back to the disc's
+    void toDifficulty(int at = 1);
+    void difficultyFrame();
+    void toIntro();
+    void toEnding();
+    void sequenceFrame();
+    void leaveSequence();
+    void toEntry(int state);
+    void entryFrame();
+    int nameKeys(const Input& in);
+    void toWelcome();
+    void welcomeFrame();
+    void toSaveAsk();
+    void saveAskFrame();
+    void toSaveFiles(bool load, Screen back, Screen done);
+    void saveFilesFrame();
+    void readSlots();
+    void leaveTo(Screen s);
     bool restore();       // the saved course and car
     void applySave();     // over the disc's records
     int carGrade() const { return carId_ < 18 ? carId_ % 3 : 2; }
@@ -136,7 +224,6 @@ private:
     bool startGp();                   // its first race
     bool loadRace(bool drive = true);  // the course and rivals of race gpRace_
     bool loadRivals();
-    bool startRivalRace(int course, int car, int time);  // a Duel, 99 Trial or Pac-Man race
     void newSeeds();
     void stepRivals(Vehicle::Phase phase);
     void rank();
@@ -160,6 +247,9 @@ private:
     int gpLapTable_[kGps] = {};
     bool gpRead_ = false;
     int gp_ = 0, gpAt_ = 0, gpLaps_ = 3;
+    // The career's difficulty (the original's 0x1e2b9bd): 0 EASY, 1 NORMAL, 2 HARD, chosen at
+    // NEW ENTRY and kept in its save. It names the GPs and picks their logos and messages.
+    int difficulty_ = 0;
     int place_ = 0, finishPlace_ = 0, gridFrame_ = 0;
     enum GpResult { kGpRacing, kGpNext, kGpOut, kGpWon } gpResult_ = kGpRacing;
     std::vector<Rival> rivals_;
@@ -176,6 +266,14 @@ private:
     Renderer& r_;
     Hud display_;
     Menus menus_;
+    std::shared_ptr<OpeningData> openingData_;
+    std::unique_ptr<NamcoLogo> namcoLogo_;
+    std::unique_ptr<OpeningSequence> opening_;
+    std::unique_ptr<TitleScreen> title_;
+    std::unique_ptr<IntroSequence> intro_;
+    std::unique_ptr<EndingSequence> ending_;
+    // forMenus: the boot is over for good, and the opening's data (some 45 MB) is let go.
+    void leaveBoot(bool forMenus = false);
     Screen screen_ = kTop, after_ = kTop;
     Mode mode_ = kTimeAttack;
     int screenFrame_ = 0, topChoice_ = 0, optionChoice_ = 0;
@@ -243,21 +341,24 @@ private:
     bool pickChosen_ = false;   // the car is then chosen for the course chosen there
     // SELECT YOUR CAR: showroom cars, engine slots, camera and state machine.
     struct ShowroomItem { int carId[2] = {}; int engines = 1; };
-    struct ShowroomSlot { int model = -1, variant = -1, paint = -1, stamp = 0; float wheelY = 0, midZ = 0; };
+    // Each car of the screen, read before it comes in and again when the paint changes; in the
+    // renderer from kShowroomSlot (after the rivals'), its engines from 0, two to a car.
+    struct ShowroomCar { Car car; int model = -1, variant = -1, paint = -1; float wheelY = 0, midZ = 0; };
     enum CsFade { kCsIntro, kCsLive, kCsFadeConfirm, kCsConfirmIn, kCsConfirmLive, kCsFadeTrans, kCsTransIn, kCsFadeRace, kCsFadeBack };
-    static constexpr int kShowroomSlots = 5;  // slots 1..5 in Renderer
+    static constexpr int kShowroomSlot = 16;
     ShowroomArt showroom_;
     bool showroomLoaded_ = false;
     std::vector<ShowroomItem> carItems_;
-    ShowroomSlot carSlots_[kShowroomSlots];
+    std::vector<ShowroomCar> showroomCars_;
     int csPhase_ = 0, csCount_ = 0, csConfirmCount_ = 0, csAt_ = 0, csEngAt_ = 0, csTransAnim_ = 0;
     CsFade csFadeState_ = kCsIntro;
-    int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, csClock_ = 0, pendingCourse_ = 0, pendingTime_ = 0;
+    int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, pendingCourse_ = 0, pendingTime_ = 0;
     float csCamZ_ = -1800, csCamPitch_ = -kPi * 0.5f, csCamDistOff_ = -73.6f;
     Input csKeys_;
     CourseIntroData courseIntro_;
     int ciFrame_ = 0, ciSpline_ = 0, ciBgm_ = 2, ciBgmWas_ = 2, ciBgmCount_ = 12, ciBgmBar_ = 0, ciFade_ = 0;
     bool ciStarting_ = false, ciHasLogo_ = false, ciReverse_ = false;
+    bool introRead_ = false;  // the course introduction and its logo, read behind NOW LOADING
     Input ciKeys_;
     int preRaceFrame_ = 0, preRaceWhite_ = 0, preRaceAudioTimer_ = 0;
     bool preRaceSkipping_ = false, cameFromPreRace_ = false;
@@ -265,7 +366,36 @@ private:
     bool saveFailed_ = false;  // after a race: said when back in the menus
     int records_[3][7] = {}, fastest_[3][7][3] = {};  // since the game was started
     bool recordsRead_ = false;
-    SaveFile saveFile_;
+    std::string savePath_;  // FILE 1's; empty: nothing is kept between plays
+    bool teamReady_ = false;  // a team entered or loaded: CONTINUE can be taken
+    int lastSlot_ = 0;
+    // NEW ENTRY's SELECT DIFFICULTY, as F_285390 keeps it (0x1e2f040): 0 coming in, 1 choosing,
+    // 2 taken, 3 left; frames on it (+1c); since the choice moved (+20); the choice and the
+    // one before (0 HARD, 1 NORMAL, 2 EASY); the black; the information's message (+3c).
+    int dfState_ = 0, dfCount_ = 0, dfAnim_ = 18, dfAt_ = 1, dfWas_ = 1, dfIn_ = 0x80, dfOut_ = 0, dfFade_ = 0, dfInfo_ = 5;
+    // NEW ENTRY's screen 19 (F_285548): the view with its step, the names' letters typed so far
+    // (0x1e2f060), the black coming in or going out, and the names as they were before.
+    Menus::Entry en_;
+    int enLen_ = 0, enIn_ = 0, enOut_ = 0, enFade_ = 0, enNext_ = 0;
+    std::string driver_;  // the driver's name, as the team's is name_
+    int teamPaint_ = 0;   // TYPE A to D (0x1e2ba2a)
+    bool teamEntered_ = false;  // name_ was entered, not the original's own
+    std::string enTeamWas_, enDriverWas_;
+    // The WELCOME after NEW ENTRY (screen 20, state 10; F_24dd80): frames on it, the black.
+    int wcFrame_ = 0, wcOut_ = 0;
+    bool wcLeaving_ = false;
+    // SAVE DATA?: 0 coming in, 1 choosing, 2 OK, 3 NO.
+    int saState_ = 0, saIn_ = 0x80, saOut_ = 0, saFade_ = 0;
+    bool saYes_ = true;
+    // SELECT SAVE / LOAD FILE: 0 coming in, 1 choosing, 2 asked to save over it, 3 saving or
+    // loading, 4 done, 5 going back, 6 going on.
+    // 7 asked to make room on the card for this game, 8 making it.
+    int sfPrompt_ = 0;
+    int sfState_ = 0, sfAt_ = 0, sfCount_ = 18, sfIn_ = 0x80, sfOut_ = 0, sfFade_ = 0, sfTimer_ = 0, sfInfo_ = 0, sfAsk_ = -1;
+    bool sfLoad_ = false, sfOk_ = false;
+    Screen sfBack_ = kTop, sfDone_ = kTop;
+    Menus::SaveFiles::File slots_[kSaveSlots];
+    Input nkKeys_;  // pressed since the last frame, for the three screens above
     SaveData saved_;
     bool savedRead_ = false;
     int lapMs_[3] = {-1, -1, -1}, sectorMs_[3] = {}, sectorAt_ = 0, sectorFrom_ = 0;
@@ -305,6 +435,11 @@ private:
     float finished_ = 0, result_ = 0;   // seconds since the finish; the race's time
     std::vector<uint16_t> blocks_;
     std::vector<uint8_t> mark_;
+    // NOW LOADING: its frames (the original's 0x1e2f054), for the turning mark; what follows.
+    // Last, so that a step still reading is waited for before anything it uses goes.
+    int loadCount_ = 0;
+    std::function<void()> loaded_;
+    Loader loader_;
 };
 
 }  // namespace rrv

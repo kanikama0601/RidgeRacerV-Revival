@@ -194,6 +194,38 @@ uniform sampler2D uTex; uniform float uAlpha;
 varying vec2 vUv;
 void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, uAlpha); })";
 
+const char* kDynVs = GLSL R"(
+attribute vec3 aPos; attribute vec2 aUv; attribute vec4 aCol;
+uniform vec4 uMvp[4];
+varying vec2 vUv; varying vec4 vCol;
+void main() {
+    gl_Position = uMvp[0] * aPos.x + uMvp[1] * aPos.y + uMvp[2] * aPos.z + uMvp[3];
+    vUv = aUv;
+    vCol = vec4(aCol.rgb * 1.992, min(aCol.a * 1.992, 1.0));
+})";
+const char* kDynFs = GLSL R"(
+uniform sampler2D uTex; uniform float uAlphaRef; varying vec2 vUv; varying vec4 vCol;
+void main() {
+    vec4 t = texture2D(uTex, vUv);
+    float a = t.a * vCol.a;
+    if (uAlphaRef >= 0.0) {
+        if (a < uAlphaRef) discard;   // opaque pass with alpha-tested cutout (character skin/clothes/hair)
+        gl_FragColor = vec4(t.rgb * vCol.rgb, 1.0);
+    } else {
+        gl_FragColor = vec4(t.rgb * vCol.rgb, a);
+    }
+})";
+const char* kFbVs = GLSL R"(
+attribute vec3 aPos; uniform vec2 uOffset;
+varying vec2 vUv;
+void main() {
+    gl_Position = vec4(aPos.xy, 0.0, 1.0);
+    vUv = aPos.xy * 0.5 + 0.5 + uOffset;
+})";
+const char* kFbFs = GLSL R"(
+uniform sampler2D uTex; uniform vec4 uTint; varying vec2 vUv;
+void main() { gl_FragColor = texture2D(uTex, vUv) * uTint; })";
+
 constexpr float kNear = 0.3f, kFar = 2600.f;
 
 }  // namespace
@@ -219,10 +251,10 @@ unsigned Renderer::compile(const char* vs, const char* fs) {
     glBindAttribLocation(p, aPos, "aPos");
     if (vs == kIntroMeshVs || vs == kIntroBlitVs) {
         glBindAttribLocation(p, 1, "aCol");
-    } else if (vs != kShadowVs) {
+    } else if (vs != kShadowVs && vs != kFbVs) {
         glBindAttribLocation(p, aUv, "aUv");
         glBindAttribLocation(p, aCol, "aCol");
-        if (vs != kPointVs && vs != kShowroomVs)
+        if (vs != kPointVs && vs != kShowroomVs && vs != kDynVs)
             glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
         if (vs == kMirrorVs) {
             glBindAttribLocation(p, aMirror, "aMirror");
@@ -298,6 +330,17 @@ bool Renderer::init(int width, int height) {
     if (!glow_ || !puff_) return false;
     glUseProgram(puff_);
     glUniform1i(glGetUniformLocation(puff_, "uTex"), 0);
+    dynProg_ = compile(kDynVs, kDynFs);
+    fbProg_ = compile(kFbVs, kFbFs);
+    if (!dynProg_ || !fbProg_) return false;
+    uDynMvp_ = glGetUniformLocation(dynProg_, "uMvp");
+    uDynAlphaRef_ = glGetUniformLocation(dynProg_, "uAlphaRef");
+    glUseProgram(dynProg_);
+    glUniform1i(glGetUniformLocation(dynProg_, "uTex"), 0);
+    uFbOffset_ = glGetUniformLocation(fbProg_, "uOffset");
+    uFbTint_ = glGetUniformLocation(fbProg_, "uTint");
+    glUseProgram(fbProg_);
+    glUniform1i(glGetUniformLocation(fbProg_, "uTex"), 0);
     whiteTex_ = makeTexture({1, 1, false, {0xffffffffu}}, false);
     blankTex_ = makeTexture({1, 1, false, {0u}}, false);
     glActiveTexture(GL_TEXTURE0);
@@ -323,13 +366,18 @@ unsigned Renderer::makeTexture(const Page& p, bool levels) {
     return t;
 }
 
-void Renderer::setCourse(const Course& c) {
-    if (courseVbo_) glDeleteBuffers(1, &courseVbo_);
-    if (skyVbo_) glDeleteBuffers(1, &skyVbo_);
-    if (mirrorVbo_) glDeleteBuffers(1, &mirrorVbo_);
-    if (mirrorTex_) glDeleteTextures(1, &mirrorTex_);
+void Renderer::clearCourse() {
+    if (courseVbo_) { glDeleteBuffers(1, &courseVbo_); courseVbo_ = 0; }
+    if (skyVbo_) { glDeleteBuffers(1, &skyVbo_); skyVbo_ = 0; }
+    if (mirrorVbo_) { glDeleteBuffers(1, &mirrorVbo_); mirrorVbo_ = 0; }
+    if (mirrorTex_) { glDeleteTextures(1, &mirrorTex_); mirrorTex_ = 0; }
     if (!pageTex_.empty()) glDeleteTextures(GLsizei(pageTex_.size()), pageTex_.data());
     pageTex_.clear();
+    course_ = nullptr;
+}
+
+void Renderer::setCourse(const Course& c, bool pages) {
+    clearCourse();
     course_ = &c;
     glGenBuffers(1, &courseVbo_);
     glBindBuffer(GL_ARRAY_BUFFER, courseVbo_);
@@ -342,7 +390,14 @@ void Renderer::setCourse(const Course& c) {
     glGenBuffers(1, &skyVbo_);
     glBindBuffer(GL_ARRAY_BUFFER, skyVbo_);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.sky.size() * sizeof(Vertex)), c.sky.data(), GL_STATIC_DRAW);
-    for (const Page& p : c.textures.pages) pageTex_.push_back(makeTexture(p));
+    if (pages) addCoursePages(int(c.textures.pages.size()));
+}
+
+bool Renderer::addCoursePages(int n) {
+    if (!course_) return true;
+    const std::vector<Page>& pages = course_->textures.pages;
+    for (; n > 0 && pageTex_.size() < pages.size(); --n) pageTex_.push_back(makeTexture(pages[pageTex_.size()]));
+    return pageTex_.size() >= pages.size();
 }
 
 void Renderer::setAmbience(const Ambience& a) {
@@ -387,6 +442,14 @@ void Renderer::freeCar(CarGpu& g) {
 void Renderer::clearCars(int from) {
     for (size_t i = size_t(std::max(from, 0)); i < cars_.size(); ++i) freeCar(cars_[i]);
     if (size_t(std::max(from, 0)) < cars_.size()) cars_.resize(size_t(std::max(from, 0)));
+}
+
+void Renderer::moveCar(int from, int to) {
+    if (from < 0 || to < 0 || from == to || size_t(from) >= cars_.size()) return;
+    if (size_t(to) >= cars_.size()) cars_.resize(size_t(to) + 1);
+    freeCar(cars_[size_t(to)]);
+    cars_[size_t(to)] = cars_[size_t(from)];
+    cars_[size_t(from)] = {};
 }
 
 void Renderer::setCar(const Car& c, int slot) {
@@ -449,20 +512,36 @@ void Renderer::useWorld(Look look, const Mat4& world, Vec3 right, bool fog) {
 }
 
 void Renderer::begin(const Camera& cam, int frame, bool black) {
+    const Mat4 view = lookAt(cam.eye, cam.at, cam.up);
+    const Mat4 proj = perspective(cam.fovY, float(w_) / float(h_), kNear, kFar);
+    beginView(view, proj, cam.eye, frame, black, haze_, -1, -1);
+}
+
+void Renderer::beginView(const Mat4& view, const Mat4& proj, Vec3 eye, int frame, bool black,
+                         Vec3 hazeColor, float fogNear, float fogFar) {
     stats = {};
     frame_ = frame;
-    view_ = lookAt(cam.eye, cam.at, cam.up);
-    const float aspect = float(w_) / float(h_);
-    proj_ = perspective(cam.fovY, aspect, kNear, kFar);
+    view_ = view;
+    proj_ = proj;
     vp_ = proj_ * view_;
     zoom_ = proj_.m[5] * 112 / 0.46f;
-    eye_ = cam.eye;
+    eye_ = eye;
     right_ = {view_.m[0], 0, view_.m[8]};
     right_ = norm(right_);
+    if (fogNear >= 0 && fogFar > fogNear) {
+        haze_ = hazeColor;
+        const float k = fogNear * 16 / 530 / (fogFar - fogNear);
+        hazeScale_ = k;
+        hazeStart_ = k * fogFar - 1;
+    } else if (fogNear == 0 && fogFar == 0) {
+        haze_ = hazeColor;
+        hazeScale_ = hazeStart_ = 0;
+    }
 
     // Side planes of the frustum through the eye, pointing inwards.
     const Vec3 f{-view_.m[2], -view_.m[6], -view_.m[10]}, r{view_.m[0], view_.m[4], view_.m[8]}, u{view_.m[1], view_.m[5], view_.m[9]};
-    const float ty = std::tan(cam.fovY / 2), tx = ty * aspect;
+    const float ty = proj_.m[5] > 0 ? 1.f / proj_.m[5] : 1.f;
+    const float tx = proj_.m[0] > 0 ? 1.f / proj_.m[0] : 1.f;
     planes_[0] = norm(f * tx + r);
     planes_[1] = norm(f * tx - r);
     planes_[2] = norm(f * ty + u);
@@ -639,8 +718,9 @@ void Renderer::setShowroom(const ShowroomArt& s) {
 }
 
 void Renderer::setEngine(const Car::Part& part, const Page& tex, int slot) {
-    if (slot < 0 || slot >= 2) return;
-    EngineGpu& e = engines_[slot];
+    if (slot < 0) return;
+    if (size_t(slot) >= engines_.size()) engines_.resize(size_t(slot) + 1);
+    EngineGpu& e = engines_[size_t(slot)];
     if (e.part.vbo) { glDeleteBuffers(1, &e.part.vbo); glDeleteBuffers(1, &e.part.ibo); e.part = {}; }
     if (e.tex) { glDeleteTextures(1, &e.tex); e.tex = 0; }
     upload(e.part, part);
@@ -652,6 +732,7 @@ void Renderer::clearEngines() {
         if (e.part.vbo) { glDeleteBuffers(1, &e.part.vbo); glDeleteBuffers(1, &e.part.ibo); e.part = {}; }
         if (e.tex) { glDeleteTextures(1, &e.tex); e.tex = 0; }
     }
+    engines_.clear();
 }
 
 void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrength) {
@@ -677,8 +758,8 @@ void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrengt
 }
 
 void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot) {
-    if (slot < 0 || slot >= 2 || !engines_[slot].tex || !engines_[slot].part.count) return;
-    const EngineGpu& e = engines_[slot];
+    if (slot < 0 || size_t(slot) >= engines_.size() || !engines_[size_t(slot)].tex || !engines_[size_t(slot)].part.count) return;
+    const EngineGpu& e = engines_[size_t(slot)];
     bindShowroom(light, 1, mirrorStrength);
     glUniform3f(car_.tint, 1, 1, 1);
     glUniform1f(car_.mirrorByAlpha, 0);
@@ -1099,6 +1180,35 @@ void Renderer::drawShadow(const CarPose& pose, const CarGpu& g) {
     stats.triangles += g.shadowCount / 3 * 2;
 }
 
+// Project the animated silhouette onto the floor. Stencil starts at zero
+// in beginView. Each covered pixel receives the shadow only once.
+void Renderer::drawProjectedShadow(const std::vector<Vec3>& triangles, float groundY, Vec3 light) {
+    if (triangles.empty()) return;
+    const Vec3 slope = Vec3{-light.x, 0, -light.z} * (1.f / std::max(light.y, 0.5f));
+    const Mat4 m = vp_ * basis({1, 0, 0}, slope, {0, 0, 1},
+                               {-groundY * slope.x, groundY + 0.005f, -groundY * slope.z});
+    glUseProgram(shadow_);
+    glUniform4fv(uShadowMvp_, 4, m.m);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDisableVertexAttribArray(aUv);
+    glDisableVertexAttribArray(aCol);
+    glDisableVertexAttribArray(aNormal);
+    glEnableVertexAttribArray(aPos);
+    glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, sizeof(Vec3), triangles.data());
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_STENCIL_TEST);
+    glStencilFunc(GL_EQUAL, 0, 0xff);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+    glDrawArrays(GL_TRIANGLES, 0, GLsizei(triangles.size()));
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    ++stats.draws;
+    stats.triangles += int(triangles.size() / 3);
+}
+
 void Renderer::setSmoke(const Page& p) {
     if (smokeTex_) glDeleteTextures(1, &smokeTex_);
     smokeTex_ = makeTexture(p, false);
@@ -1152,6 +1262,7 @@ void Renderer::spark(const Vec3 p[3], int b) {
     const float f = float(b);
     for (float s : {1.f, -1.f}) line(c[2], s, c[0], s * 0.5f, {98, f / 4, 0}, float(b >> (dim + 1)) / 128, {16, 0, 0});
     line(c[2], 0, c[1], 0, {128, 128, 98}, float(b >> dim) / 128, {128, f, 0});
+    glares_ = glows_.size();  // sparks need depth testing even in views without drawGlares()
 }
 
 // A flare is hidden by what lies before a point somewhat nearer than its place.
@@ -1284,23 +1395,34 @@ void Renderer::updateHudPage(HudPage page, const Page& p) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, p.w, p.h, GL_RGBA, GL_UNSIGNED_BYTE, p.px.data());
 }
 
+void Renderer::clearHudPage(HudPage page) {
+    if (!hudTex_[page]) return;
+    glDeleteTextures(1, &hudTex_[page]);
+    hudTex_[page] = 0;
+}
+
 void Renderer::beginHud() {
     hudVerts_.clear();
     hudRuns_.clear();
 }
 
 void Renderer::hudTriangles(HudPage page, const HudCorner* c, int count) {
-    if (hudRuns_.empty() || hudRuns_.back().page != page) hudRuns_.push_back({page, int(hudVerts_.size())});
+    hudTriangles(page, page == kBar ? kBlendAdd : kBlendAlpha, c, count);
+}
+
+void Renderer::hudTriangles(HudPage page, HudBlend blend, const HudCorner* c, int count) {
+    if (hudRuns_.empty() || hudRuns_.back().page != page || hudRuns_.back().blend != blend)
+        hudRuns_.push_back({page, blend, int(hudVerts_.size())});
     for (int i = 0; i < count; ++i, ++c)
         hudVerts_.push_back({c->x, c->y, c->u, c->v, {c->in[0], c->in[1], c->in[2], c->in[3]}, {uint8_t(c->colour >> 24), uint8_t(c->colour >> 16), uint8_t(c->colour >> 8), uint8_t(c->colour)}});
 }
 
-void Renderer::hudFan(const Vec3* at, const uint32_t* colours, int count) {
+void Renderer::hudFan(const Vec3* at, const uint32_t* colours, int count, HudBlend blend) {
     for (int i = 2; i < count; ++i) {
         HudCorner c[3];
         int k = 0;
         for (int j : {0, i - 1, i}) c[k++] = {at[j].x, at[j].y, whiteU_, whiteV_, colours[j], {whiteU_, whiteV_, whiteU_, whiteV_}};
-        hudTriangles(kArt, c, 3);
+        hudTriangles(kArt, blend, c, 3);
     }
 }
 
@@ -1346,12 +1468,149 @@ void Renderer::endHud() {
         glUseProgram(r.page == kBar ? bar_ : hud_);
         glUniform2f(r.page == kBar ? uBarScreen_ : uScreen_, 2.f / float(w_), 2.f / float(h_));
         if (r.page == kBar) glUniform1f(uMost_, barMost_);
-        glBlendFunc(GL_ONE, r.page == kBar ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFunc(r.blend == kBlendAdd ? GL_ONE : r.blend == kBlendMul ? GL_DST_COLOR : GL_ONE,
+                    r.blend == kBlendAdd ? GL_ONE : r.blend == kBlendMul ? GL_SRC_ALPHA : GL_ONE_MINUS_SRC_ALPHA);
         glBindTexture(GL_TEXTURE_2D, hudTex_[r.page]);
         glDrawArrays(GL_TRIANGLES, r.from, to - r.from);
         ++stats.draws;
     }
     glDisable(GL_BLEND);
+}
+
+void Renderer::setDynamicTextures(const std::vector<Page>& pages) {
+    if (!dynTex_.empty()) glDeleteTextures(GLsizei(dynTex_.size()), dynTex_.data());
+    dynTex_.clear();
+    for (const Page& p : pages) dynTex_.push_back(makeTexture(p, false));
+}
+
+void Renderer::clearDynamicTextures() {
+    if (!dynTex_.empty()) glDeleteTextures(GLsizei(dynTex_.size()), dynTex_.data());
+    dynTex_.clear();
+    if (dynVbo_) { glDeleteBuffers(1, &dynVbo_); dynVbo_ = 0; }
+}
+
+void Renderer::drawDynamicMesh(int texIndex, const DynVertex* verts, int count, HudBlend blend,
+                               bool depthTest, bool depthWrite, bool cullBack, float alphaRef) {
+    if (!verts || count <= 0 || !dynProg_) return;
+    if (!dynVbo_) glGenBuffers(1, &dynVbo_);
+    glUseProgram(dynProg_);
+    glUniform4fv(uDynMvp_, 4, vp_.m);
+    glUniform1f(uDynAlphaRef_, alphaRef);
+    glBindBuffer(GL_ARRAY_BUFFER, dynVbo_);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(size_t(count) * sizeof(DynVertex)), verts, GL_STREAM_DRAW);
+    glDisableVertexAttribArray(aSide);
+    glEnableVertexAttribArray(aPos);
+    glEnableVertexAttribArray(aUv);
+    glEnableVertexAttribArray(aCol);
+    glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, sizeof(DynVertex), offset(offsetof(DynVertex, x)));
+    glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(DynVertex), offset(offsetof(DynVertex, u)));
+    glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(DynVertex), offset(offsetof(DynVertex, r)));
+    if (depthTest) glEnable(GL_DEPTH_TEST);
+    else glDisable(GL_DEPTH_TEST);
+    glDepthMask(depthWrite ? GL_TRUE : GL_FALSE);
+    if (cullBack) glEnable(GL_CULL_FACE);
+    else glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    if (blend == kBlendAdd) glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    else if (blend == kBlendMul) glBlendFunc(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA);
+    else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texIndex >= 0 && size_t(texIndex) < dynTex_.size() ? dynTex_[size_t(texIndex)] : whiteTex_);
+    glDrawArrays(GL_TRIANGLES, 0, count);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    ++stats.draws;
+    stats.triangles += count / 3;
+}
+
+void Renderer::ensureFeedbackFbo() {
+    if (fbFbo_[0] && fbW_ == w_ && fbH_ == h_) return;
+    if (fbFbo_[0]) glDeleteFramebuffers(2, fbFbo_);
+    if (fbTex_[0]) glDeleteTextures(2, fbTex_);
+    if (fbDepth_) glDeleteRenderbuffers(1, &fbDepth_);
+    fbW_ = w_;
+    fbH_ = h_;
+    glGenRenderbuffers(1, &fbDepth_);
+    glBindRenderbuffer(GL_RENDERBUFFER, fbDepth_);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, w_, h_);
+    glGenTextures(2, fbTex_);
+    glGenFramebuffers(2, fbFbo_);
+    for (int i = 0; i < 2; ++i) {
+        glBindTexture(GL_TEXTURE_2D, fbTex_[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w_, h_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbFbo_[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fbTex_[i], 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, fbDepth_);
+    }
+    if (!fbVbo_) {
+        const float q[18] = {-1, -1, 0, 1, -1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1, 1, 0};
+        glGenBuffers(1, &fbVbo_);
+        glBindBuffer(GL_ARRAY_BUFFER, fbVbo_);
+        glBufferData(GL_ARRAY_BUFFER, sizeof q, q, GL_STATIC_DRAW);
+    }
+}
+
+void Renderer::feedbackClear() {
+    if (fbFbo_[0]) glDeleteFramebuffers(2, fbFbo_);
+    if (fbTex_[0]) glDeleteTextures(2, fbTex_);
+    if (fbDepth_) glDeleteRenderbuffers(1, &fbDepth_);
+    if (fbVbo_) glDeleteBuffers(1, &fbVbo_);
+    fbFbo_[0] = fbFbo_[1] = fbTex_[0] = fbTex_[1] = fbDepth_ = fbVbo_ = 0;
+    fbW_ = fbH_ = 0;
+    fbBound_ = false;
+}
+
+void Renderer::feedbackBegin(int target, bool clearDepth) {
+    GLint bound = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+    if (!fbBound_) { prevFbo_ = unsigned(bound); fbBound_ = true; }
+    ensureFeedbackFbo();
+    glBindFramebuffer(GL_FRAMEBUFFER, fbFbo_[target & 1]);
+    glViewport(0, 0, w_, h_);
+    glClearColor(0, 0, 0, 0);
+    glDepthMask(GL_TRUE);
+    glClear(GL_COLOR_BUFFER_BIT | (clearDepth ? GL_DEPTH_BUFFER_BIT : 0));
+}
+
+void Renderer::feedbackBlit(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend) {
+    if (!fbTex_[src & 1] || !fbProg_) return;
+    glUseProgram(fbProg_);
+    glUniform2f(uFbOffset_, dxPx / float(w_), -dyPx / float(h_));
+    glUniform4f(uFbTint_, r, g, b, a);
+    glBindBuffer(GL_ARRAY_BUFFER, fbVbo_);
+    glDisableVertexAttribArray(aUv);
+    glDisableVertexAttribArray(aCol);
+    glDisableVertexAttribArray(aSide);
+    glEnableVertexAttribArray(aPos);
+    glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    if (blend == kBlendAdd) glBlendFunc(GL_ONE, GL_ONE);
+    else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, fbTex_[src & 1]);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ++stats.draws;
+    stats.triangles += 2;
+}
+
+void Renderer::feedbackEnd() {
+    if (!fbBound_) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, prevFbo_);
+    glViewport(0, 0, w_, h_);
+    fbBound_ = false;
 }
 
 }  // namespace rrv

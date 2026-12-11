@@ -39,9 +39,25 @@ int main(int argc, char** argv) {
     if (!r.init(W, H)) { std::puts(r.error().c_str()); return 1; }
     Game g(r);
     const char* savePath = std::getenv("RRV_SAVE");  // a save file to read and write, if any
-    if (!g.open(argv[1], savePath ? savePath : "") || !g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
+    const bool bootMode = std::getenv("RRV_BOOT") || std::getenv("RRV_NAMCO") ||
+                          std::getenv("RRV_OPENING") || std::getenv("RRV_TITLE");
+    if (!g.open(argv[1], savePath ? savePath : "")) { std::puts(g.error().c_str()); return 1; }
     g.showStats = true;
-    if (!std::getenv("RRV_MENU")) g.skipMenus();
+    if (std::getenv("RRV_BOOT")) {
+        // Starts directly in kNamcoLogo from g.open().
+    } else if (std::getenv("RRV_NAMCO")) {
+        g.startNamcoLogo();
+    } else if (std::getenv("RRV_OPENING")) {
+        g.startOpening();
+    } else if (std::getenv("RRV_TITLE")) {
+        g.startTitle();
+    } else {
+        if (!g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
+        if (std::getenv("RRV_INTRO")) g.startIntro();
+        else if (std::getenv("RRV_ENDING")) g.startEnding();
+        else if (std::getenv("RRV_MENU")) g.skipBoot();
+        else g.skipMenus();
+    }
     const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
     const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
 
@@ -52,6 +68,17 @@ int main(int argc, char** argv) {
     int16_t sound[1600];
     const int songs = std::getenv("RRV_SONG") ? std::atoi(std::getenv("RRV_SONG")) : 0;  // 15: none
     if (songs) g.setSong(songs);
+    if (const char* skip = std::getenv("RRV_SKIP_FRAMES")) {
+        const int nSkip = std::atoi(skip);
+        for (int sf = 0; sf < nSkip; ++sf) {
+            g.update({}, Game::kStep);
+            if (pcm) {
+                while (g.audio().music.pump()) {}
+                g.audio().mix(sound, 800);
+                std::fwrite(sound, 4, 800, pcm);
+            }
+        }
+    }
 
     std::vector<uint8_t> px(size_t(W) * H * 4);
     int shot = 0, maxTri = 0, maxDraws = 0, scrapes = 0, drifts = 0;
@@ -62,7 +89,7 @@ int main(int argc, char** argv) {
     int shakeFrames = 0;
     for (int f = 0; f < int(seconds * 60); ++f) {
         Input in;
-        in.accept = f == 60 && !std::getenv("RRV_MENU");
+        in.accept = f == 60 && !bootMode && !std::getenv("RRV_MENU");
         in.camera = f > 0 && f <= cam;
         in.drive = autopilot(g);
         if (slide && (f / 60 % 8) == 7) in.drive = {f / 480 % 2 ? 127 : -127, f % 60 < 20 ? 0 : 7, 0, 0};  // throws the car sideways now and then

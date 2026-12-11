@@ -72,6 +72,7 @@ public:
         int dir = 1;        // the way EXTRA's series last turned: 1 down, -1 up
         bool locked[4] = {};  // EXTRA's series that cannot be entered
         int gp = 0;         // the GP: BASIS, EXTRA's four, MAXIMUM's
+        int difficulty = 0; // the career's: 0 EASY, 1 NORMAL, 2 HARD; picks its five names
         int frame = 0;      // of the menus, for the tiles behind
         int fade = 0;       // black over it all but the panel and the team, 0x80 = all
         int info = 0, guide = 0;  // the information's message, the buttons under it
@@ -157,6 +158,67 @@ public:
     static int bgmRowForTrack(const Disc& disc, int trackNo);
     std::string songLabel(int bgm) const;
 
+    // NEW ENTRY's SELECT DIFFICULTY, as the original draws it (F_2836b8 its heading, F_2837c8,
+    // F_284920 the band): HARD, NORMAL, EASY one under another, the chosen sliding in.
+    struct Difficulty {
+        int count = 18;     // frames since the choice moved (0x1e2f060)
+        int at = 1, was = 1;  // 0 HARD, 1 NORMAL, 2 EASY (0x1e2f070, 0x1e2f078)
+        int frame = 0;      // of the menus, for the tiles of the band
+        int fade = 0;       // black over it all but the panel
+        int info = 5;
+    };
+    void difficulty(const Difficulty& d);
+    // NEW ENTRY's next steps, screen 19 of the original (F_285548): TEAM NAME ENTRY and DRIVER
+    // NAME ENTRY (F_284bb0 with F_283ac8, F_283e10), SELECT TEAM PAINT (F_284028), START YOUR
+    // TEAM AS: (F_284588), each on the band.
+    struct Entry {
+        int state = 1;            // 1 team name, 2 driver name, 3 paint, 4 the names and paint to be taken
+        std::string team, driver;
+        int column = 0, row = 0, scroll = 0;  // the letter chosen (0x332ab4, 0x332ab8, 0x332abc)
+        int count = 20;           // frames since the paint moved (0x1e2f05c)
+        int at = 0, was = 0;      // the paint, TYPE A to D, and the one before (0x1e2f06c, 0x1e2f074)
+        int paint = 0;            // taken (0x1e2ba2a)
+        bool yes = true;
+        int frame = 0, fade = 0, info = 9;
+    };
+    void entry(const Entry& e);
+    // The WELCOME after NEW ENTRY (F_24dd80 over F_28fab0): its letters come in a piece at a time
+    // over the first two seconds, then the radio's mark, the lines and the three lines of words.
+    void welcome(int count, int frame, int fade);
+    // NOW LOADING, as F_27ac28 and F_27c1e0 draw it while the disc is read: on black, in font 0
+    // and colour 251 at (428, 317), with a mark that turns a step every four frames.
+    void loading(int count);
+    // SAVE DATA? after NEW ENTRY, on the same band (F_285548, state 5): OK or NO.
+    struct SaveAsk {
+        bool yes = true;
+        int frame = 0, fade = 0, info = 0;
+    };
+    void saveAsk(const SaveAsk& a);
+    // SELECT SAVE FILE and SELECT LOAD FILE (F_2ad418, F_2af120) and their three files (F_2a9510).
+    struct SaveFiles {
+        struct File {
+            bool used = false;
+            std::string team;
+            int difficulty = 0;
+            uint32_t metres = 0;
+            int cars = 0, engines = 0;
+        };
+        bool load = false;
+        int at = 0;         // the file chosen
+        int count = 18;     // frames since the choice moved
+        int fade = 0;
+        bool busy = false;  // saving or loading: the files dimmed
+        int ask = -1;       // YES (0) or NO (1) chosen, large (F_2a9fc8); -1 not asked
+        // The card's words in place of the files (F_2ac8b0, F_2acb40, F_2ad418): each at its
+        // place, x -1 centred, over a line that opens out from the middle in 18 frames.
+        struct Line { std::string text; float x = -1, y = 0; };
+        std::vector<Line> prompt;
+        int promptCount = 0;
+        int info = 0;
+        File files[3];
+    };
+    void saveFiles(const SaveFiles& s);
+
     struct Item { std::string name, value; bool enabled = true; };
     void list(const std::string& label, const std::vector<Item>& items, int chosen, const std::string& note);
     void message(const std::string& label, const std::string& text);
@@ -222,10 +284,12 @@ private:
     void slotSprite(int id, int course, float x, float y, uint32_t colour);
     std::string courseName(int course) const;
     // SELECT GRAND PRIX and SELECT YOUR CAR's parts.
-    void strips(const std::vector<uint8_t>& font, int g, float x, float y, float scale, uint32_t c243);  // F_258d98
+    // F_258d98. `base`: where in the table of colours the letter's own colours begin, the byte
+    // above the low one of F_259800's second argument (0xb3 white; NEW ENTRY's 0xb0 orange).
+    void strips(const std::vector<uint8_t>& font, int g, float x, float y, float scale, uint32_t c243, int base = 0xb3);
     void ring(int g, float x, float y, float scale, uint32_t c243) { newCall(); strips(ringFont_, g, x, y, scale, c243); }
     float vectorWidth(const std::string& s, float scale) const;  // -2 * F_259a98
-    void vectorText(const std::string& s, float x, float y, float scale, uint32_t c243);
+    void vectorText(const std::string& s, float x, float y, float scale, uint32_t c243, int base = 0xb3);
     void carBoxes(const CarSelect& c, float rx);
     void squeezed(int id, float x, float y, int column, int row, int height, uint32_t colour);  // F_24c688
     void say(int font, float x, float y, const std::string& s, int colour, int by);  // F_276548: of the table, `by` less
@@ -234,7 +298,12 @@ private:
     void gpClasses(const GrandPrix& g);
     void gpCard(const GrandPrix& g);
     void gpRounds(const GrandPrix& g);
-    std::string gpName(int k) const;  // of the table of GP names, the career's first five on
+    void newEntryHeading();       // F_2836b8
+    void newEntryBand(int frame); // F_284920
+    void okNo(bool yes);          // OK and NO, the dot before the one chosen (F_285548, F_284588)
+    // Of the table of GP names: the career's five (and MAXIMUM's) for each difficulty, as the
+    // original picks them, 5 * difficulty + GP (F_262508; 0x1e2b9bd, 0x1e2b98a).
+    std::string gpName(int k, int difficulty) const;
 
     Renderer& r_;
     MenuArt art_;
