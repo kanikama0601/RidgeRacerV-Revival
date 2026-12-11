@@ -146,9 +146,7 @@ struct OpeningData {
     Anim carAnims[14];  // 0..13 -> rot parts 80..93, trans parts 94..107
     CamTrack cams[32];  // parts 108..139
 
-    Page fmPage;
-    std::vector<SpriteSpec> fmRidgeCity;  // 10 glyphs
-    std::vector<SpriteSpec> fmFreq;       // 16 glyphs
+    Page fmPage;                          // part 147: "RIDGE CITY FM 76.5MHz" banner, drawn 1:1
     Page flarePages[5];                   // part 140
     FlareEntry flareEntries[13]{};
     Vec3 sunPos{400.28717f, -800.323181f, -646.086426f};

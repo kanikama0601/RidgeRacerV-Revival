@@ -507,13 +507,16 @@ void OpeningSequence::drawScene3d(Renderer& r) const {
             data_->buildAiSubmesh(s, aiSkins_, aiRootPos_, morphA, morphB, morphT, clothFz, cutFrame_,
                                   aiLightDirs_, aiLightInt_, aiAmbient_, aiMeshScratch_);
             if (!aiMeshScratch_.empty()) {
-                // Ai Fukami is drawn opaque with an alpha-tested cutout: the texture alpha is low
-                // over the body (so plain alpha blending would make her see-through) and near zero
-                // in the gaps of the hair sheets, so we discard only the hair gaps and keep the
-                // rest solid.
+                // Ai Fukami is drawn opaque with an alpha-tested cutout. The PS2 draws her with
+                // TEST_1 = 0x547f7 (F_233b38): a transparent pass (ATST=LEQUAL, AREF=127) paired
+                // with an opaque pass, so texels with alpha>=128 are solid, 1..127 are alpha-blended,
+                // and only alpha==0 (the gaps in the hair sheets and the denim/boot cut-outs) is
+                // discarded. We approximate that single-pass by keeping every non-zero texel solid
+                // and discarding only alpha==0 -- a higher reference carves spikes out of the
+                // low-alpha denim shorts and boots and drops them entirely.
                 r.drawDynamicMesh(data_->aiModel.submeshes[size_t(s)].texPage,
                                   aiMeshScratch_.data(), int(aiMeshScratch_.size()),
-                                  Renderer::kBlendAlpha, true, true, false, 0.3f);
+                                  Renderer::kBlendAlpha, true, true, false, 1.f / 255.f);
             }
         }
     }
@@ -527,22 +530,22 @@ void OpeningSequence::drawOverlayFx(Renderer& r) const {
         return;
     }
 
-    // Cut 1: "RIDGE CITY FM 76.5 MHz" overlay (frames 120..480)
+    // Cut 1: "RIDGE CITY FM 76.5 MHz" radio banner (frames 120..480).
+    // The PS2 builds this from a per-glyph sprite table (F_245ac8 / 0x302cd8) that flies the
+    // pieces in with a centre-zoom, but the artwork in part 147 (uploaded to GS 0x1a80 as one
+    // 512x56 PSMT8 page, CLUT 0x1b00) is already the finished "RIDGE CITY FM 76.5MHz" strip.
+    // Drawing that strip 1:1 reproduces the resting frame pixel-for-pixel; the fade+centre-zoom
+    // below mirrors F_245ac8's 0.8->1.0 scale ramp so the entrance reads like the original.
     if (currentCut_ == 1 && cutFrame_ >= 120 && cutFrame_ < 480) {
         const int t = cutFrame_ - 120;
         const int fade = t < 30 ? t * 255 / 30 : t > 330 ? std::max(0, (360 - t) * 255 / 30) : 255;
-        auto drawGroup = [&](const std::vector<OpeningData::SpriteSpec>& gs) {
-            for (const auto& sp : gs) {
-                if (t < sp.delay) continue;
-                const int a = std::min(fade, (t - sp.delay) * 255 / 12);
-                const float x = sp.scrX - sp.cx, y = sp.scrY - sp.cy;
-                drawSpr(r, m, Renderer::kSeq0, Renderer::kBlendAlpha, x, y, sp.w, sp.h,
-                        sp.u, sp.v, sp.w, sp.h, data_->fmPage.w, data_->fmPage.h,
-                        gsCol(255, 255, 255, a));
-            }
-        };
-        drawGroup(data_->fmRidgeCity);
-        drawGroup(data_->fmFreq);
+        const float zoom = 0.8f + 0.2f * clampf(float(t) / 60.f, 0.f, 1.f);  // F_245ac8 f13 ramp
+        const float texU = 0.f, texV = 8.f, texW = 340.f, texH = 34.f;  // text region of the page
+        const float cx = 320.f, cy = 221.f;                              // banner centre (640x448)
+        const float sw = texW * zoom, sh = texH * zoom;
+        drawSpr(r, m, Renderer::kSeq0, Renderer::kBlendAlpha, cx - sw * 0.5f, cy - sh * 0.5f, sw, sh,
+                texU, texV, texW, texH, data_->fmPage.w, data_->fmPage.h,
+                gsCol(255, 255, 255, fade));
     }
 
     // Cut 2: sun lens flare (F_23c0c0)

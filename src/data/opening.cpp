@@ -21,8 +21,6 @@ constexpr uint32_t kVaInterDurations = 0x31dc78u;
 constexpr uint32_t kVaFlareTex0 = 0x31deb0u;
 constexpr uint32_t kVaFlareRatio = 0x31df18u;
 constexpr uint32_t kVaFlareSize = 0x31df50u;
-constexpr uint32_t kVaFmCity = 0x302cd8u;
-constexpr uint32_t kVaFmFreq = 0x302e18u;
 
 constexpr struct { uint32_t va; int count; } kInterTableRange[5] = {
     {0x3020b8u, 17},  // 13 letters + dot + 3 word layers
@@ -537,17 +535,11 @@ bool OpeningData::load(Disc& disc) {
     if (const uint8_t* fmp = partPtr(raw0897, offs0897, 147, fSz)) {
         GsMem gs;
         gs.upload(fmp, fSz);
+        // part 147 is the finished "RIDGE CITY FM 76.5MHz" banner: one 512x56 PSMT8 page at
+        // GS 0x1a80 with its CLUT at 0x1b00 (matches the sprite TEX0 in table 0x302cd8).
         fmPage = decodeRegion(gs, makeTex0(0x1a80, 8, 0x13, 9, 6, 0x1b00), 512, 56, true);
     }
 
-    if (const uint8_t* fc = disc.table(kVaFmCity)) {
-        fmRidgeCity.reserve(10);
-        for (int i = 0; i < 10; ++i) fmRidgeCity.push_back(parseSprite32(fc + size_t(i) * 32));
-    }
-    if (const uint8_t* ff = disc.table(kVaFmFreq)) {
-        fmFreq.reserve(16);
-        for (int i = 0; i < 16; ++i) fmFreq.push_back(parseSprite32(ff + size_t(i) * 32));
-    }
     if (const uint8_t* ft = disc.table(kVaFlareTex0)) {
         const uint8_t* fr = disc.table(kVaFlareRatio);
         const uint8_t* fs = disc.table(kVaFlareSize);
