@@ -20,6 +20,9 @@ public:
     void setPair(int pair);
     void setFade(float f);  // on top of its level
     int file() const { return file_; }
+    // How far the sound thread has got into what plays, in seconds; negative once there is
+    // nothing more to hear (or nothing plays).
+    double heard() const;
 
     // The reading thread: fetches the next piece if there is room. False: nothing to do now.
     bool pump();
@@ -37,7 +40,7 @@ private:
     std::vector<uint8_t> packed_;
     std::vector<int16_t> fresh_;
 
-    std::mutex lock_;       // for all below
+    mutable std::mutex lock_;  // for all below
     uint32_t request_ = 0;
     int wanted_ = -1, pair_ = 0;
     bool loop_ = true, ended_ = false;

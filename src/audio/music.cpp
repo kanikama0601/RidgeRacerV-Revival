@@ -30,6 +30,12 @@ void Music::setPair(int pair) {
     written_ = read_;
 }
 
+double Music::heard() const {
+    std::lock_guard<std::mutex> g(lock_);
+    if (wanted_ < 0 || (ended_ && read_ >= written_)) return -1;
+    return double(read_) / 44100;
+}
+
 void Music::setFade(float f) {
     std::lock_guard<std::mutex> g(lock_);
     fade_ = f;

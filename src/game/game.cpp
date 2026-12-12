@@ -1154,7 +1154,12 @@ void Game::sequenceFrame() {
             openingFrame();
             return;
         }
-        opening_->step(false, r_);
+        // The picture keeps to the music, as on the PS2, where neither falls behind: frames
+        // lost to a slow one are made up here, and a picture ahead of the music waits for it.
+        // Until the music is heard (and if it never is) it goes a frame a step.
+        const double heard = audio_.music.heard();
+        const int steps = heard > 0 ? std::clamp(int(heard * 60) - opening_->frame(), 0, 30) : 1;
+        for (int i = 0; i < steps && !opening_->finished(); ++i) opening_->step(false, r_);
         if (opening_->finished()) startTitle();
     } else if (screen_ == kIntro && intro_) {
         intro_->step(r_);

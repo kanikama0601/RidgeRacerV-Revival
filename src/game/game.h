@@ -68,6 +68,7 @@ public:
     // For the platform's two sound threads: one reads, one plays.
     Audio& audio() { return audio_; }
     bool showStats = false;
+    int screenNowDbg() const { return int(screen_); }  // CONTTEST
     static constexpr float kStep = Vehicle::kDt;
 
 private:

@@ -218,6 +218,18 @@ int main() {
     SceUInt64 last = sceKernelGetProcessTimeWide();
     for (;;) {
         Input in = readInput(held, game.manual());
+        {  // CONTTEST temporary
+            static SceUInt64 t0 = sceKernelGetProcessTimeWide();
+            static int last = -1, step = 0;
+            static float since = 0;
+            const float t = float(sceKernelGetProcessTimeWide() - t0) * 1e-6f;
+            const int sc = game.screenNowDbg();
+            if (sc != last) { logf("CONTTEST screen %d at %.1f", sc, t); last = sc; since = t; }
+            if (step == 0 && sc == 2 && t - since > 3) { in.start = true; ++step; logf("CONTTEST start"); }
+            else if (step == 1 && sc == 3 && t - since > 3) { in.down = true; ++step; since = t; logf("CONTTEST down"); }
+            else if (step == 2 && t - since > 1) { in.accept = true; ++step; since = t; logf("CONTTEST continue"); }
+            else if (step >= 3 && step < 6 && t - since > 4) { in.accept = true; ++step; since = t; logf("CONTTEST accept"); }
+        }
 #ifdef RRV_SELFTEST
         static int frame = 0;
         ++frame;  // twice through the courses, and through the cars, then race
