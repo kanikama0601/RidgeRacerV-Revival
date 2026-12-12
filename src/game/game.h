@@ -68,7 +68,6 @@ public:
     // For the platform's two sound threads: one reads, one plays.
     Audio& audio() { return audio_; }
     bool showStats = false;
-    int screenNowDbg() const { return int(screen_); }  // CONTTEST
     static constexpr float kStep = Vehicle::kDt;
 
 private:
@@ -272,6 +271,7 @@ private:
     // The logo's sound (bank 931): one recording a side, played as F_2b57a8 does.
     std::shared_ptr<const Bank> logoSound_;
     Voice logoVoices_[2];
+    uint64_t logoHeard_ = 0;  // the sound thread's count of frames as the logo began
     // Made ready behind the logo, begun once all of it is on the GPU (black until then).
     std::unique_ptr<OpeningSequence> opening_;
     void prepareOpening();

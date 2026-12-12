@@ -280,6 +280,7 @@ void Mixer::mix(float* out, int frames) {
         }
     }
     mixLevel_ = level;
+    mixed_.fetch_add(uint64_t(frames), std::memory_order_relaxed);
     for (int c = 0; c < 2; ++c) {
         const float depth = mixDepth_[c];
         for (int f = 0; f < frames; ++f) {

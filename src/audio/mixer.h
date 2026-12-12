@@ -37,6 +37,7 @@ public:
     void setSteadyLevel(float l) { steadyLevel_ = l; }  // once, before anything plays
     void setEcho(int core, int depth) { depth_[core] = depth; }  // 0..0x7fff
     void commit();                  // hands a frame's changes over
+    uint64_t mixed() const { return mixed_.load(std::memory_order_relaxed); }  // frames ever mixed
 
     // ---- The sound thread ----
     void mix(float* out, int frames);  // adds to interleaved stereo, 1 is full scale
@@ -77,6 +78,7 @@ private:
     float level_ = 1, steadyLevel_ = 1;
     int depth_[2] = {};
     std::atomic<uint32_t> over_[kVoices];
+    std::atomic<uint64_t> mixed_{0};
 
     std::mutex lock_;
     Slot handed_[kVoices];

@@ -1066,6 +1066,7 @@ void Game::startNamcoLogo() {
         logoVoices_[0] = audio_.voices.play(logoSound_, 0, kLogoPitch, 65535, 127, true);
         logoVoices_[1] = audio_.voices.play(logoSound_, 1, kLogoPitch, 65535, 0, true);
     }
+    logoHeard_ = audio_.voices.mixed();
     // While the logo plays, the opening is read and decoded, then sent to the GPU.
     prepareOpening();
 }
@@ -1147,7 +1148,10 @@ void Game::leaveSequence() {
 void Game::sequenceFrame() {
     if (screen_ == kNamcoLogo && namcoLogo_) {
         openingFrame();
-        namcoLogo_->step();
+        // Like the opening, the logo keeps to what is heard: its sound.
+        const uint64_t heard = audio_.voices.mixed() - logoHeard_;
+        const int steps = heard > 0 ? std::clamp(int(heard * 60 / Mixer::kRate) - namcoLogo_->frame(), 0, 30) : 1;
+        for (int i = 0; i < steps && !namcoLogo_->finished(); ++i) namcoLogo_->step();
         if (namcoLogo_->finished()) startOpening();
     } else if (screen_ == kOpening && opening_) {
         if (!opening_->begun()) {
