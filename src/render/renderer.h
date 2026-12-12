@@ -40,6 +40,13 @@ public:
     // With setCourse(c, false), the course's pictures are sent later, `n` at a time; true once
     // all are there. Until then the course is not drawn.
     bool addCoursePages(int n);
+    // Another course sent to the GPU beside the one drawn, `n` of its pictures a call (its
+    // buffers with the first); true once all are there. `c` must outlive its use here.
+    bool stageCourse(const Course& c, int n);
+    // The staged course becomes the one drawn (any pictures not yet sent go now); the one
+    // drawn before is freed.
+    void useStagedCourse();
+    void clearStagedCourse();
     // Each car seen in a race has its own slot; slot 0 is the player's.
     void setCar(const Car& c, int slot = 0);
     void clearCars(int from);  // frees the slots from `from` on
@@ -157,6 +164,12 @@ private:
     unsigned courseVbo_ = 0, mirrorVbo_ = 0, mirrorTex_ = 0, skyVbo_ = 0;
     std::vector<unsigned> pageTex_;
     const Course* course_ = nullptr;
+    struct StagedCourse {
+        unsigned vbo = 0, mirrorVbo = 0, mirrorTex = 0, skyVbo = 0;
+        std::vector<unsigned> pages;
+        const Course* course = nullptr;
+    } staged_;
+    void courseBuffers(const Course& c, unsigned& vbo, unsigned& mirrorVbo, unsigned& mirrorTex, unsigned& skyVbo);
     enum CarTexture { kBody, kDetail, kWheels, kFrame, kPanes, kCarTextures };
     struct CarGpu {
         CarPart body, inside, glass, hub[4], wheel[4];

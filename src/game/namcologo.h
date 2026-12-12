@@ -19,6 +19,10 @@ public:
     void draw(Renderer& r) const;
 
     bool finished() const { return phase_ >= 3; }
+    // The 3D letters (phase 0) are drawn with the renderer's dynamic textures; after them the
+    // opening may put its own there, and stop() leaves those alone.
+    bool spinning() const { return active_ && phase_ == 0; }
+    void handOverDynamic() { ownsDynamic_ = false; }
     int frame() const { return totalFrame_; }
 
 private:
@@ -46,6 +50,7 @@ private:
     int phaseFrame_ = 0;
     int totalFrame_ = 0;
     bool active_ = false;
+    bool ownsDynamic_ = false;
     mutable bool haveFeedback_ = false;
 
     Letter letters_[5];

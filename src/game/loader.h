@@ -29,6 +29,8 @@ public:
     void cancel();
     // Waits for the step reading and drops the rest.
     void finish();
+    // Reads and uses every step left, here and now. False once a step failed.
+    bool drain();
 
 private:
     static void* run(void* self);

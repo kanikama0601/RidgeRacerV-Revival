@@ -268,7 +268,13 @@ private:
     Menus menus_;
     std::shared_ptr<OpeningData> openingData_;
     std::unique_ptr<NamcoLogo> namcoLogo_;
+    // The logo's sound (bank 931): one recording a side, played as F_2b57a8 does.
+    std::shared_ptr<const Bank> logoSound_;
+    Voice logoVoices_[2];
+    // Made ready behind the logo, begun once all of it is on the GPU (black until then).
     std::unique_ptr<OpeningSequence> opening_;
+    void prepareOpening();
+    void openingFrame();
     std::unique_ptr<TitleScreen> title_;
     std::unique_ptr<IntroSequence> intro_;
     std::unique_ptr<EndingSequence> ending_;

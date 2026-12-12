@@ -1,5 +1,5 @@
 // Run with the Japanese disc image. Record draw calls without a GPU or audio output.
-// c++ -std=c++17 -Isrc tests/opening.cpp src/game/{opening,effects}.cpp src/data/{opening,disc,lzss,gsmem,mesh,car,road,course,ambience}.cpp -o /tmp/opening-test
+// c++ -std=c++17 -Isrc tests/opening.cpp src/game/{opening,effects,loader}.cpp src/data/{opening,disc,lzss,gsmem,mesh,car,road,course,ambience}.cpp -o /tmp/opening-test
 #include "game/opening.h"
 #include "audio/music.h"
 #include <cmath>
@@ -20,6 +20,10 @@ bool Renderer::init(int w, int h) { w_ = w; h_ = h; return true; }
 void Renderer::beginView(const Mat4&, const Mat4&, Vec3, int, bool, Vec3, float, float) {}
 void Renderer::setCourse(const Course&, bool) {}
 void Renderer::clearCourse() {}
+bool Renderer::addCoursePages(int) { return true; }
+bool Renderer::stageCourse(const Course&, int) { return true; }
+void Renderer::useStagedCourse() {}
+void Renderer::clearStagedCourse() {}
 void Renderer::drawCourse(const std::vector<uint16_t>&) {}
 void Renderer::setCar(const Car&, int) {}
 void Renderer::clearCars(int) {}

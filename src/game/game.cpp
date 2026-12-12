@@ -21,6 +21,11 @@ constexpr int kCourseCount = int(sizeof kCourses / sizeof kCourses[0]);
 // (AKABEI, AOSUKE, PINKY, GUZUTA), as the executable's list of cars has them.
 constexpr int kCarCount = 27;
 constexpr int kMenuBank = 985;
+// The Namco logo's sound. F_2b5780 loads bank 931 as the logo begins; F_2b57a8 plays its two
+// recordings through F_29fb80 (sounds 98 and 99, the bank's first and second) at pitch 0x3b44,
+// the 44.1 kHz they were made at, and F_296450 then sends the first to the left only and the
+// second to the right only. F_2b57c8 stops them as the logo ends.
+constexpr int kLogoBank = 931, kLogoPitch = 0x3b44;
 constexpr float kAfterFinish = 5;  // seconds to the replay
 // Time limits: ten minutes less a frame (0x8c9f); with a table, at most 5939 frames. 99 Trial
 // has three times a lap for 99 laps a class (file 245), Grand Prix 2 nine (three laps) a class
@@ -1015,8 +1020,10 @@ void Game::toEnding() {
 
 void Game::leaveBoot(bool forMenus) {
     if (namcoLogo_) { namcoLogo_->stop(r_); namcoLogo_.reset(); }
+    for (Voice& v : logoVoices_) audio_.voices.release(v);
+    logoSound_.reset();
     // The opening used the renderer's course and car slots and cleared them: both are read again.
-    if (opening_) { opening_->stop(r_, audio_.music); opening_.reset(); courseId_ = -1; model_ = -1; }
+    if (opening_) { loader_.finish(); opening_->stop(r_, audio_.music); opening_.reset(); courseId_ = -1; model_ = -1; }
     if (title_) { title_->stop(r_, audio_.voices); title_.reset(); }
     // Kept through the boot for the title's return to the opening; in the 128 MB Vita heap the
     // menus' next course read (CONTINUE) runs out of memory with it.
@@ -1053,25 +1060,66 @@ void Game::startNamcoLogo() {
         startOpening();
         return;
     }
-    if (!openingData_) openingData_ = std::make_shared<OpeningData>();
-    if (!openingData_->loaded) {
-        loader_.add({[this] { return openingData_->load(disc_); }, {}});
+    auto sound = std::make_shared<Bank>();
+    if (sound->load(disc_, kLogoBank) && sound->waves.size() >= 2) {
+        logoSound_ = sound;
+        logoVoices_[0] = audio_.voices.play(logoSound_, 0, kLogoPitch, 65535, 127, true);
+        logoVoices_[1] = audio_.voices.play(logoSound_, 1, kLogoPitch, 65535, 0, true);
     }
+    // While the logo plays, the opening is read and decoded, then sent to the GPU.
+    prepareOpening();
+}
+
+// Reads the opening on the loading thread; openingFrame() does the rest.
+void Game::prepareOpening() {
+    if (!openingData_) openingData_ = std::make_shared<OpeningData>();
+    opening_ = std::make_unique<OpeningSequence>();
+    // The renderer's course and cars become the opening's.
+    courseId_ = -1;
+    model_ = -1;
+    OpeningSequence* o = opening_.get();
+    std::shared_ptr<OpeningData> data = openingData_;
+    loader_.add({[this, o, data] { return o->prepare(disc_, data); }, {}});
+    loader_.poll();
+}
+
+// Each frame until the opening begins: a piece of it to the GPU. On the opening's own screen
+// (black until then) it begins once all is there.
+void Game::openingFrame() {
+    if (!opening_ || opening_->begun()) return;
+    if (!loader_.poll()) {
+        // Unreadable: on to the title, as before.
+        if (screen_ == kOpening) startTitle();
+        return;
+    }
+    if (loader_.busy() || !opening_->prepared()) {
+        if (!loader_.busy() && screen_ == kOpening) startTitle();
+        return;
+    }
+    const bool logoGone = !namcoLogo_ || !namcoLogo_->spinning();
+    if (logoGone && namcoLogo_) namcoLogo_->handOverDynamic();
+    const bool all = opening_->upload(r_, logoGone);
+    if (screen_ == kOpening && all && !opening_->begin(r_, audio_.music)) startTitle();
 }
 
 void Game::startOpening() {
-    loader_.finish();
+    // A prepared opening is kept through leaving the logo.
+    std::unique_ptr<OpeningSequence> ready = std::move(opening_);
+    if (ready && namcoLogo_) namcoLogo_->handOverDynamic();
     leaveBoot();
     leaveSequence();
     toMenu(false);
     screen_ = kOpening;
     screenFrame_ = 0;
-    opening_ = std::make_unique<OpeningSequence>();
-    if (!opening_->start(disc_, r_, audio_.music, openingData_)) {
-        opening_.reset();
+    if (ready) {
+        opening_ = std::move(ready);
         courseId_ = -1;
-        startTitle();
+        model_ = -1;
+    } else {
+        loader_.finish();
+        prepareOpening();
     }
+    openingFrame();
 }
 
 void Game::startTitle() {
@@ -1098,10 +1146,14 @@ void Game::leaveSequence() {
 
 void Game::sequenceFrame() {
     if (screen_ == kNamcoLogo && namcoLogo_) {
-        loader_.poll();
+        openingFrame();
         namcoLogo_->step();
         if (namcoLogo_->finished()) startOpening();
     } else if (screen_ == kOpening && opening_) {
+        if (!opening_->begun()) {
+            openingFrame();
+            return;
+        }
         opening_->step(false, r_);
         if (opening_->finished()) startTitle();
     } else if (screen_ == kIntro && intro_) {
@@ -2585,7 +2637,8 @@ void Game::draw() {
     }
     if (state_ == Menu && (screen_ == kNamcoLogo || screen_ == kOpening || screen_ == kTitle)) {
         if (screen_ == kNamcoLogo && namcoLogo_) namcoLogo_->draw(r_);
-        else if (screen_ == kOpening && opening_) opening_->draw(r_);
+        else if (screen_ == kOpening && opening_ && opening_->begun()) opening_->draw(r_);
+        else if (screen_ == kOpening) { r_.begin(view, frame_, true); r_.endEffects(); }  // black while it loads
         else if (screen_ == kTitle && title_) {
             r_.begin(view, frame_, true);
             r_.endEffects();

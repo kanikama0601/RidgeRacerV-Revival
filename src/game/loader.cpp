@@ -58,6 +58,19 @@ bool Loader::poll() {
     return true;
 }
 
+bool Loader::drain() {
+    while (busy()) {
+        if (thread_) {
+            auto* t = static_cast<pthread_t*>(thread_);
+            pthread_join(*t, nullptr);
+            delete t;
+            thread_ = nullptr;
+        }
+        if (!poll()) return false;
+    }
+    return true;
+}
+
 void Loader::cancel() {
     steps_.clear();
     dropped_ = true;

@@ -376,20 +376,24 @@ void Renderer::clearCourse() {
     course_ = nullptr;
 }
 
+void Renderer::courseBuffers(const Course& c, unsigned& vbo, unsigned& mirrorVbo, unsigned& mirrorTex, unsigned& skyVbo) {
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.vertices.size() * sizeof(Vertex)), c.vertices.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &mirrorVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, mirrorVbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.mirrors.size() * sizeof(Course::Mirror)), c.mirrors.data(), GL_STATIC_DRAW);
+    mirrorTex = makeTexture(c.mirrorTex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenBuffers(1, &skyVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, skyVbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.sky.size() * sizeof(Vertex)), c.sky.data(), GL_STATIC_DRAW);
+}
+
 void Renderer::setCourse(const Course& c, bool pages) {
     clearCourse();
     course_ = &c;
-    glGenBuffers(1, &courseVbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, courseVbo_);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.vertices.size() * sizeof(Vertex)), c.vertices.data(), GL_STATIC_DRAW);
-    glGenBuffers(1, &mirrorVbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, mirrorVbo_);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.mirrors.size() * sizeof(Course::Mirror)), c.mirrors.data(), GL_STATIC_DRAW);
-    mirrorTex_ = makeTexture(c.mirrorTex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glGenBuffers(1, &skyVbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, skyVbo_);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.sky.size() * sizeof(Vertex)), c.sky.data(), GL_STATIC_DRAW);
+    courseBuffers(c, courseVbo_, mirrorVbo_, mirrorTex_, skyVbo_);
     if (pages) addCoursePages(int(c.textures.pages.size()));
 }
 
@@ -398,6 +402,42 @@ bool Renderer::addCoursePages(int n) {
     const std::vector<Page>& pages = course_->textures.pages;
     for (; n > 0 && pageTex_.size() < pages.size(); --n) pageTex_.push_back(makeTexture(pages[pageTex_.size()]));
     return pageTex_.size() >= pages.size();
+}
+
+bool Renderer::stageCourse(const Course& c, int n) {
+    StagedCourse& s = staged_;
+    if (s.course != &c) {
+        clearStagedCourse();
+        s.course = &c;
+        courseBuffers(c, s.vbo, s.mirrorVbo, s.mirrorTex, s.skyVbo);
+        --n;
+    }
+    const std::vector<Page>& pages = c.textures.pages;
+    for (; n > 0 && s.pages.size() < pages.size(); --n) s.pages.push_back(makeTexture(pages[s.pages.size()]));
+    return s.pages.size() >= pages.size();
+}
+
+void Renderer::useStagedCourse() {
+    if (!staged_.course) return;
+    stageCourse(*staged_.course, int(staged_.course->textures.pages.size()));
+    clearCourse();
+    course_ = staged_.course;
+    courseVbo_ = staged_.vbo;
+    mirrorVbo_ = staged_.mirrorVbo;
+    mirrorTex_ = staged_.mirrorTex;
+    skyVbo_ = staged_.skyVbo;
+    pageTex_ = std::move(staged_.pages);
+    staged_ = {};
+}
+
+void Renderer::clearStagedCourse() {
+    StagedCourse& s = staged_;
+    if (s.vbo) glDeleteBuffers(1, &s.vbo);
+    if (s.skyVbo) glDeleteBuffers(1, &s.skyVbo);
+    if (s.mirrorVbo) glDeleteBuffers(1, &s.mirrorVbo);
+    if (s.mirrorTex) glDeleteTextures(1, &s.mirrorTex);
+    if (!s.pages.empty()) glDeleteTextures(GLsizei(s.pages.size()), s.pages.data());
+    s = {};
 }
 
 void Renderer::setAmbience(const Ambience& a) {
