@@ -259,4 +259,15 @@ GitHub Actions([release.yml](.github/workflows/release.yml))が VPK をビルド
 - `src/game` 車の性能値、車両挙動、車の音、レース画面の表示(`hud`)、オープニング/エンディング演出(`sequence`)、進行
 - `src/platform` Vita 本体と Mac の検証用プログラム
 
+## 開発に関する情報
+
+agentsの最適化にrtkを使用しています。  
+先にインストールすることをお勧めします。  
+```sh
+sudo port install rtk
+````
+```sh
+brew install rtk
+```
+
 コードは MIT ライセンスです。vitaGL は LGPL-3.0 です。ゲームとその素材の権利は各権利者にあります。本プロジェクトは権利者と無関係です。
