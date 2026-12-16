@@ -176,9 +176,15 @@ bool Game::select(int course, int car, int variant, int time) {
 bool Game::readCourse(CourseRead& c, int course, int time) {
     c.course = course;
     c.time = time;
-    std::vector<uint8_t> buf;
-    if (!disc_.load(kCourses[course].line, c.line) || !c.road.load(c.line, course) || !c.ambience.load(disc_, course, int(c.road.points.size()), time) ||
-        !c.cameras.load(disc_, course, time) || !disc_.load(41 + course * 3 + time, buf) || !c.data.load(buf)) {
+    bool ok = disc_.load(kCourses[course].line, c.line) && c.road.load(c.line, course) && c.ambience.load(disc_, course, int(c.road.points.size()), time) &&
+              c.cameras.load(disc_, course, time);
+    if (ok) {
+        // The course's file (some 13 MB) goes as soon as it is read: what is read after it
+        // would not fit beside it in the Vita's heap.
+        std::vector<uint8_t> buf;
+        ok = disc_.load(41 + course * 3 + time, buf) && c.data.load(buf);
+    }
+    if (!ok) {
         error_ = std::string("cannot load ") + kCourses[course].name;
         return false;
     }
@@ -192,6 +198,10 @@ bool Game::readCourse(CourseRead& c, int course, int time) {
 void Game::useCourse(CourseRead& c, bool pagesLater) {
     line_.swap(c.line);
     road_ = std::move(c.road);
+    // The cars stood on the course before, whose points this one may not have; the lamps and
+    // sounds look at them every frame, in the menus too, until resetRace() puts them on the grid.
+    v_.point = v_.pointBefore = 0;
+    rivals_.clear();
     ambience_ = std::move(c.ambience);
     cameras_ = std::move(c.cameras);
     course_ = std::move(c.data);
