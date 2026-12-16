@@ -185,9 +185,12 @@ public:
     // The WELCOME after NEW ENTRY (F_24dd80 over F_28fab0): its letters come in a piece at a time
     // over the first two seconds, then the radio's mark, the lines and the three lines of words.
     void welcome(int count, int frame, int fade);
-    // NOW LOADING, as F_27ac28 and F_27c1e0 draw it while the disc is read: on black, in font 0
-    // and colour 251 at (428, 317), with a mark that turns a step every four frames.
+    // Animated "Now Loading" (F_245c48 / F_245ac8 / F_2443f8): ten glyphs fading in and swelling
+    // outward from the centre over a 60-frame cycle, falling back to loadingText().
     void loading(int count);
+    // NOW LOADING, as F_27ac28 and F_27c1e0 draw it while saving/loading: on black, in font 0
+    // and colour 251 at (428, 317), with a mark that turns a step every four frames.
+    void loadingText(int count);
     // SAVE DATA? after NEW ENTRY, on the same band (F_285548, state 5): OK or NO.
     struct SaveAsk {
         bool yes = true;
@@ -337,6 +340,11 @@ private:
     // original keeps them.
     int infoMessage_ = -1, infoPart_ = 0, infoShown_ = 0, infoSpeed_ = 11;
     int guideWanted_ = 0, guideShown_ = 0, guideStep_ = 9;
+    struct LoadGlyph { int16_t u0, v0, uw, vh, px, py, delay; uint16_t x0, y0; };
+    struct LoadKey { float sx, sy, span, time; };
+    LoadGlyph loadGlyphs_[10]{};
+    LoadKey loadKeys_[4]{};
+    bool loadingReady_ = false;
 };
 
 }  // namespace rrv

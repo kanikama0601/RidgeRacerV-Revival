@@ -7,6 +7,7 @@
 #include <initializer_list>
 
 #include "data/bytes.h"
+#include "data/gsmem.h"
 #include "game/ease.h"
 
 namespace rrv {
@@ -68,6 +69,10 @@ constexpr uint32_t kBigYes = 0x332e00, kBigNo = 0x332e08;
 constexpr uint32_t kWelcomeLines[3] = {0x329b40, 0x329b90, 0x329bd0};
 // "NOW LOADING...%c" and the marks put in for its %c.
 constexpr uint32_t kNowLoading = 0x32c530, kLoadingMarks = 0x3329f8;
+// Animated "Now Loading" (F_245c48 / F_245ac8 / F_2443f8 / F_2442c0).
+constexpr uint32_t kLoadGlyphs = 0x302cd8u, kLoadKeyframes = 0x31e120u, kLoadTexPacket = 0x31e180u;
+constexpr size_t kLoadTexBytes = 0x2030u;
+constexpr int kLoadGlyphCount = 10, kLoadTexW = 512, kLoadTexH = 32, kLoadUsedW = 496;
 // SELECT SAVE FILE and SELECT LOAD FILE (F_2ad418, F_2af120); a file's words (F_2a9510): its
 // number, DATA EMPTY, the difficulties' names in lower case, then its lines.
 constexpr uint32_t kSelectSaveFile = 0x32e4c0, kSelectLoadFile = 0x32e668, kFileWord = 0x332dc0, kDataEmpty = 0x32e0a8,
@@ -200,6 +205,39 @@ bool Menus::load(Disc& disc) {
     coursePage_ = {kCoursePage, kCoursePage, false, std::vector<uint32_t>(size_t(kCoursePage) * kCoursePage)};
     r_.setHudPage(Renderer::kMenuCourse, coursePage_);
     r_.setHudPage(Renderer::kMenuLogo, {396, 24, false, std::vector<uint32_t>(396 * 24, 0u)});
+    loadingReady_ = false;
+    const uint8_t* loadTex = disc.table(kLoadTexPacket);
+    const uint8_t* loadGlyphs = disc.table(kLoadGlyphs);
+    const uint8_t* loadKeys = disc.table(kLoadKeyframes);
+    if (loadTex && loadGlyphs && loadKeys && disc.table(kLoadTexPacket + kLoadTexBytes - 1)) {
+        GsMem gs;
+        if (gs.upload(loadTex, kLoadTexBytes) > 0) {
+            const uint64_t tex0 = u64(loadGlyphs);
+            Page loadPage{kLoadTexW, kLoadTexH, false, std::vector<uint32_t>(size_t(kLoadTexW) * kLoadTexH, 0u)};
+            Sampler samp(gs, tex0, false);
+            for (int y = 0; y < kLoadTexH; ++y) {
+                for (int x = 0; x < kLoadUsedW; ++x) {
+                    const uint32_t c = samp(uint32_t(x), uint32_t(y));
+                    const uint32_t ca = (c >> 24) & 0xffu;
+                    const uint32_t cr = ((c & 0xffu) * ca + 127u) / 255u;
+                    const uint32_t cg = (((c >> 8) & 0xffu) * ca + 127u) / 255u;
+                    const uint32_t cb = (((c >> 16) & 0xffu) * ca + 127u) / 255u;
+                    loadPage.px[size_t(y) * kLoadTexW + size_t(x)] = cr | (cg << 8) | (cb << 16) | (ca << 24);
+                }
+            }
+            r_.setHudPage(Renderer::kMenuLoading, loadPage);
+            for (int i = 0; i < kLoadGlyphCount; ++i) {
+                const uint8_t* g = loadGlyphs + size_t(i) * 32;
+                loadGlyphs_[i] = {s16(g + 8), s16(g + 10), s16(g + 12), s16(g + 14),
+                                  s16(g + 16), s16(g + 18), s16(g + 24), u16(g + 20), u16(g + 22)};
+            }
+            for (int i = 0; i < 4; ++i) {
+                const uint8_t* k = loadKeys + size_t(i) * 16;
+                loadKeys_[i] = {f32(k), f32(k + 4), f32(k + 8), f32(k + 12)};
+            }
+            loadingReady_ = true;
+        }
+    }
     slot_[0] = slot_[1] = -1;
     resetPanel();
     return true;
@@ -1915,7 +1953,7 @@ void Menus::saveAsk(const SaveAsk& a) {
 // 106) take colours 153 to 155 with an alpha of their own: 104 comes in over the first second,
 // 105 from the half second over a second and a half, 103 and 106 with 104 again over the
 // second; from the third second all fade a little.
-void Menus::loading(int count) {
+void Menus::loadingText(int count) {
     if (!ready()) return;
     side(Centre);
     std::string s = word(kNowLoading);
@@ -1923,6 +1961,63 @@ void Menus::loading(int count) {
     const size_t at = s.find("%c");
     if (at != std::string::npos) s.replace(at, 2, marks.size() == 4 ? marks.substr(size_t(count / 4 % 4), 1) : "");
     text(0, 428, 317, s, colour(251));
+}
+
+void Menus::loading(int count) {
+    if (!ready()) return;
+    if (!loadingReady_) { loadingText(count); return; }
+    side(Centre);
+
+    auto evalScale = [&](float dt, float scale, float& sx, float& sy) {
+        if (dt <= 0.f) { sx = sy = 0.f; return; }
+        if (dt >= loadKeys_[3].time) { sx = loadKeys_[3].sx * scale; sy = loadKeys_[3].sy * scale; return; }
+        int idx = 1;
+        while (idx < 3 && !(dt < loadKeys_[idx].time)) ++idx;
+        const float t = (loadKeys_[idx].time - dt) / loadKeys_[idx].span;
+        sx = (loadKeys_[idx - 1].sx * t + loadKeys_[idx].sx * (1.f - t)) * scale;
+        sy = (loadKeys_[idx - 1].sy * t + loadKeys_[idx].sy * (1.f - t)) * scale;
+    };
+
+    auto drawPass = [&](int alpha, float tWave, float scale) {
+        if (alpha <= 0) return;
+        const uint32_t col = 0x80808000u | uint32_t(std::min(alpha, 128));
+        const float fw = float(kLoadTexW), fh = float(kLoadTexH);
+        for (int i = 0; i < kLoadGlyphCount; ++i) {
+            const LoadGlyph& g = loadGlyphs_[i];
+            const float dt = tWave - float(g.delay);
+            if (dt <= 0.f) continue;
+            float sx = 0.f, sy = 0.f;
+            evalScale(dt, scale, sx, sy);
+            const int cx = f2i(scale * float(int(g.x0) - 0x8000)) + 0x8000;
+            const int cy = f2i(scale * float(int(g.y0) - 0x8010)) + 0x8010;
+            const float gx0 = float(cx - f2i(sx * float(g.px))) / 16.f - 1728.f;
+            const float gy0 = (float(cy - f2i(sy * float(g.py))) / 16.f - 1936.f) * 2.f;
+            const float gx1 = float(cx + f2i(sx * float(g.uw - g.px))) / 16.f - 1728.f;
+            const float gy1 = (float(cy + f2i(sy * float(g.vh - g.py))) / 16.f - 1936.f) * 2.f;
+            if (gx1 <= gx0 || gy1 <= gy0) continue;
+            const float x0 = x_ + gx0 * scaleX_, y0 = gy0 * scaleY_;
+            const float x1 = x_ + gx1 * scaleX_, y1 = gy1 * scaleY_;
+            const float u0 = float(g.u0) / 16.f, v0 = float(g.v0) / 16.f;
+            const float u1 = float(g.u0 + g.uw) / 16.f, v1 = float(g.v0 + g.vh) / 16.f;
+            const float in0 = (u0 + 0.5f) / fw, in1 = (v0 + 0.5f) / fh;
+            const float in2 = (u1 - 0.5f) / fw, in3 = (v1 - 0.5f) / fh;
+            const Renderer::HudCorner a{x0, y0, u0 / fw, v0 / fh, col, {in0, in1, in2, in3}};
+            const Renderer::HudCorner b{x1, y0, u1 / fw, v0 / fh, col, {in0, in1, in2, in3}};
+            const Renderer::HudCorner c{x0, y1, u0 / fw, v1 / fh, col, {in0, in1, in2, in3}};
+            const Renderer::HudCorner d{x1, y1, u1 / fw, v1 / fh, col, {in0, in1, in2, in3}};
+            const Renderer::HudCorner tri[6] = {a, b, c, c, b, d};
+            r_.hudTriangles(Renderer::kMenuLoading, Renderer::kBlendAdd, tri, 6);
+        }
+    };
+
+    const int a2 = count % 60;
+    if (a2 >= 0 && a2 < 60)
+        drawPass((a2 << 7) / 60, 60.f, float(a2) * 0.00333333318f + 0.8f);
+    if (count >= 60) {
+        const int a0 = (count - 59) % 60;
+        if (a0 >= 1 && a0 <= 40)
+            drawPass(128 - (a0 << 7) / 40, float(40 - a0), float(a0) * 0.00333333435f + 1.f);
+    }
 }
 
 void Menus::welcome(int c, int frame, int fade) {

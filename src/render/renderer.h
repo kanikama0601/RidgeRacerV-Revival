@@ -87,7 +87,7 @@ public:
     void drawCourseIntro(int splineIndex, bool reverse);
     void finishCourseIntro(int nextSplineIndex, bool reverse);
 
-    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo,
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kMenuLoading,
                    kSeq0, kSeq1, kSeq2, kSeqOverlay, kSeqFont, kHudPages };
     enum HudBlend { kBlendAlpha, kBlendAdd, kBlendMul };
     // `in`: what of the page may show, so that the picture next to it does not.
