@@ -10,7 +10,7 @@ constexpr size_t kPiece = 256, kPieceFrames = kPiece / 16 * 28;
 constexpr int kStep = 3763;  // of 4096, as the original sets it: 44.1 kHz
 }
 
-void Music::play(int file, float level, bool loop, int pair) {
+void Music::play(int file, float level, bool loop, int pair, bool held) {
     file_ = file;
     std::lock_guard<std::mutex> g(lock_);
     ++request_;
@@ -18,9 +18,20 @@ void Music::play(int file, float level, bool loop, int pair) {
     pair_ = pair;
     loop_ = loop;
     ended_ = file < 0;
+    held_ = held && file >= 0;
     level_ = file < 0 ? 0 : level;
     fade_ = 1;
     read_ = written_ = 0;
+}
+
+void Music::start() {
+    std::lock_guard<std::mutex> g(lock_);
+    held_ = false;
+}
+
+bool Music::held() const {
+    std::lock_guard<std::mutex> g(lock_);
+    return held_;
 }
 
 void Music::setPair(int pair) {
@@ -98,12 +109,12 @@ void Music::mix(float* out, int frames) {
     float target;
     {
         std::lock_guard<std::mutex> g(lock_);
-        const size_t n = std::min(need, written_ - read_);
+        const size_t n = held_ ? 0 : std::min(need, written_ - read_);
         for (size_t i = 0; i < n; ++i) {
             taken_[i * 2] = ring_[(read_ + i) % kRing * 2];
             taken_[i * 2 + 1] = ring_[(read_ + i) % kRing * 2 + 1];
         }
-        target = level_ * fade_ / 32768;
+        target = held_ ? 0 : level_ * fade_ / 32768;
         read_ += n;
     }
     const float change = (target - now_) / float(frames);

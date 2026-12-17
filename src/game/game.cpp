@@ -25,6 +25,9 @@ constexpr int kMenuBank = 985;
 // F_24f350 loads these with the menus: the narration (sounds 550-565) and the car select's
 // recording, one bank a side (650 and 700).
 constexpr int kNarrationBank = 981, kShowroomBank[2] = {987, 989};
+// Their recording lasts 723296 samples at 44.1 kHz: 984 frames. F_2693e0 holds the car
+// select's tune until then (or F_265c50, the course intro's 460th frame, ends the recording).
+constexpr int kShowroomFrames = 984;
 // The Namco logo's sound. F_2b5780 loads bank 931 as the logo begins; F_2b57a8 plays its two
 // recordings through F_29fb80 (sounds 98 and 99, the bank's first and second) at pitch 0x3b44,
 // the 44.1 kHz they were made at, and F_296450 then sends the first to the left only and the
@@ -1113,7 +1116,7 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); }
+    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); showroomFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (radio_) fmFrame();
     if (state_ != Race && state_ != Finished) return;  // left the radio
@@ -2250,7 +2253,31 @@ void Game::toCarSelect() {
             loader_.add({[=] { *ok = Car::loadEngine(disc_, engine, *part, *tex); return true; },
                          [=] { if (*ok) r_.setEngine(*part, *tex, i * 2 + e); return true; }});
         }
+    // F_2693e0, on the black's first frame, before its loading: the music stops, the narration
+    // ends, and sounds 650 and 700 (banks 987 and 989) play a side each through F_29fb80, as
+    // the logo's do; 0x1e2f060 counts from 0.
+    audio_.music.play(-1, 0);
+    stopVoice();
+    for (int k = 0; k < 2; ++k) {
+        audio_.voices.release(showroomSound_[k]);
+        if (showroomBanks_[k]) showroomSound_[k] = audio_.voices.play(showroomBanks_[k], 0, kLogoPitch, 65535, k ? 0 : 127, true);
+    }
+    showroomCount_ = 0;
+    showroomOn_ = true;
     toLoading([this] { startCarSelect(); });
+}
+
+// F_2693e0 at the end of each frame, F_266440 (the course intro) at the start of its: the
+// count rises, and at the recording's end what was held of the car select's tune is heard.
+void Game::showroomFrame() {
+    if (!showroomOn_ || (screen_ != kLoading && screen_ != kCarSelect && screen_ != kCourseIntro)) return;
+    if (showroomCount_ < 0x7ffffffe) ++showroomCount_;
+    if (showroomCount_ == kShowroomFrames && audio_.music.file() == kCarTune.file) audio_.music.start();
+}
+
+void Game::stopShowroom() {
+    for (Voice& v : showroomSound_) audio_.voices.release(v);
+    showroomOn_ = false;
 }
 
 void Game::startCarSelect() {
@@ -2275,14 +2302,11 @@ void Game::startCarSelect() {
     csCamDistOff_ = -73.6f;
     csKeys_ = {};
     toScreen(kCarSelect);
-    audio_.music.play(kCarTune.file, float(kCarTune.level) / 65536 * kMusicLevel);
-    // F_2693e0, on the black's first frame: the narration ends, and sounds 650 and 700 (banks
-    // 987 and 989) play a side each through F_29fb80, as the logo's do.
-    stopVoice();
-    for (int k = 0; k < 2; ++k) {
-        audio_.voices.release(showroomSound_[k]);
-        if (showroomBanks_[k]) showroomSound_[k] = audio_.voices.play(showroomBanks_[k], 0, kLogoPitch, 65535, k ? 0 : 127, true);
-    }
+    // F_2693e0 state 6, its loading done: the tune (5) is made ready but held while the
+    // recording plays (F_2a0838 with 1). Past the recording's end (state 7 with the flag set
+    // at 984), F_2a0838 with 0: heard at once.
+    if (audio_.music.file() != kCarTune.file)
+        audio_.music.play(kCarTune.file, float(kCarTune.level) / 65536 * kMusicLevel, true, 0, showroomCount_ < kShowroomFrames);
 }
 
 void Game::carSelectFrame() {
@@ -2308,7 +2332,6 @@ void Game::carSelectFrame() {
             r_.clearCars(1);
             r_.clearEngines();
             showroomCars_.clear();
-            audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
             if (mode_ == kGrandPrix) toGp();
             else if (mode_ == kFreeRun || (mode_ == kDuel && duel_ < 4)) toCarClass();
             else if (mode_ == kDuel) toDuel();
@@ -2456,7 +2479,10 @@ void Game::carSelectFrame() {
                 beep(kChoose);
             } else if (in.back) {
                 beep(kBack);
-                for (Voice& v : showroomSound_) audio_.voices.release(v);  // F_29fc78
+                // F_2693e0 as back is taken: the recording ends (F_29fc78) and the menus' tune (4)
+                // comes back, unless it plays.
+                stopShowroom();
+                if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
                 csFadeState_ = kCsFadeBack;
                 csOut_ = 0;
             }
@@ -3471,6 +3497,7 @@ void Game::loadingFrame() {
         introRead_ = false;
         entries_.clear();
         rivals_.clear();
+        stopShowroom();
         toMenu();
         notice(kDataError, kSetup);
         return;
@@ -3523,6 +3550,11 @@ void Game::courseIntroFrame() {
 
     ++ciFrame_;
     if (ciFrame_ == 460) {
+        // F_265c50: the recording, if it still plays, ends, and the held tune is heard (F_2a0a80).
+        if (showroomOn_ && showroomCount_ < kShowroomFrames + 1) {
+            for (Voice& v : showroomSound_) audio_.voices.release(v);
+            audio_.music.start();
+        }
         audio_.music.setPair(1);
         ciBgmBar_ = 0;
     }
@@ -3561,6 +3593,9 @@ void Game::courseIntroFrame() {
         if (ciFade_ >= 128) {
             if (ciBgm_ == 1) song_ = 1 + int(uint32_t(frame_ * 1103515245u + 12345u) >> 16) % kSongCount;
             r_.clearCourseIntro();
+            // F_266440 at its end: the music stops (F_2a0ac0) and so does the recording (F_29fc78).
+            stopShowroom();
+            audio_.music.play(-1, 0);
             audio_.music.setFade(1.f);
             startDrive();
         }

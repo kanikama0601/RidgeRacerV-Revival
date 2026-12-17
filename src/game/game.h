@@ -112,6 +112,10 @@ private:
     void toCarSelect();      // SELECT YOUR CAR: what it shows is read first, behind NOW LOADING
     void startCarSelect();   // then it comes in, from its start
     void carSelectFrame();   // what it does each frame
+    // The car select's recording and its tune (0x1e2f060 counts the frames from the black's
+    // first): counted through the car select, the loading after it and the course intro.
+    void showroomFrame();
+    void stopShowroom();     // F_29fc78: the recording ends; the count stops
     void toCourseIntro();
     void courseIntroFrame();
     void startCountdown();
@@ -476,6 +480,8 @@ private:
     std::shared_ptr<const Bank> narration_;  // bank 981
     std::shared_ptr<const Bank> showroomBanks_[2];  // banks 987 and 989: sounds 650 and 700, a side each
     Voice voice_, showroomSound_[2];
+    int showroomCount_ = 0;     // 0x1e2f060
+    bool showroomOn_ = false;
     std::shared_ptr<const Bank> raceVoices_[3];  // the mode's, 927's, the streamed
     Stream streams_[15];
     struct Said { int id = 0, age = 0; };
