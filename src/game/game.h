@@ -485,6 +485,21 @@ private:
     int raceFrame_ = 0;    // frames since the start
     bool nearSaid_[2] = {};  // 0x1dbf380 and 0x1dbf384: second on the last lap, third, near the car ahead
     int placeWas_ = 0;     // the place a frame before (c68)
+    int liveFrame_ = 0;    // frames of the race, counted on through the countdown and the finish (0x1dbf1c8)
+    int wrongCount_ = 0;   // 0x1dbf374: frames the player has gone the wrong way (F_204170)
+    bool wrongSaid_ = false;  // 0x1dbf37c: 8001 said last, so 8002 next
+    int corner_ = 0, cornerFrom_ = 0;  // 0x1dbf398, 0x1dbf39c: the corner (1-4) being timed, and since when
+    int halfSaid_ = 0;     // 0x1dbf38c: 1 once 8014 is said (half way round the first lap), 2 once 8013
+    bool homeSaid_ = false;  // 0x1dbf388: 313, the last lap's end near
+    int samePlace_ = 0;    // 0x1dbf390: frames in one place, within one part of the lap
+    int section_ = 0, sectionWas_ = 0, sectionLap_ = 0;  // car 208 and 210: the lap's lines passed (F_214790)
+    bool passed(const Vehicle& v, int at) const;  // F_2138f8
+    int lapsDone() const;                         // car 218
+    void sayPlaces();
+    void sayHome();
+    void sayWrongWay();
+    void sayCorners();
+    void passSections();
     int voiceAt_ = -1;  // the menus' count of frames to a mode's narration (0x1e2f058); -1: none to come
     int song_ = 0;        // 0: the course's own, then the disc's fourteen, then none
     float fade_ = 1;      // of everything, around the start and the finish
@@ -543,6 +558,13 @@ private:
     Dj dj_;
     int djWant_ = 0;          // 0x332d2c: the program asked for (kept from one show to the next)
     DjGroup djGroups_[3];     // 0x1d72350: 0 the cars, 1 the talk, 2 the music
+    // The music's group in a race, as a share of its own level: lowered under the big words
+    // (F_29fcb0) and let go near the end of a GP's last race (F_298b38(2, 420)).
+    DjGroup raceMusic_{1, 1, 1, 0, 0};
+    bool musicOut_ = false;   // 0x332c70: let go; nothing lowers or raises it then
+    int lastSaid_ = -1;       // 0x3334e8: the id last said
+    void stepRaceMusic();
+    void fadeRaceMusic(float level, int frames);  // F_294460 on it: over frames + 1
     std::shared_ptr<const Bank> djBanks_[5];  // 50, 51 (the time's), 52-55, 56-59, 8015-8084
     Voice djVoice_, djPairVoice_[2];
     bool radio_ = false;      // the run is the radio's

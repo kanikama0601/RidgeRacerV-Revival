@@ -136,6 +136,30 @@ void Game::voice(int id) {
     std::shared_ptr<const Bank> b;
     int w = 0;
     if (voiceOf(id, b, w)) voice_ = audio_.voices.play(b, w, Mixer::kPlain, 65535, 64, true);
+    lastSaid_ = id;
+}
+
+// F_29fcb0, each frame of a race's sound: while one of the big words (310-316, 8013, 8014) is
+// said the music goes down to 0.7 of its level over 5 frames, and back over 31 once it is not
+// (the original does so with its narration volume, 0x332c51, at 6 or more: 13 unless changed).
+// Then the group's step.
+void Game::stepRaceMusic() {
+    const int id = lastSaid_;
+    DjGroup& g = raceMusic_;
+    if (!musicOut_ && ((id >= 310 && id < 317) || id == 8013 || id == 8014)) {
+        const float want = audio_.voices.sounding(voice_) ? 0.7f : 1.f;
+        if (g.level != want && g.at >= g.frames) fadeRaceMusic(want, want < 1 ? 4 : 30);
+    }
+    if (g.at >= g.frames) { g.level = g.to; return; }
+    ++g.at;
+    g.level = g.from + (g.to - g.from) * float(g.at) / float(g.frames);
+}
+
+void Game::fadeRaceMusic(float level, int frames) {
+    raceMusic_.from = raceMusic_.level;
+    raceMusic_.to = level;
+    raceMusic_.frames = frames + 1;
+    raceMusic_.at = 0;
 }
 
 namespace {
@@ -250,17 +274,33 @@ void Game::useRaceVoices(RaceVoices& v) {
     std::copy(v.streams, v.streams + 15, streams_);
 }
 
+// Two places divide each lap in three.
+static const int kPoints[7][2] = {{765, 160}, {1469, 548}, {915, 422}, {856, 251}, {1445, 422}, {2174, 1174}, {829, 450}};
+
 // The race's own: the countdown's four (F_256f68, on its frames 40, 110, 170 and 240, each
-// after the last), 240 frames into the race the mode's greeting (F_212120's state 3), and in a
-// Grand Prix each place won or lost, and the car ahead come near (F_216cd0). None in a replay.
+// after the last), 240 frames into the race the mode's greeting (F_212120's state 3), going
+// the wrong way (F_204170), in a Grand Prix each place won or lost, the car ahead come near,
+// half way round the first lap and a place held late in the race (F_216cd0), the last lap's
+// end near (F_216cd0, every mode but a free run), and a corner taken well (F_214d38). None in
+// a replay.
 void Game::sayRace() {
     if (replay_ || radio_) return;
     if (countdownFrame_ == 1) countSaid_ = 0;
     static const int kCountFrames[4] = {40, 110, 170, 240};
     if (countSaid_ < 4 && countdownFrame_ == kCountFrames[countSaid_]) say(300 + countSaid_++);
-    if (state_ != Race) return;
-    if (++raceFrame_ == 240) say(mode_ == kGrandPrix ? 8008 : 270);
-    if (mode_ != kGrandPrix || rivals_.empty()) return;
+    ++liveFrame_;
+    sayWrongWay();
+    if (state_ == Race) {
+        if (++raceFrame_ == 240) say(mode_ == kGrandPrix ? 8008 : 270);
+        if (mode_ == kGrandPrix && !rivals_.empty()) sayPlaces();
+        sayHome();
+    }
+    sayCorners();
+    passSections();
+}
+
+// F_216cd0's Grand Prix part, each frame of the race.
+void Game::sayPlaces() {
     const int at = place_ - 1, was = placeWas_ - 1;
     placeWas_ = place_;
     // Near the car ahead: within 2500 of it (0xdb4), once each until the place is lost.
@@ -274,6 +314,112 @@ void Game::sayRace() {
     if (nearSaid_[0] && at >= 3) nearSaid_[0] = false;
     if (was > at && at < 4) say(at & 1 ? 8009 : 8010);
     if (was >= 0 && was < at) say(at & 1 ? 8011 : 8012);
+    // Frames in one place, from naught at each of the lap's three parts (0x1dbf390).
+    if (sectionWas_ != section_) samePlace_ = 0;
+    samePlace_ = was == at ? samePlace_ + 1 : 0;
+    const int n = int(road_.points.size());
+    if (n <= 0) return;
+    if (halfSaid_ == 0) {
+        // On the first lap, passing the point half the course from the line (the original's
+        // [20] the line's): 8014, its take the GP's last race's own or by the time of day.
+        if (lap_ == 1 && passed(v_, (road_.startLine + n / 2 + n) % n)) { say(8014); halfSaid_ = 1; }
+    } else if (halfSaid_ == 1) {
+        // From half the race on, in the lap's middle part, a place held over 600 frames: 8013.
+        if (lap_ >= laps() / 2 + 1 && section_ == 1 && samePlace_ >= 601) { say(8013); halfSaid_ = 2; }
+    }
+}
+
+// F_216cd0, every mode but a free run: on the last lap, in its last part, passing the point 200
+// short of the line, 313. In a GP's last race the music then goes, over 421 frames.
+void Game::sayHome() {
+    const int n = int(road_.points.size());
+    if (homeSaid_ || mode_ == kFreeRun || n <= 0) return;
+    if (laps() != lapsDone() + 1 || section_ != 2) return;
+    if (!passed(v_, (road_.startLine + 200) % n)) return;  // numbers fall on the way: 200 before the line
+    say(313);
+    homeSaid_ = true;
+    if (lastGpRace()) {
+        musicOut_ = true;
+        fadeRaceMusic(0, 420);
+    }
+}
+
+// F_2138b8: from point b to point a, the shorter way round n.
+static int pointsFrom(int a, int b, int n) {
+    const int d = a - b, h = n / 2;
+    return d > h ? d - n : d < -h ? d + n : d;
+}
+
+// F_2138f8: whether the car passed point `at` this frame the course's way (forwards the numbers
+// fall), both its points within a quarter of the course of it. Courses are not raced backwards
+// here; the original's other way is before < 0 and now >= 0.
+bool Game::passed(const Vehicle& v, int at) const {
+    const int n = int(road_.points.size());
+    const int before = pointsFrom(v.pointBefore, at, n), now = pointsFrom(v.point, at, n), q = n / 4;
+    return std::abs(before) < q && std::abs(now) < q && before >= 0 && now < 0;
+}
+
+// The car's lap from its distance (car 218: 1e8 over the lap, truncated).
+int Game::lapsDone() const {
+    if (road_.lengthCm <= 0) return 0;
+    return int(std::trunc(double(v_.metres) * 100 / road_.lengthCm));
+}
+
+// F_204170, each frame for the player: the frames going the wrong way, its path and its nose
+// both along the points' heading (which runs against the course) while the time limit runs;
+// 300 frames on, then every 600, 8001 and 8002 in turn. None in a free run.
+void Game::sayWrongWay() {
+    const int count = wrongCount_;
+    wrongCount_ = 0;
+    if (mode_ == kFreeRun || timeLeft_ <= 0 || road_.points.empty()) return;
+    const float roadHeading = road_.points[size_t(v_.point)].heading;
+    const bool nose = std::fabs(angleBetween(wrapOnce(v_.rot.y + kHalfPi), roadHeading)) < kHalfPi;  // car 1e0
+    if (v_.alongRoad && nose && (state_ == Countdown || state_ == Race)) wrongCount_ = count + 1;
+    if (state_ != Race) return;
+    if (wrongCount_ % 600 == 300) {
+        say(wrongSaid_ ? 8002 : 8001);
+        wrongSaid_ = !wrongSaid_;
+    }
+}
+
+// F_214d38, each frame for the player: a corner (file 253 + course, part 4: up to four, the
+// points it begins and ends at) driven through untouched within its time for the player's car
+// (part 5, 16 bytes a car, ms) is praised with 8000. Touching a car or a wall ends the timing.
+void Game::sayCorners() {
+    if (line_.size() < 0x18) return;
+    const uint32_t corners = u32(line_.data() + 0x10), times = u32(line_.data() + 0x14);
+    if (size_t(corners) + 32 > line_.size()) return;
+    const uint8_t* c = line_.data() + corners;
+    auto at = [&](int k, int end) { return int(int32_t(u32(c + 8 * k + 4 * end))); };
+    if (corner_ == 0)
+        for (int k = 0; k < 4; ++k)
+            if (at(k, 0) != at(k, 1) && passed(v_, at(k, 0))) {
+                corner_ = k + 1;
+                cornerFrom_ = liveFrame_;
+                break;
+            }
+    if (v_.pushed || v_.wallHit) corner_ = 0;
+    if (corner_ == 0) return;
+    const int k = corner_ - 1;
+    if (at(k, 0) == at(k, 1) || !passed(v_, at(k, 1))) return;
+    const int ms = gapMs(liveFrame_ - cornerFrom_);
+    corner_ = 0;
+    // The car's row: 3 a maker and its grade for the eighteen, 18 more than the maker
+    // (0x1dbe5e0, 6 on) for the rest, as the original reckons it (its last rows run past the
+    // table's first half into the second).
+    const int row = carId_ < 18 ? carId_ : carId_ + 6;
+    const size_t time = size_t(times) + size_t(row) * 16 + size_t(k) * 4;
+    if (time + 4 > line_.size()) return;
+    if (int(int32_t(u32(line_.data() + time))) >= ms) say(8000);
+}
+
+// F_214790's count of the lap's two inner lines passed (car 208), the count a frame before
+// kept (210); naught again at each lap.
+void Game::passSections() {
+    sectionWas_ = section_;
+    if (lap_ != sectionLap_) { section_ = 0; sectionLap_ = lap_; }
+    if (courseId_ < 0 || courseId_ >= 7 || road_.points.empty()) return;
+    if (section_ < 2 && lap_ - 1 == lapsDone() && passed(v_, kPoints[courseId_][section_])) ++section_;
 }
 
 // F_214d38, as the car crosses the line (`line` its count of crossings): at the finish, a Grand
@@ -593,10 +739,15 @@ void Game::resetRace() {
     countSaid_ = raceFrame_ = 0;
     nearSaid_[0] = nearSaid_[1] = false;
     placeWas_ = place_;
+    liveFrame_ = wrongCount_ = corner_ = cornerFrom_ = halfSaid_ = samePlace_ = 0;
+    section_ = sectionWas_ = sectionLap_ = 0;
+    wrongSaid_ = homeSaid_ = false;
+    // F_298b58 at the race's start: the music's group back to its level, not let go.
+    raceMusic_ = {1, 1, 1, 0, 0};
+    musicOut_ = false;
+    lastSaid_ = -1;
 }
 
-// Two places divide each lap in three.
-static const int kPoints[7][2] = {{765, 160}, {1469, 548}, {915, 422}, {856, 251}, {1445, 422}, {2174, 1174}, {829, 450}};
 
 int Game::sectorEnd(int k) const {
     // As the car counts its way: forwards the numbers fall.
@@ -783,8 +934,9 @@ void Game::hear() {
     if (radio_) {
         djLevels();  // the DJ's groups
     } else {
+        stepRaceMusic();
         audio_.voices.setLevel(kEffects * fade_);
-        audio_.music.setFade(fade_);
+        audio_.music.setFade(fade_ * raceMusic_.level);
     }
     CarSound::Ear ear;
     const Camera c = camera();
@@ -808,7 +960,14 @@ void Game::startReplay() {
     const int view = replayView_;
     const GpResult result = gpResult_;
     const int place = finishPlace_;
+    const DjGroup music = raceMusic_;
+    const int said = lastSaid_;
     resetRace();
+    // The music's group goes on as it was, but for a GP's last race, whose replay brings it
+    // back over 31 frames (F_216410 calls F_298b58(2, 30) when 0x1dbe884 is set).
+    raceMusic_ = music;
+    lastSaid_ = said;
+    if (lastGpRace()) fadeRaceMusic(1, 30);
     gpResult_ = result;
     finishPlace_ = place;
     replayView_ = view;
