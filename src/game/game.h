@@ -508,8 +508,11 @@ private:
     Effects effects_;
     ReplayCameras cameras_;
     // The drive is repeated from what the driver did: the car's calculations always come
-    // out the same.
+    // out the same, from the cars as they stood when the countdown began (the course's
+    // introduction runs the grid's frames before it, revving the rivals and drawing on
+    // their random sequences).
     std::vector<Controls> record_;
+    struct Grid { Vehicle car; std::vector<Rival> rivals; int frame = 0; } replayGrid_;
     size_t replayAt_ = 0;
     bool replay_ = false;
     int replayView_ = 0;                // 0, 1: the original's cameras, 2: behind the car

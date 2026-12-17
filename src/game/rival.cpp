@@ -87,6 +87,10 @@ void Rival::setup(const Entry& e, const uint8_t* info, int m, int i, const Road&
     boostTime = e.boostTime;
     boostPower = e.boostPower;
     boostFull = e.boostTime;
+    wait = e.wait;
+    waitAhead = e.waitAhead;
+    waitBehind = e.waitBehind;
+    lap = sections = 0;
 }
 
 void Rival::step(const Road& road, const Neighbours& near, const Vehicle& player, Vehicle::Phase phase, int frame) {
@@ -121,6 +125,8 @@ void Rival::lanes(const Road& road, const Neighbours& near, const Vehicle& playe
         setMode(road, 1);
     }
     blockPlayer(road, near, player);
+    waitFor(player);
+    waitAside(road);
     if (m.decided || m.hold > 0 || m.left > 0) return;
     m.passing = false;
     if (m.lineMode != 0) { setMode(road, 0); return; }
@@ -129,6 +135,45 @@ void Rival::lanes(const Road& road, const Neighbours& near, const Vehicle& playe
     m.shareTo = (r - 0.5f) * 0.2f;
     m.rate = m.shareTo - m.share;
     m.hold = car.random() + 1;
+}
+
+// Duel and Pac-Man (F_205e90): more than `waitAhead` metres ahead of the player, it waits;
+// more than `waitBehind` behind, it stops. A duel's last lap it races.
+void Rival::waitFor(const Vehicle& player) {
+    if (wait == kNoWait) return;
+    Mind& m = mind;
+    const int ahead = (car.distCm - player.distCm) / 100;
+    if (ahead >= 0) {
+        if (waitAhead < ahead) m.waiting = 1;
+        else if (model == 13 && m.waiting != 1) m.waiting = 2;
+    } else {
+        if (m.waiting == 2) m.waiting = 0;
+        if (ahead < -waitBehind) m.waiting = 0;
+    }
+    if (wait == kDuelWait && lap >= laps) {
+        if (m.waiting == 1) m.waiting = 0;
+        if (m.waiting == 2 && sections >= 2) m.waiting = 0;
+    }
+}
+
+// Waiting (F_205d38), it keeps to one side of the road, the outside of the bends ahead.
+// Pac-Man's fourth ghost sits where it is instead, its back wheels smoking now and then
+// (F_209140 with wheels 2 and 3, a quarter of the frames: the smoke is not drawn here).
+void Rival::waitAside(const Road& road) {
+    Mind& m = mind;
+    if (m.waiting != 1 || m.decided || m.passing) return;
+    if (model == 17 && index == 3) {
+        car.random();
+        return;
+    }
+    const float bend = m.curveLeft + m.curveRight;
+    if (bend < 0) {
+        if (m.waitSide == 0 && bend < -0.2f) m.waitSide = 1;
+    } else if (m.waitSide == 1 && 0.2f < bend) {
+        m.waitSide = 0;
+    }
+    m.latTo = m.waitSide ? 0.9f : -0.9f;
+    setMode(road, 1);
 }
 
 // The room across the road that the cars beside it leave.
@@ -343,6 +388,18 @@ void Rival::pedals(const Road& road) {
         startSwerve(road);
     }
     m.pad = pad;
+    // Waiting for the player: the throttle at 5 to 40 km/h, falling to 1 by 45, the brakes
+    // above 50. A duel's model 13 a little ahead: the throttle at no more than 4.
+    if (m.waiting == 1) {
+        m.pad = (m.pad & ~kThrottle) | 0x100;
+        if (13.8888893f < car.speed) m.pad = (m.pad & ~kThrottle) | kBrake;
+        if (car.speed < 12.500001f) {
+            const int over = int(std::max(car.speed - 11.1111116f, 0.f) * 3.5999999f);
+            m.pad = (m.pad & ~kThrottle) | uint32_t((5 - over) & 7) << 8;
+        }
+    } else if (m.waiting == 2 && (m.pad >> 8 & 7) >= 5) {
+        m.pad = (m.pad & ~kThrottle) | 0x400;
+    }
     // Letting the player through, then not again for four seconds.
     if (m.hurry > 0) {
         m.pad = (m.pad & ~kThrottle) | kBrake;

@@ -69,7 +69,7 @@ constexpr uint32_t kMainMenuWord = 0x32c228, kOptionWord = 0x32b6d8, kExitWord =
 // The Grand Prix: per GP, the course of each race, its time of day, and the place that
 // must be reached to go on (0: no such race); the laps of every race of a GP.
 constexpr uint32_t kGpCourses = 0x304168, kGpTimes = 0x3041d8, kGpQualify = 0x3042b8, kGpLaps = 0x304318;
-// The rivals' table of each class's first GP; a GP has one for each course after it.
+// The rivals' table of each difficulty's first GP; a GP has one for each course after it.
 constexpr int kRivalTables[3] = {62, 104, 146};
 // DUEL's five: each one's course and time of day (0x304330, F_27f8e8).
 constexpr uint32_t kDuelCourses = 0x304330;
@@ -533,9 +533,9 @@ void Game::discRecords() {
 
 void Game::resetRace() {
     const bool racing = !entries_.empty() && int(rivalGrid_.size()) == int(entries_.size()) && state_ != Menu;
-    // The draught behind another car: stronger in the slower classes.
-    const int cls = carGrade();
-    const float draft = cls == 0 ? 0.18f : cls == 1 ? 0.3f : 0.6f;
+    // The draught behind another car (F_213d60 by the race's 0x1dbe528, the difficulty):
+    // stronger the harder the game.
+    const float draft = difficulty_ == 0 ? 0.18f : difficulty_ == 1 ? 0.3f : 0.6f;
     v_.setup(spec_, car_.info.data(), model_);
     v_.engine.manual = manual_;
     v_.start(road_, racing ? kRivals : 0);  // with rivals, last on the grid
@@ -747,7 +747,8 @@ void Game::startCountdown() {
             const int file = trial ? 245 : 244;
             if (timeFileNo_ != file) timeFileNo_ = disc_.load(file, timeFile_) ? file : -1;
             const int count = trial ? kTrialTimes : kGpLineTimes;
-            const size_t from = trial ? size_t(kTrialTimes) * size_t(carGrade()) : size_t(7 * kGpLineTimes) * size_t(carGrade()) + size_t(kGpLineTimes) * size_t(courseId_);
+            // By the difficulty (F_215dd8 reads the race's 0x1dbe528), not the car.
+            const size_t from = trial ? size_t(kTrialTimes) * size_t(difficulty_) : size_t(7 * kGpLineTimes) * size_t(difficulty_) + size_t(kGpLineTimes) * size_t(courseId_);
             if (timeFileNo_ == file && timeFile_.size() >= from + size_t(count)) {
                 timeFrom_ = from;
                 timeCount_ = count;
@@ -811,6 +812,14 @@ void Game::startReplay() {
     gpResult_ = result;
     finishPlace_ = place;
     replayView_ = view;
+    if (replayGrid_.rivals.size() == rivals_.size()) {
+        v_ = replayGrid_.car;
+        rivals_ = replayGrid_.rivals;
+        gridFrame_ = replayGrid_.frame;
+        rank();
+        view_ = {v_.rot.x, v_.rot.y, 0};
+        follow();
+    }
     replay_ = true;
     hearView_ = -1;
     state_ = Countdown;
@@ -871,7 +880,10 @@ void Game::step(const Controls& given) {
         if (replayAt_ >= record_.size()) { afterRace(); return; }
         c = record_[replayAt_++];
     } else if (driving && !radio_) {
-        if (state_ == Countdown && !replayAt_) record_.clear();
+        if (state_ == Countdown && !replayAt_) {
+            record_.clear();
+            replayGrid_ = {v_, rivals_, gridFrame_};
+        }
         if (state_ == Finished) c = v_.coast(road_);
         record_.push_back(c);
         ++replayAt_;
@@ -1081,7 +1093,10 @@ bool Game::loadRivals() {
 }
 
 bool Game::readRivals(RivalsRead& r) {
-    const int g = carGrade();
+    // F_217680 picks the table by the race's 0x1dbe528, which only the difficulty is
+    // written to (F_285390 as it is chosen, F_24f350 from a loaded game): the harder the
+    // game the faster the rivals, whatever car the player drives.
+    const int g = difficulty_;
     int file = kRivalTables[g] + 7 * gp_ + courseId_, first = 0, count = kRivals;
     if (mode_ == kTrial) file = 188 + 7 * g + courseId_;
     if (mode_ == kDuel || mode_ == kPacMan) {
@@ -1099,6 +1114,18 @@ bool Game::readRivals(RivalsRead& r) {
     e.assign(static_cast<size_t>(count), {});
     for (int i = 0; i < count; ++i)
         if (!e[size_t(i)].load(&f[4 + 276 * size_t(first + i)], 276)) return false;
+    // A duel's and Pac-Man's rivals wait for the player (F_217680 reads file 212 + the
+    // difficulty for them; F_219bb0 gives each its row's two words).
+    if (!radio_ && (mode_ == kDuel || mode_ == kPacMan)) {
+        std::vector<uint8_t> w;
+        if (!disc_.load(212 + g, w) || w.size() < 8 * size_t(first + count)) return false;
+        for (int i = 0; i < count; ++i) {
+            Rival::Entry& x = e[size_t(i)];
+            x.wait = mode_ == kDuel ? Rival::kDuelWait : Rival::kPacManWait;
+            x.waitAhead = int(u32(&w[8 * size_t(first + i)]));
+            x.waitBehind = int(u32(&w[8 * size_t(first + i) + 4]));
+        }
+    }
     // Places from 14 less the cars (the player last, 13) on; Pac-Man's ghosts swapped four
     // times, two places of chance each (the original draws them from its shared sequence).
     r.seed = seedFrom_;
@@ -1190,6 +1217,11 @@ void Game::stepRivals(Vehicle::Phase phase) {
     if (rivals_.empty()) return;
     for (size_t i = 0; i < rivals_.size(); ++i) {
         Rival& r = rivals_[i];
+        // Its lap (0x204, from 1 at the start line) and the lines passed on it (0x208), as
+        // F_214790 counts them.
+        r.laps = laps();
+        r.lap = r.car.distCm >= 0 && road_.lengthCm > 0 ? r.car.distCm / road_.lengthCm + 1 : 0;
+        r.sections = r.lap > 0 ? int(r.car.lapCm >= sectorEnd(0)) + int(r.car.lapCm >= sectorEnd(1)) : 0;
         r.car.draft[0] = near_[1 + i].ahead[0].car;
         r.car.draft[1] = near_[1 + i].ahead[1].car;
         r.step(road_, near_[1 + i], v_, phase, gridFrame_);
