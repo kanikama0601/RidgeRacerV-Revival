@@ -9,7 +9,7 @@ namespace rrv {
 namespace {
 
 constexpr char kMagic[4] = {'R', 'R', 'V', 'S'};
-constexpr uint32_t kVersion = 3;  // 1: before the difficulty, read as EASY; 2: before the names
+constexpr uint32_t kVersion = 4;  // 1: before the difficulty, read as EASY; 2: before the names; 3: before the distance and events
 
 // Little endian whatever the machine.
 void put(std::vector<uint8_t>& o, uint32_t v) {
@@ -52,6 +52,16 @@ void fields(SaveData& s, uint32_t version, F&& f) {
     letters(s.team, 16);
     letters(s.driver, 8);
     f(s.paint);
+    if (version < 4) return;
+    f(s.metres);
+    f(s.passed999);
+    f(s.eventCount);
+    if (s.eventCount < 0 || s.eventCount > SaveData::kEvents) s.eventCount = 0;
+    for (SaveData::Event& e : s.events) {
+        int32_t v = int32_t(uint32_t(e.a) | uint32_t(e.b) << 8 | uint32_t(e.c) << 16 | uint32_t(e.type) << 24);
+        f(v);
+        e = {uint8_t(v), uint8_t(uint32_t(v) >> 8), uint8_t(uint32_t(v) >> 16), uint8_t(uint32_t(v) >> 24)};
+    }
 }
 
 }  // namespace
@@ -60,6 +70,65 @@ SaveData::SaveData() {
     for (auto& c : lap) for (int32_t& v : c) v = -1;
     for (auto& c : sector) for (auto& k : c) for (int32_t& v : k) v = -1;
     for (auto& c : total) for (int32_t& v : c) v = -1;
+}
+
+// F_251660: some events take the place of one of their kind already there, or are dropped
+// for one; the rest go after the others. Once 28 are kept the last place is written over.
+void SaveData::addEvent(int type, int a, int b, int c) {
+    const int n = kEvents;
+    auto is = [](const Event& e, int t) { return e.type == t; };
+    if (type == 16)
+        for (const Event& e : events) if (e.type == 13 || e.type == 14 || e.type == 16) return;
+    if (type == 13 || type == 14) {
+        for (Event& e : events)
+            if (is(e, 16)) { e = {uint8_t(a), uint8_t(b), uint8_t(c), uint8_t(type)}; return; }
+        for (Event& e : events)
+            if (e.type == type && e.a == uint8_t(a) && e.b == uint8_t(b)) {
+                if (c < e.c) e.c = uint8_t(c);
+                return;
+            }
+    }
+    // A pair: the first found of the one kind is overwritten, of the other kind ends it.
+    auto pair = [&](int t, int replace, int keep) {
+        if (type != t && type != t + 1) return false;
+        for (Event& e : events) {
+            if (is(e, replace)) { e.type = uint8_t(type); return true; }
+            if (is(e, keep)) return true;
+        }
+        return false;
+    };
+    if (type == 11 || type == 12)
+        for (Event& e : events)
+            if (e.a == uint8_t(a)) {
+                if (is(e, 12)) { e.type = uint8_t(type); return; }
+                if (is(e, 11)) return;
+            }
+    if (pair(26, 27, 26)) return;
+    if (type == 21)
+        for (Event& e : events)
+            if (is(e, 21) && e.a == uint8_t(a)) { e.b = uint8_t(e.b + b); return; }
+    if (pair(9, 9, 10)) return;
+    if (type == 22 || type == 23)
+        for (Event& e : events) {
+            if (is(e, 22)) {
+                e.type = uint8_t(type);  // in the branch's delay slot: whichever way it goes
+                if (e.a < a) e.a = uint8_t(a);
+                return;
+            }
+            if (is(e, 23)) return;
+        }
+    if (pair(24, 25, 24)) return;
+    if (type == 46 || type == 47)
+        for (Event& e : events)
+            if (is(e, 46)) { e.a = uint8_t(a); e.type = uint8_t(type); return; }
+    const int at = eventCount < n - 1 ? eventCount : n - 1;
+    events[at] = {uint8_t(a), uint8_t(b), uint8_t(c), uint8_t(type)};
+    if (eventCount != n - 1) ++eventCount;
+}
+
+void SaveData::clearEvents() {
+    for (Event& e : events) e = {};
+    eventCount = 0;
 }
 
 bool SaveFile::exists() const {

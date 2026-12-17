@@ -21,6 +21,7 @@
 #include "game/menus.h"
 #include "game/namcologo.h"
 #include "game/opening.h"
+#include "game/pause.h"
 #include "game/replay.h"
 #include "game/rival.h"
 #include "game/save.h"
@@ -59,6 +60,7 @@ public:
         startFm();
     }
     bool loading() const { return state_ == Menu && screen_ == kLoading; }
+    void stopLoading() { loader_.finish(); }  // the read open() began behind the logo
     void startEnding();
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
     void update(const Input& in, float seconds);
@@ -85,7 +87,7 @@ private:
     // the car (and the course, when it was not chosen before).
     enum Screen { kNamcoLogo, kOpening, kTitle,
                   kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
-                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading, kFmTime };
+                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading, kFmTime, kReport };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
@@ -268,6 +270,10 @@ private:
     int nameKeys(const Input& in);
     void toWelcome();
     void welcomeFrame();
+    void toReport();
+    void reportFrame();
+    Menus::Team team() const;
+    void countDriven();  // F_24d458 as a race is left
     void toSaveAsk();
     void saveAskFrame();
     void toSaveFiles(bool load, Screen back, Screen done);
@@ -456,6 +462,13 @@ private:
     // The WELCOME after NEW ENTRY (screen 20, state 10; F_24dd80): frames on it, the black.
     int wcFrame_ = 0, wcOut_ = 0;
     bool wcLeaving_ = false;
+    // STATUS REPORT (screen 20, states 3 to 5; F_24fc3c): its state, frames drawn (0x1e2f058),
+    // the black lifting (F_25a2d0's 0x332688), the talk begun (0x1e2f068), which line is told
+    // (0x1e2f064: -3 to -1 the team, then the events from 1), the message (0x1e2f07c), the
+    // event (0x1e2f080) and the page (0x1e2f274).
+    int rpState_ = 3, rpCount_ = 0, rpFade_ = 128, rpDrawFade_ = 0, rpAt_ = 0, rpMessage_ = 1, rpEvent_ = 0, rpPage_ = 0;
+    bool rpTalking_ = false;
+    bool drivenCounted_ = true;  // this race's distance added to the team's
     // SAVE DATA?: 0 coming in, 1 choosing, 2 OK, 3 NO.
     int saState_ = 0, saIn_ = 0x80, saOut_ = 0, saFade_ = 0;
     bool saYes_ = true;
@@ -472,7 +485,7 @@ private:
     bool savedRead_ = false;
     int lapMs_[3] = {-1, -1, -1}, sectorMs_[3] = {}, sectorAt_ = 0, sectorFrom_ = 0;
     Hud::Sector sector_;
-    int sectorFrame_ = -1, leadFrame_ = -1, wrongFrame_ = -1, countdownFrame_ = 0, pauseFrame_ = 0, chosen_ = 0, chosenFor_ = 0, replayFrame_ = 0;
+    int sectorFrame_ = -1, leadFrame_ = -1, wrongFrame_ = -1, countdownFrame_ = 0, replayFrame_ = 0;
     Disc disc_;
     Audio audio_;
     CarSound sound_;
@@ -577,6 +590,15 @@ private:
     int fmTime_ = 0, fmMode_ = 0;  // the time chosen (0x1e2f06c); the mode it was before
     int fmState_ = 0, fmCount_ = 0, fmFade_ = 0, fmIn_ = 0;
     Input fmKeys_;            // pressed since the last frame
+    // The pause (F_25ce70) and the keys for its next frame; a Grand Prix's chances left
+    // ([0x1e2b980]: 3 as one starts, one fewer for each retire), every lap's time so far.
+    Pause pause_;
+    Input pauseKeys_;
+    int chances_ = 3;
+    std::vector<int> lapLog_;
+    int originalMode() const;
+    void openPause();
+    void stepPause();
     // NOW LOADING: its frames (the original's 0x1e2f054), for the turning mark; what follows.
     // Last, so that a step still reading is waited for before anything it uses goes.
     int loadCount_ = 0;

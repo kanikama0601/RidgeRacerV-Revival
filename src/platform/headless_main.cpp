@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
         // The opening is read behind the logo from open(): stopped first, or select() reads the
         // disc beside it (one file for both).
         if (std::getenv("RRV_MENU")) g.skipBoot();
+        else g.stopLoading();
         if (!g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
         if (std::getenv("RRV_INTRO")) g.startIntro();
         else if (std::getenv("RRV_ENDING")) g.startEnding();
@@ -146,8 +147,15 @@ int main(int argc, char** argv) {
         scrapes += g.vehicle().wallHit;
         drifts += g.vehicle().drifting;
         topSpeed = std::max(topSpeed, g.vehicle().speed);
-        if (f / 60.f >= next) {
-            next += every;
+        // Pictures at given frames too: RRV_SHOTS="900,1000"
+        bool asked = false;
+        for (const char* k = std::getenv("RRV_SHOTS"); k && *k && !asked;) {
+            char* end;
+            asked = std::strtol(k, &end, 10) == f;
+            k = *end ? end + 1 : end;
+        }
+        if (asked || f / 60.f >= next) {
+            if (!asked) next += every;
             glFinish();
             glPixelStorei(GL_PACK_ALIGNMENT, 1);
             glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());

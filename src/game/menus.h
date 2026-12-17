@@ -167,6 +167,8 @@ public:
     };
     void courseIntro(const CourseIntro& c);
     void setIntroLogo(const Page& logo);
+    // The line under a race's logo (the table at 0x304358), by the original's mode number.
+    std::string raceSubtitle(int mode, int gp, int duel, int taClass) const;
     static int bgmRowForTrack(const Disc& disc, int trackNo);
     std::string songLabel(int bgm) const;
 
@@ -197,6 +199,23 @@ public:
     // The WELCOME after NEW ENTRY (F_24dd80 over F_28fab0): its letters come in a piece at a time
     // over the first two seconds, then the radio's mark, the lines and the three lines of words.
     void welcome(int count, int frame, int fade);
+    // STATUS REPORT (screen 20, states 3 to 5; F_24e298) after LOAD or CONTINUE: the team's
+    // name, colours, number and distance over the WELCOME's letters and tiles; under it the
+    // information tells message `message` of part 10, page `page`. `fade`: the black over it.
+    void statusReport(int count, int frame, int fade, const Team& t, int message, int page);
+    // What the information's codes 38 to 57 fill in (F_250e68): the team's name, how far it
+    // has driven, its car's number, the Grand Prix chances left, and the event being told
+    // (`event` counts from 1; 0: none) of the history `events` (four bytes each).
+    struct InfoData {
+        std::string team;
+        uint32_t metres = 0;
+        int car = 99, chances = 0, event = 0;
+        const uint8_t* events = nullptr;
+        int eventBytes = 0;
+    };
+    void infoData(const InfoData& d) { infoData_ = d; }
+    void infoAgain() { infoAgain_ = true; }    // the original's 0x1e2f084: typed out anew
+    bool infoMore() const { return infoMore_; }  // another page follows (0x1e2f276)
     // Animated "Now Loading" (F_245c48 / F_245ac8 / F_2443f8): ten glyphs fading in and swelling
     // outward from the centre over a 60-frame cycle, falling back to loadingText().
     void loading(int count);
@@ -274,7 +293,7 @@ private:
     void logo(const std::string& name, float x, float y, float scale);
     // `part`: of the bundle of messages, as the screen has chosen it (F_250c48); SELECT GRAND
     // PRIX has its own.
-    void info(int message, int part = 0);
+    void info(int message, int part = 0, int page = 0);
     void guide(int kind);
     void buttons(int kind, uint32_t colour, uint32_t lines);
 
@@ -350,7 +369,10 @@ private:
     bool pictureSwap_ = false;
     // The information's typing and the buttons' change, kept from frame to frame as the
     // original keeps them.
-    int infoMessage_ = -1, infoPart_ = 0, infoShown_ = 0, infoSpeed_ = 11;
+    int infoMessage_ = -1, infoPart_ = 0, infoPage_ = 0, infoShown_ = 0, infoSpeed_ = 11;
+    bool infoAgain_ = false, infoMore_ = false;
+    InfoData infoData_;
+    std::vector<uint16_t> expand(const uint8_t* table, size_t size, int message, int page);
     int guideWanted_ = 0, guideShown_ = 0, guideStep_ = 9;
     struct LoadGlyph { int16_t u0, v0, uw, vh, px, py, delay; uint16_t x0, y0; };
     struct LoadKey { float sx, sy, span, time; };

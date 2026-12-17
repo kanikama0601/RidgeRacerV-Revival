@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "game/ease.h"
+#include "game/pause.h"
 
 namespace rrv {
 namespace {
@@ -69,7 +70,8 @@ void Hud::side(Side s) {
 }
 
 void Hud::quad(Renderer::HudPage page, float x, float y, float w, float h, float u, float v, float uw, float vh, uint32_t colour) {
-    const float pw = page == Renderer::kArt ? HudArt::kW : page == Renderer::kMeter ? HudArt::kMeterW : 256, ph = page == Renderer::kArt ? HudArt::kH : page == Renderer::kMeter ? HudArt::kMeterH : 512;
+    const float pw = page == Renderer::kArt ? HudArt::kW : page == Renderer::kMeter ? HudArt::kMeterW : page == Renderer::kMenuLogo ? 396 : 256;
+    const float ph = page == Renderer::kArt ? HudArt::kH : page == Renderer::kMeter ? HudArt::kMeterH : page == Renderer::kMenuLogo ? 24 : 512;
     const float x0 = x_ + x * scaleX_, y0 = y * scaleY_, x1 = x0 + w * scaleX_, y1 = y0 + h * scaleY_;
     // The clamp bounds stay ordered (lo..hi) even when uw or vh is negative, so a sprite can
     // be mirrored by passing a negative width without the shader's clamp going astray.
@@ -121,8 +123,8 @@ void Hud::box(float x, float y, float w, float h, uint32_t colour) {
     fan(at, colour, 4);
 }
 // The original's lines are two of its rows high.
-void Hud::line(float x0, float x1, float y, uint32_t from, uint32_t to) {
-    const Vec3 at[4] = {{x0, y, 0}, {x1, y, 0}, {x1, y + 2, 0}, {x0, y + 2, 0}};
+void Hud::line(float x0, float x1, float y, uint32_t from, uint32_t to, float high) {
+    const Vec3 at[4] = {{x0, y, 0}, {x1, y, 0}, {x1, y + high, 0}, {x0, y + high, 0}};
     const uint32_t c[4] = {from, to, to, from};
     fan(at, c, 4);
 }
@@ -653,73 +655,297 @@ void Hud::countdown(int frame) {
     }
 }
 
-void Hud::pause(int frame, int chosen, int chosenFor, const std::string& note) {
-    if (!ready()) return;
-    side(Left);
-    box(0, 0, float(r_.width()) / scaleX_, 448, faded(0, std::min(float(frame) * 0.75f, 64.f)));
-    side(Centre);
+// ---- The pause (F_25ce70) ----
+
+// F_25ffa0: a ring about the middle, from `from` degrees (counted back from a whole turn, which
+// is at the left, going over the top) to the whole turn; brighter the further from its start.
+void Hud::ring(int from, int radius, int width) {
+    static int cosine[360];
+    static bool made = false;
+    if (!made) {
+        for (int i = 0; i < 360; ++i) cosine[i] = int(std::cos(float(i) * kPi / 180) * 4096);  // 0x308c38
+        made = true;
+    }
+    const int start = from <= -1 ? 0 : from;
     const uint32_t white = art_.colour(kWhite);
-    // A mark draws a ring, then comes to what is chosen.
-    if (frame > 61) spot(HudArt::kDisc, 191, 95, 256, 256, faded(0x40404000, std::min(float(frame - 61) * 2, 64.f)));
-    const int drawn = std::min((frame - 1) * 6, 360);
-    constexpr int kStep = 4;
-    for (int i = 0; i < drawn; i += kStep) {
-        Vec3 at[4];
-        for (int k = 0; k < 4; ++k) {
-            const float a = float(180 + i + (k == 1 || k == 2 ? kStep : 0)) * kPi / 180, d = k < 2 ? 120 : 116;
-            at[k] = {319.f + std::cos(a) * d, 223.f + std::sin(a) * d, 0};
-        }
-        fan(at, faded(white, clampf(float(frame - 1 - i / 6) * 4, 0, 128)), 4);
-    }
-    static const int kWord[kPauseItems] = {1, 2, 4, 5};  // the third is for races that end there
-    static const char* const kWords[kPauseItems] = {"CANCEL", "SOUND", "RESTART", "EXIT"};
-    auto word = [&](int which, float y, float alpha) {
-        const HudArt::Spot& s = HudArt::spots[HudArt::kPauseWords];
-        if (alpha > 0) quad(Renderer::kArt, 254, y, 132, 16, float(s.u), float(s.v + which * 16), 132, 16, faded(white, alpha));
+    auto at = [&](int d, int r) {
+        return Vec3{float(319 + ((r * cosine[(d + 180) % 360]) >> 12)), float(223 + ((r * cosine[(d + 270) % 360]) >> 12)), 0};
     };
-    const int open = frame - 61;
-    if (open > 0) {
-        word(0, 124, std::min(float(open * 5), 128.f));
-        for (int i = 0; i < kPauseItems; ++i)
-            word(kWord[i], float(170 + 30 * i), i == chosen ? std::min(float(open * 5 + 49), 192.f) : clampf(float(open * 5 - 30 * i), 0, 64));
-        if (!note.empty() && chosen == kSound) text(15, 320 - text(15, 0, 0, note, 0, false) / 2, 352, note, white);
-        line(260, 380, 144, faded(kPale, 128), faded(kPale, 128));
-        line(260, 380, 296, faded(kPale, 128), faded(kPale, 128));
+    auto alpha = [&](int d) { return faded(white, float(std::min((2 * d - 2 * from) / 3, 128))); };
+    for (int d = 360; d > start; --d) {
+        const Vec3 p[4] = {at(d, radius), at(d, radius + width), at(d - 1, radius + width), at(d - 1, radius)};
+        const uint32_t c[4] = {alpha(d), alpha(d), alpha(d - 1), alpha(d - 1)};
+        fan(p, c, 4);
     }
-    // The letters of what is chosen turn behind it, one after another.
-    const int since = std::min(frame - 81, chosenFor);
-    if (since > 0) {
-        const std::string w = kWords[chosen];
-        const int n = int(w.size());
-        for (int k = 1; k >= 0; --k) {
-            const int at = since / 30 - k, age = since - at * 30;
-            if (at < 0 || age >= 60) continue;
-            const float s = 0.2525f - 0.00157f * float(age);
-            shape(art_.letter(w[size_t(at % n)]), 310, 212, s, s * 0.92f, float(age) * 4 * kPi / 180, -282.6f, faded(kPale, age < 8 ? float(age) * 2.6f : age < 17 ? 21 : age < 44 ? 21 - float(age - 16) * 0.7f : 1));
+}
+
+// F_25b408 with the disc: drawn smaller about its middle.
+void Hud::disc(float scale, uint32_t colour) {
+    const int w = int(256 * scale);
+    spot(HudArt::kDisc, float(191 + (256 - w) / 2), float(95 + (256 - w) / 2), float(w), float(w), colour);
+}
+
+// F_25bd40: a line along which a bright point runs to and fro, every 128 frames.
+void Hud::runningLine(int x0, int x1, int y, int t, uint32_t colour) {
+    const int m = t - (t >> 7 << 7);
+    const int x = m < 64 ? (x0 * (64 - m) + x1 * m) >> 6 : (x0 * (m - 64) + x1 * (128 - m)) >> 6;
+    line(float(x0), float(x), float(y), faded(colour, 0), faded(colour, 128));
+    line(float(x), float(x1), float(y), faded(colour, 128), faded(colour, 0));
+}
+
+// F_2590b8: one of the large letters, turned `rx` about the line across and `ry` about the
+// upright, `rise` above its baseline.
+void Hud::letter3d(char ch, float x, float y, float scale, float rx, float ry, float rise, uint32_t colour) {
+    if ((colour & 255) == 0) return;
+    const float cx = std::cos(rx), sx = std::sin(rx), cy = std::cos(ry), sy = std::sin(ry);
+    for (const HudArt::Triangle& t : art_.letter(ch)) {
+        Vec3 p[3];
+        for (int i = 0; i < 3; ++i) {
+            const float px = t.p[i].x, py = t.p[i].y * 0.92f + rise;
+            p[i] = {x + px * cy * scale, y + (py * cx + px * sy * sx) * scale, 0};
         }
-        const float y = float(190 + 30 * chosen), from = clampf(230 + float(since) * 2.8f, 230, 410);
-        line(230, from, y, faded(kPale, 0), faded(kPale, 128));
-        line(from, 410, y, faded(kPale, 128), faded(kPale, 0));
+        fan(p, colour, 3);
     }
-    float mx, my;
-    const float target = float(177 + 30 * chosen);
-    if (open <= 0) {
-        const float a = float(180 + (frame - 1) * 6) * kPi / 180;
-        mx = 319.5f + std::cos(a) * 120;
-        my = 225 + std::sin(a) * 120;
-    } else {
-        mx = std::min(200.f + float(open), 244.f);
-        const float most = float(std::max(frame - markFrame_, 0)) * 2;
-        my = clampf(target, markY_ - most, markY_ + most);
+}
+
+void Hud::pause(const Pause& p) {
+    if (!ready()) return;
+    switch (p.view().state) {
+    case Pause::kMenu:
+    case Pause::kRestarting: pauseMenu(p); break;
+    case Pause::kRetiring: retiring(p); break;
+    case Pause::kAsking: asking(p); break;
+    case Pause::kOver: gpOver(p.view().count); break;
+    default: break;
     }
-    markY_ = my;
-    markFrame_ = frame;
-    const float turn = float(frame - 1) * -6 * kPi / 180;
+}
+
+// What the original draws last comes first here: from the bottom up.
+void Hud::pauseMenu(const Pause& p) {
+    const Pause::View& v = p.view();
+    const int c = v.count;
+    const uint32_t white = art_.colour(kWhite), pale = art_.colour(227);
+    side(Left);
+    const float wide = float(r_.width()) / scaleX_;
+    box(0, 0, wide, 448, faded(0, float(int(ease(c, 60, 64)))));
+    side(Centre);
+    if (c >= 61) {
+        spot(HudArt::kDisc, 191, 95, 256, 256, faded(0x40404000, float(std::min((c - 60) * 2, 64))));
+        line(260, 380, 296, pale, pale);
+        line(260, 380, 144, pale, pale);
+    }
+    // The mark, with its two dots going round it.
     const HudArt::Spot& d = HudArt::spots[HudArt::kDots];
-    if (frame > 0) {
-        quad(Renderer::kArt, mx - 8, my - 9, 16, 18, float(d.u), float(d.v), 16, 18, white);
-        for (float k : {1.f, -1.f}) quad(Renderer::kArt, mx + std::cos(turn) * 15 * k - 4, my + std::sin(turn) * 7.5f * k - 5, 8, 10, float(d.u + 16), float(d.v), 8, 10, white);
+    const float a = Pause::radians(180 - c * 6);
+    const int dx = int(std::cos(a) * 16), dy = int(std::sin(a) * 8);
+    quad(Renderer::kArt, float(v.markX - dx - 4), float(v.markY - dy - 4), 8, 10, float(d.u + 16), float(d.v), 8, 10, white);
+    quad(Renderer::kArt, float(v.markX + dx - 4), float(v.markY + dy - 4), 8, 10, float(d.u + 16), float(d.v), 8, 10, white);
+    quad(Renderer::kArt, float(v.markX - 8), float(v.markY - 8), 16, 18, float(d.u), float(d.v), 16, 18, white);
+    if (c >= 81) runningLine(230, 410, v.chosen * p.spacing() + 190, c - 80, art_.colour(243));
+    // The letters of what is chosen, two at a time, turning and shrinking behind it.
+    const std::string name = p.item(v.chosen + 1).name;
+    auto letter = [&](int t, int odd) {
+        const int q = t / 60, r = t % 60;
+        const float s = (4.04f - float(r) / 40) / 16;
+        const char ch = name[size_t((2 * q + odd) % int(name.size()))];
+        shape(art_.letter(ch), 310, 212, s, s * 0.92f, Pause::radians(t * 4), -282.6f, lowered(pale, inAndOut(r, 10, 10, 50, 20)));
+    };
+    if (c >= 81) letter(c - 80, 0);
+    if (c >= 111) letter(c - 110, 1);
+    // The rows, each a little after the one above; in a Grand Prix the chances left.
+    const HudArt::Spot& w = HudArt::spots[HudArt::kPauseWords];
+    const int rows = p.last() + 2;
+    for (int i = 4; i >= 0; --i) {
+        if (c <= 60 + 3 * i) continue;
+        const int s4 = (c - 60 - 3 * i) * 5;
+        const Pause::Item& it = p.item(i);
+        const int alpha = i > 0 && i < rows ? (v.chosen + 1 == i ? std::min(s4, 128) + 64 : std::min(s4, 64)) : std::min(s4, 128);
+        if (i < rows) quad(Renderer::kArt, 254, float(it.y), 132, 16, float(w.u), float(w.v + 16 * it.word), 132, 16, faded(white, float(alpha)));
+        else if (p.mode() == Pause::kGp) {
+            quad(Renderer::kArt, 254, float(it.y), 132, 16, float(w.u), float(w.v + 16 * it.word), 132, 16, faded(white, float(alpha)));
+            const int n = std::clamp(v.chances, 0, 3);
+            quad(Renderer::kArt, 344, float(it.y), 16, 16, float(w.u + 144), float(w.v + 32 + 16 * n), 16, 16, faded(art_.colour(kAmber), float(alpha)));
+        }
     }
+    if (!p.note.empty() && v.chosen + 1 == 2) text(15, 320 - text(15, 0, 0, p.note, 0, false) / 2, 352, p.note, white);  // this port's own
+    ring(360 - 6 * c, 116, 4);
+    if (v.cover >= 0) cover(uint32_t(v.cover));
+}
+
+// State 2: the menu goes, the screen closes to a band.
+void Hud::retiring(const Pause& p) {
+    const Pause::View& v = p.view();
+    const int c = v.count;
+    const uint32_t white = art_.colour(kWhite), pale = art_.colour(227);
+    side(Left);
+    const float wide = float(r_.width()) / scaleX_;
+    box(0, 0, wide, 448, uint32_t(int(ease(c, 60, 32))) << 8 | uint32_t(int(ease(c, 60, 64) + 64)));
+    side(Centre);
+    if (c < 160) {
+        const float shrink = 1 - ease(c - 35, 125, 80) / 100;
+        const uint32_t grey = uint32_t(0x40 + int(ease(c, 20, 64))) * 0x01010101u;
+        disc(shrink, grey);
+        ring(-360, int(shrink * 116), 4);
+    }
+    side(Left);
+    box(0, 0, wide, 448, uint32_t(int(ease(c, 180, 32))) << 8 | uint32_t(int(ease(c, 180, 128))));
+    const float closing = float(int(ease(c, 120, 164)));
+    box(0, 448, wide, -closing, 0x00000080);  // drawn whole, unblended
+    box(0, 0, wide, closing, 0x00000080);
+    side(Centre);
+    line(120, float(120 + int(ease(c - 60, 100, 400))), 202, lowered(pale, ease(c - 80, 60, 127)), lowered(pale, ease(c - 80, 60, 127)));
+    const std::string result = "result";
+    text(17, float(320 - int(text(17, 0, 0, result, 0, false)) / 2), 168, result, lowered(white, ease(c - 60, 40, 127)));
+    const HudArt::Spot& d = HudArt::spots[HudArt::kDots];
+    const uint32_t mark = lowered(white, 127 - ease(c, 30, 127));
+    const float a = Pause::radians(180 - c * 6);
+    const int dx = int(std::cos(a) * 16), dy = int(std::sin(a) * 8);
+    quad(Renderer::kArt, float(v.markX - dx - 4), float(v.markY - dy - 4), 8, 10, float(d.u + 16), float(d.v), 8, 10, mark);
+    quad(Renderer::kArt, float(v.markX + dx - 4), float(v.markY + dy - 4), 8, 10, float(d.u + 16), float(d.v), 8, 10, mark);
+    quad(Renderer::kArt, float(v.markX - 8), float(v.markY - 8), 16, 18, float(d.u), float(d.v), 16, 18, mark);
+}
+
+// The band the last two draw on: black above and below, dark blue between.
+void Hud::band() {
+    side(Left);
+    const float wide = float(r_.width()) / scaleX_;
+    box(0, 0, wide, 448, 0x00002080);
+    box(0, 448, wide, -164, 0x00000080);
+    box(0, 0, wide, 164, 0x00000080);
+    side(Centre);
+}
+
+// F_2c1d38: the laps so far, each coming in turn; past three they climb a row at a time.
+void Hud::lapList(const Pause& p, uint32_t white) {
+    const int n = p.laps(), s2 = p.view().lapTimer;
+    const auto by = [](uint32_t colour, int less) {
+        const int a = int(colour & 255);
+        return faded(colour, float(std::max(0, a - less)));
+    };
+    if (p.mode() == Pause::kTrial) {  // a 99 Trial: the laps done (in the original's font 19)
+        char b[32];
+        std::snprintf(b, sizeof b, "laps : %d", std::max(p.lap() - 1, 0));
+        text(18, 280, 234, b, by(white, 127 - std::min(s2, 60) * 127 / 60));
+        return;
+    }
+    const int base = n == 1 ? 234 : n == 2 ? 226 : 218;
+    int top = base;
+    if (n >= 4) {
+        const int k = n - 3;
+        if (120 + 30 * k < s2) top = base - 16 * k;
+        else if (s2 > 120) top = base - (s2 - 120) * 16 / 30;
+    }
+    const int done = p.lap() - 1;
+    for (int i = 0; i < n; ++i) {
+        uint32_t colour = white;
+        if (i < 3) {
+            if (10 * i + 10 >= s2) colour = by(colour, 10 * i < s2 ? 127 - (s2 - 10 * i) * 127 / 10 : 127);
+        } else if (120 + 30 * (i - 2) >= s2)
+            colour = by(colour, 120 + 30 * (i - 3) < s2 ? 127 - (s2 - 120 - 30 * (i - 3)) * 127 / 30 : 127);
+        if (i < n - 3) {
+            if ((i + 1) * 30 + 120 < s2) colour = by(colour, 127);
+            else if (i * 30 + 120 < s2) colour = by(colour, (s2 - 120 - 30 * i) * 127 / 30);
+        }
+        const float y = float(top + 16 * i);
+        char b[64];
+        if (i < done && size_t(i) < p.lapMs().size()) {
+            const int ms = p.lapMs()[size_t(i)];
+            std::snprintf(b, sizeof b, "lap\a%d\a \a%02d\a'\a%02d\a\"\a%03d", i + 1, ms / 1000 / 60, ms / 1000 % 60, ms % 1000);
+            text(18, 250, y, b, colour);
+        } else {
+            std::snprintf(b, sizeof b, "lap\a%d\a \a--\a'\a--\a\"\a---", i + 1);
+            text(18, 250, y, b, colour);
+            if (i == done || (done < 0 && i == 0)) text(17, 400, y, "retire lap", colour);
+        }
+    }
+}
+
+// State 3: what was retired from, and whether to try again.
+void Hud::asking(const Pause& p) {
+    const Pause::View& v = p.view();
+    const int c = v.count;
+    const bool gp = p.mode() == Pause::kGp;
+    const uint32_t white = art_.colour(kWhite), pale = art_.colour(227), amber = art_.colour(kAmber);
+    band();
+    const float shown = inAndOut(c - 40, 60, 960, 1020, 127);
+    // The mark by what is chosen: a filled arrow and an empty one, changing places each second.
+    if (c >= 81) {
+        static const int kArrow[3][3][2] = {{{0, -6}, {0, 6}, {14, 0}}, {{0, -6}, {0, 6}, {14, 0}}, {{2, -4}, {2, 4}, {12, 0}}};
+        const float f = inAndOut(c % 60, 30, 30, 59, 11);
+        int ys[3][3];
+        for (int t = 0; t < 3; ++t)
+            for (int k = 0; k < 3; ++k) ys[t][k] = kArrow[t][k][1];
+        // As the original works them out: the second's from the first's, the third's from those.
+        ys[1][0] = int(float(ys[0][0]) * f / 10), ys[1][1] = int(float(ys[0][1]) * f / 10);
+        ys[2][0] = int(float(ys[1][0]) * f / 10), ys[2][1] = int(float(ys[1][1]) * f / 10);
+        ys[0][0] = int(float(ys[0][0]) * f / 10), ys[0][1] = int(float(ys[0][1]) * f / 10);
+        const int half = c % 120 / 60;
+        const uint32_t colour = lowered(pale, shown);
+        for (int t = 0; t < 3; ++t) {
+            const int across = (t > 0 ? (half + 1) & 1 : half & 1) * 20;
+            Vec3 at[3];
+            for (int k = 0; k < 3; ++k) at[k] = {float(574 + kArrow[t][k][0] + across), float(402 + 20 * v.chosen + ys[t][k]), 0};
+            fan(at, t == 2 ? (colour & 255) : colour, 3);
+        }
+    }
+    if (gp && v.chosen == 1) {
+        const std::string s = "Retired from Grand Prix";
+        text(17, float(320 - int(text(17, 0, 0, s, 0, false)) / 2), float(178 + int(30 - ease(c - 1000, 60, 30))), s, lowered(white, ease(c - 1000, 60, 127)));
+    }
+    line(float(640 - int(ease(c - 40, 60, 200))), 640, 411, lowered(pale, shown), lowered(pale, shown));
+    const float x = float(int(ease(c - 40, 60, 60) + 400));
+    text(18, x, 415, gp ? "QUIT GP" : "QUIT", lowered(white, shown));
+    text(18, x, 395, "RETRY", lowered(white, shown));
+    if (c >= 121) {
+        box(440, float(v.chosen * 20 + 395), 120, 16, faded(0, float(int(ease(30 - v.x, 30, 64)))));
+        box(440, float((1 - v.chosen) * 20 + 395), 120, 16, faded(0, float(int(ease(v.x, 30, 64)))));
+    }
+    if (gp && v.chances >= 0) {
+        char b[64];
+        if (v.chances == 0) std::snprintf(b, sizeof b, "You have %d chance left. Try again?", 1);
+        else std::snprintf(b, sizeof b, "You have %d chances left. Try again?", v.chances + 1);
+        text(18, float(320 - int(text(18, 0, 0, b, 0, false)) / 2), 266, b, lowered(amber, shown));
+    }
+    lapList(p, lowered(white, 127 - ease(c - 990, 60, 127)));
+    const uint32_t logo = lowered(white, inAndOut(c, 60, 1000, 1060, 127));
+    text(17, float(320 - int(text(17, 0, 0, p.subtitle(), 0, false)) / 2), 204, p.subtitle(), logo);
+    quad(Renderer::kMenuLogo, 120, 174, 396, 24, 0, 0, 396, 24, logo);
+    const uint32_t gone = lowered(pale, 127 - ease(c - 1000, 60, 127));
+    line(120, 520, 202, gone, gone);
+    const std::string result = "result";
+    text(17, float(320 - int(text(17, 0, 0, result, 0, false)) / 2), 168, result, lowered(white, 127 - ease(c - 1000, 60, 127)));
+}
+
+// F_25c998: the end of a Grand Prix.
+void Hud::gpOver(int c) {
+    const uint32_t white = art_.colour(kWhite), pale = art_.colour(227);
+    band();
+    if (c >= 50) {
+        // "Game Over", a letter more each 12 frames, each turning to face the front.
+        const std::string words = std::string("Game Over").substr(0, size_t((c - 50) / 12));
+        float across = 0;
+        const float scale = 0.65f;
+        for (size_t i = 0; i < words.size(); ++i) {
+            const int s0 = std::min(c - (12 * int(i + 1) + 50), 12);
+            if (words[i] != ' ') {
+                const uint32_t colour = lowered(pale, float(12 * s0));
+                const float ry = float((12 - s0) * 7) * 0.0174532924f;
+                for (int twice = 0; twice < 2; ++twice) letter3d(words[i], 203 + across, 223, scale / 16, 0, ry, 0, colour);
+            }
+            if (i + 1 < words.size() && words[i] == ' ') across += 20;
+            const char next = i + 1 < words.size() ? words[i + 1] : 0;
+            across += (art_.letterWidth(words[i]) + (next ? art_.letterWidth(next) : 0) + 80) * scale * 0.03125f;
+        }
+    }
+    auto centred = [&](const std::string& s, float y, uint32_t colour) { text(17, float(320 - int(text(17, 0, 0, s, 0, false)) / 2), y, s, colour); };
+    centred("Thank you for playing", 256, lowered(white, ease(c - 220, 60, 127)));
+    centred("Quit GP", 240, lowered(white, ease(c - 200, 60, 127)));
+    const int e = int(ease(c, 60, 160));
+    line(float(320 - e), float(320 + e), 226, lowered(pale, ease(c, 60, 127)), lowered(pale, ease(c, 60, 127)));
+    centred("Retired from Grand Prix", 178, white);
+    side(Left);
+    box(0, 0, float(r_.width()) / scaleX_, 448, faded(0, float(int(ease(c - 400, 60, 127)))));
+    side(Centre);
 }
 
 void Hud::replay(int frame, int lap, int laps, const char* camera) {

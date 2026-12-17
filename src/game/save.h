@@ -22,6 +22,17 @@ struct SaveData {
     // driver's (8), empty when none was entered, and its paint, TYPE A to D as 0 to 3.
     char team[17] = {}, driver[9] = {};
     int32_t paint = 0;
+    // Version 4 on. How far the team has driven, in metres (the original's 0x1e2b9c0), and
+    // whether 999 km has been passed (0x1e2b9e5).
+    int32_t metres = 0, passed999 = 0;
+    // The original's event history (0x1e2dc44, count 0x1e2dcb8): what has happened since the
+    // last STATUS REPORT, each as three numbers and the message that tells it (F_251660).
+    static constexpr int kEvents = 29;
+    struct Event { uint8_t a = 0, b = 0, c = 0, type = 0; };
+    Event events[kEvents];
+    int32_t eventCount = 0;
+    void addEvent(int type, int a, int b, int c);
+    void clearEvents();  // F_251a30
     SaveData();
 };
 

@@ -8,6 +8,8 @@
 
 namespace rrv {
 
+class Pause;
+
 class Hud {
 public:
     explicit Hud(Renderer& r) : r_(r) {}
@@ -55,11 +57,10 @@ public:
     void gameOver(int ms, int frame);                           // from 0, as the time runs out (F_256900)
     void cover(uint32_t colour);                      // the whole screen (F_21e9b0)
     void countdown(int frame);                        // 1 to kCountdownFrames - 1 (original's F_256f68)
-    void pause(int frame, int chosen, int chosenFor, const std::string& note);
+    void pause(const Pause& p);  // all of the original's pause: menu, retire, the card, the end
     void replay(int frame, int lap, int laps, const char* camera);
     void title(const std::string& s, float y, float scale, uint32_t colour);  // in the large letters
     static constexpr int kSectorFrames = 360, kWrongWayFrames = 120, kCountdownFrames = 283;
-    enum { kCancel, kSound, kRestart, kExit, kPauseItems };
 
 private:
     enum Side { Left, Centre, Right };
@@ -71,7 +72,7 @@ private:
     void fan(const Vec3* at, const uint32_t* colours, int count);
     void fan(const Vec3* at, uint32_t colour, int count);
     void box(float x, float y, float w, float h, uint32_t colour);
-    void line(float x0, float x1, float y, uint32_t from, uint32_t to);
+    void line(float x0, float x1, float y, uint32_t from, uint32_t to, float high = 2);
     float text(int font, float x, float y, const std::string& s, uint32_t colour, bool draw = true);  // gives the width
     void time(float x, float y, const int* offsets, int ms, const int* prefix, uint32_t prefixColour, uint32_t colour);
     void plate(float y);
@@ -79,14 +80,23 @@ private:
     void heading(int frame, const std::string& words, float ruleTo);  // the rule under the words ends at ruleTo
     void panel(int frame);
     void gapDigits(int ms, bool leading, uint32_t colour);  // the gap, in the section display's own digits
+    void ring(int from, int radius, int width);
+    void disc(float scale, uint32_t colour);
+    void runningLine(int x0, int x1, int y, int t, uint32_t colour);
+    void letter3d(char ch, float x, float y, float scale, float rx, float ry, float rise, uint32_t colour);
+    void pauseMenu(const Pause& p);
+    void retiring(const Pause& p);
+    void band();
+    void lapList(const Pause& p, uint32_t white);
+    void asking(const Pause& p);
+    void gpOver(int count);
     void shape(const HudArt::Shape& s, float x, float y, float sx, float sy, float angle, float pivotY, uint32_t colour, int shift = -1);
 
     Renderer& r_;
     HudArt art_;
     int course_ = -1, type_ = -1;
     bool night_ = false;
-    float scaleX_ = 1, scaleY_ = 1, x_ = 0, barMost_ = 0, markY_ = 225;
-    int markFrame_ = 0;  // of the pause menu's mark, which slides to what is chosen
+    float scaleX_ = 1, scaleY_ = 1, x_ = 0, barMost_ = 0;
 };
 
 }  // namespace rrv

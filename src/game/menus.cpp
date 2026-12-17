@@ -583,32 +583,96 @@ void Menus::team(const Team& t) {
 
 // The information: a message of the first of bundle 526's tables, typed out a little more
 // each frame, each letter drawn three times a row apart and coming in over sixteen letters.
-void Menus::info(int message, int which) {
+// F_250e68: the message's page `page` with its codes 38 to 57 filled in. Every code from 2 to
+// 63 of the pages before (but each page's first) moves on the event's byte to use; a number
+// begins it again at 0.
+std::vector<uint16_t> Menus::expand(const uint8_t* table, size_t size, int message, int page) {
+    std::vector<uint16_t> out;
+    infoMore_ = false;
+    const InfoData& d = infoData_;
+    auto code = [&](size_t at) { return at + 2 <= size ? int(u16(table + at)) : 0; };
+    auto byte = [&](int k) {  // 0x1e2dc40 + 4 * event + k
+        const int i = 4 * (d.event - 1) + k;
+        return d.event > 0 && d.events && i >= 0 && i < d.eventBytes ? int(d.events[i]) : 0;
+    };
+    const int count = int(u16(table));
+    size_t at = u32(table + 4 + 4 * size_t(message));
+    int t2 = 0;
+    for (int p = 0; p < page && at < size; ++p) {
+        int c = code(at);
+        at += 2;
+        if (c == 37) continue;
+        do {
+            c = code(at);
+            at += 2;
+            if (c >= 2 && c <= 63) ++t2;
+        } while (c != 37 && at < size);
+    }
+    const uint8_t* letters = words_ ? words_->table(0x329e98) : nullptr;  // ' ' on, four bytes each
+    auto letter = [&](char ch) { return letters && uint8_t(ch) >= 32 && uint8_t(ch) < 120 ? int(u16(letters + 4 * (uint8_t(ch) - 32))) + 64 : 64; };
+    // The first word of each kind of name: kinds by code 40 to 57.
+    auto base = [](int c) { switch (c) { case 40: return 65; case 41: return 68; case 42: return 85; case 43: return 89; case 44: return 92; case 50: return 60; case 51: return 35; case 57: return 80; default: return 0; } };
+    while (at < size) {
+        const int c = code(at);
+        const bool name = c == 38, word = (c >= 40 && c <= 44) || c == 46 || c == 50 || c == 51 || c == 57;
+        const bool number = c == 39 || c == 45 || (c >= 47 && c <= 49) || c == 52 || c == 56;
+        if (name) {
+            for (; t2 < int(d.team.size()) && d.team[size_t(t2)]; ++t2) out.push_back(uint16_t(letter(d.team[size_t(t2)])));
+        } else if (number) {
+            int v = 0;
+            if (c == 39) v = int(d.metres / 1000);
+            else if (c == 45 || c == 47 || c == 48) v = byte(t2);
+            else if (c == 49) v = d.car;
+            else if (c == 52) v = 3;
+            else if (c == 56) v = d.chances;
+            uint16_t digits[16];
+            int n = 0;
+            do { digits[n++] = uint16_t(v % 10 + 97); v /= 10; } while (v != 0 && n < 16);
+            while (n > 0) out.push_back(digits[--n]);
+            t2 = 0;
+        } else if (word) {
+            const int m = base(c) + byte(t2);
+            ++t2;
+            if (m < count && 8 + 4 * size_t(m) <= size)
+                for (size_t w = u32(table + 4 + 4 * size_t(m)); code(w) != 0; w += 2) out.push_back(uint16_t(code(w)));
+        } else {
+            out.push_back(uint16_t(c));
+        }
+        if (c == 37) { infoMore_ = true; break; }
+        if (c == 0) break;
+        at += 2;
+    }
+    return out;
+}
+
+void Menus::info(int message, int which, int page) {
     size_t from = 0, size = 0;
     if (!part(messages_, uint32_t(which), from, size) || size < 4) return;
     const uint8_t* table = &messages_[from];
     if (message >= int(u16(table))) message = 0;
-    if (message != infoMessage_ || which != infoPart_) {
+    if (message != infoMessage_ || which != infoPart_ || page != infoPage_ || infoAgain_) {
         infoMessage_ = message;
         infoPart_ = which;
+        infoPage_ = page;
+        infoAgain_ = false;
         infoShown_ = 0;
         infoSpeed_ = 11;
     }
     if (size < 8 + 4 * size_t(message)) return;
-    size_t at = u32(table + 4 + 4 * size_t(message));
+    const std::vector<uint16_t> codes = expand(table, size, message, page);
     const int shown = infoShown_ >> 4;
     int x = 80, y = 377;
-    for (int i = 0; at + 2 <= size; ++at, ++at) {
-        const int c = u16(table + at);
+    for (int i = 0; size_t(i) < codes.size();) {
+        const int c = codes[size_t(i)];
         if (c == 1 || x >= 497) { x = 80; y += 17; }
         if (c >= 64) {
             const int g = c - 64, ahead = shown - i;
             const int alpha = ahead >= 16 ? 0x7f : (ahead * 8) & 0xff;
             if (g / MenuArt::kGlyphColumns < art_.glyphRows) {
                 const float u = float(art_.glyphU + g % MenuArt::kGlyphColumns * MenuArt::kGlyph), v = float(art_.glyphV + g / MenuArt::kGlyphColumns * MenuArt::kGlyph);
-                int d = -1;
+                int dy = -1;
                 for (int part : {35, 75, 35}) {
-                    quad(float(x), float(y + d++), 16, 16, u, v, 16, 16, uint32_t(int8_t(alpha) * part / 100) & 0xff);
+                    quad(float(x), float(y + dy++), 16, 16, u, v, 16, 16, uint32_t(int8_t(alpha) * part / 100) & 0xff);
                 }
             }
             x += g < 95 ? u16(glyphSteps_ + 2 * size_t(g)) : 16;
@@ -1669,6 +1733,15 @@ void Menus::carSelect(const CarSelect& c) {
     if (c.fadePanel && c.fade > 0) rect(left, 0, wide, 448, uint32_t(c.fade));
 }
 
+// The table's rows: the GPs', the duels' from 6, the classes' from 11, a free run's 14, a 99
+// Trial's 15, Pac-Man's 16, VS 17.
+std::string Menus::raceSubtitle(int mode, int gp, int duel, int taClass) const {
+    if (!words_) return {};
+    const int row = mode == 0 ? std::min(5, std::max(0, gp)) : mode == 1 ? 6 + std::min(4, std::max(0, duel))
+                  : mode == 2 ? (11 + std::min(2, std::max(0, taClass))) : mode == 4 ? 15 : mode == 5 ? 16 : mode == 6 ? 17 : 14;
+    return word(u32(words_->table(kIntroSubtitles + uint32_t(row) * 4)));
+}
+
 void Menus::setIntroLogo(const Page& logo) {
     if (logo.w > 0 && logo.h > 0 && !logo.px.empty()) r_.setHudPage(Renderer::kMenuLogo, logo);
 }
@@ -1773,11 +1846,7 @@ void Menus::courseIntro(const CourseIntro& c) {
         if (a > 0) {
             const int rgb = f2i(ease(f - 240, 80, 120));
             const uint32_t col = (uint32_t(rgb) * 0x01010100u) | uint32_t(a);
-            // The table's rows: the GPs', the duels' from 6, the classes' from 11, a free run's 14,
-            // a 99 Trial's 15, Pac-Man's 16.
-            const int subIdx = c.mode == 0 ? std::min(5, std::max(0, c.gp)) : c.mode == 1 ? 6 + std::min(4, std::max(0, c.duel))
-                             : c.mode == 2 ? (11 + std::min(2, std::max(0, c.taClass))) : c.mode == 4 ? 15 : c.mode == 5 ? 16 : 14;
-            const std::string sub = word(u32(words_->table(kIntroSubtitles + uint32_t(subIdx) * 4)));
+            const std::string sub = raceSubtitle(c.mode, c.gp, c.duel, c.taClass);
             text(7, float(320 - width(7, sub) / 2), float(214 + rise), sub, col);
         }
     }
@@ -2063,6 +2132,57 @@ void Menus::welcome(int c, int frame, int fade) {
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
     guide(11);
     info(14);
+}
+
+void Menus::statusReport(int c, int frame, int fade, const Team& t, int message, int page) {
+    if (!ready()) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight();
+    auto tint = [&](uint32_t col, int alpha) { return (col & 0xffffff00u) | uint32_t(alpha & 255); };
+    hold();
+    if (fade > 0) rect(left, 0, right - left, 448, uint32_t(fade));  // F_25a2d0, before it
+    // The words come in from frame 160: F_250b20 writes each twice, 2 right and down in 246.
+    const int less = f2i(127.f - ease(c - 160, 60, 127));
+    const uint32_t face = this->less(colour(251), less), shade = this->less(colour(246), less);
+    auto two = [&](int font, float x, float y, const std::string& w) {
+        text(font, x, y, w, face);
+        text(font, x + 2, y + 2, w, shade);
+    };
+    const std::string title = word(0x329bf8);
+    two(7, float(320 - width(7, title) / 2), 88, title);
+    two(8, float(320 - width(8, t.name) / 2), 128, t.name);
+    two(7, 210, 167, word(0x329c08));
+    char b[64];
+    std::snprintf(b, sizeof b, "car number : %02d", t.number);
+    two(7, 207, 198, b);
+    // Under a thousand kilometres "%dkm", else "%d,%03dkm"; its "%d,%03d,%03dkm" is never
+    // reached (F_24e298 asks for over 999999 of what is under 1000).
+    const uint32_t km = t.metres / 1000;
+    if (km < 1000) std::snprintf(b, sizeof b, "distance : %ukm", km);
+    else std::snprintf(b, sizeof b, "distance : %u,%03ukm", km / 1000, km % 1000);
+    two(7, 230, 227, b);
+    // The team's colours (F_274638), three rows of four, then their shadow.
+    const int in = f2i(ease(c - 160, 60, 127));
+    for (int k = 0; k < 3; ++k) rect(327, float(169 + 4 * k), 60, 4, tint(teamColours_[size_t(k)], in));
+    rect(329, 171, 60, 12, uint32_t(in));
+    // The WELCOME's letters, faint, from frame 100.
+    const int faint = f2i(ease(c - 100, 60, 16));
+    sprite(103, 0, 0, tint(colour(153), faint));
+    sprite(104, 0, 0, tint(colour(154), faint));
+    sprite(105, 0, 0, tint(colour(155), faint));
+    sprite(106, 0, 0, tint(colour(154), faint));
+    for (int y = 0; y < 448; y += 4) line(left, float(y), right, float(y), colour(159), colour(159));
+    rect(left, 0, right - left, 448, colour(158));
+    const int k = 116 + (frame / 2) % 4;
+    for (int x = int(std::floor(left / 64)); x * 64 < right; ++x)
+        for (int r = 0; r < 8; ++r) sprite(k, float(x * 64), float(r * 64), colour(157));
+    vignette(260, 140, 320, 176);
+    rect(left, 0, right - left, 448, this->less(colour(156), f2i(127.f - ease(c - 80, 60, 127))));
+    release();
+    const MenuArt::Sprite& panel = art_.sprite(27);
+    across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
+    guide(11);
+    info(message, 10, page);
 }
 
 namespace {

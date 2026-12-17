@@ -39,7 +39,7 @@ void copy(const GsMem& gs, uint64_t tex0, int u, int v, int w, int h, Page& to, 
 Page blank(int w, int h) { return {w, h, false, std::vector<uint32_t>(size_t(w) * size_t(h))}; }
 }  // namespace
 
-const HudArt::Spot HudArt::spots[kSpots] = {{0, 520, 384, 104}, {0, 640, 256, 256}, {520, 420, 144, 28}, {780, 290, 132, 96}, {924, 290, 24, 18}, {780, 400, 120, 88}, {600, 560, 4, 4}};
+const HudArt::Spot HudArt::spots[kSpots] = {{0, 520, 384, 104}, {0, 640, 256, 256}, {520, 420, 144, 28}, {300, 640, 160, 112}, {432, 640, 24, 18}, {780, 400, 120, 88}, {600, 560, 4, 4}};
 
 HudArt::Sprite HudArt::sprite(int id) const {
     const uint8_t* p = tables_ + (kSprites - kFonts) + size_t(id) * 24 + 8;
@@ -117,8 +117,9 @@ bool HudArt::loadCourse(Disc& disc, int course, Page& art) {
     GsMem pause, panel, replay;
     if (!part(7, pause) || !part(8, panel) || !part(9, replay)) return false;
     put(pause, 0x2003dc0661411a80, 0, 0, kDisc);
+    // The pause menu's rows (its words, then [Chance ], each 132 by 16), from u 132 its mark
+    // (16 by 18 and 8 by 10), from u 144 v 288 the chance digits 0 to 3 (16 by 16): one copy.
     put(pause, 0x2003dc2661411a80, 0, 256, kPauseWords);
-    put(pause, 0x2003dc2661411a80, 132, 256, kDots);
     put(panel, 0x2003dc05e5419a80, 0, 0, kPanel);
     put(replay, 0x2003dc05e1411a80, 0, 0, kReplay);
     for (int y = 0; y < 4; ++y)
