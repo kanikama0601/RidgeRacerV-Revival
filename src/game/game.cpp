@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <numeric>
 
@@ -21,6 +22,9 @@ constexpr int kCourseCount = int(sizeof kCourses / sizeof kCourses[0]);
 // (AKABEI, AOSUKE, PINKY, GUZUTA), as the executable's list of cars has them.
 constexpr int kCarCount = 27;
 constexpr int kMenuBank = 985;
+// F_24f350 loads these with the menus: the narration (sounds 550-565) and the car select's
+// recording, one bank a side (650 and 700).
+constexpr int kNarrationBank = 981, kShowroomBank[2] = {987, 989};
 // The Namco logo's sound. F_2b5780 loads bank 931 as the logo begins; F_2b57a8 plays its two
 // recordings through F_29fb80 (sounds 98 and 99, the bank's first and second) at pitch 0x3b44,
 // the 44.1 kHz they were made at, and F_296450 then sends the first to the left only and the
@@ -40,7 +44,7 @@ constexpr float kCountdown = 239 / 60.f;
 constexpr float kEffects = 0xb17b / 65536.f, kMusicLevel = 0xb53b / 65536.f;
 struct Tune { const char* name; int file, level; };
 const Tune kMenuTune{"", 3, 0xcb66}, kCarTune{"", 4, 0xc340}, kCountTune{"", 37, 0xffff};
-const Tune kIntroTune{"", 1, 0xffff}, kEndingTune{"", 22, 0xffff};
+const Tune kIntroTune{"", 1, 0xffff}, kEndingTune{"", 22, 0xffff}, kWinReplayTune{"", 19, 0xffff};
 const Tune kSongs[] = {
     {"FOGBOUND", 5, 0xb055}, {"DRFTDVL", 6, 0xd8ef}, {"DAREDEVIL", 7, 0xd2ff}, {"EUPHORIA", 8, 0xffff}, {"SAMURAI ROCKET", 9, 0xcb58},
     {"RARE HERO 2000", 10, 0xb4c4}, {"PARIS", 11, 0xd03e}, {"TSUI TSUI", 12, 0xd34f}, {"BURNOUT", 13, 0xa4e4}, {"ELECTROGRIDE", 14, 0xffff},
@@ -107,6 +111,200 @@ int paintOf(int car, int variant) { return car >= 23 ? car - 23 : variant; }
 int specOf(int car) { return 216 + car; }
 
 // Times are counted in frames.
+}  // namespace
+
+void Game::se(int id, int volume) {
+    for (const auto& b : {beeps_, narration_})
+        if (b && id >= b->first && id < b->first + int(b->waves.size())) {
+            audio_.voices.play(b, id - b->first, Mixer::kPlain, volume, 64, true);
+            return;
+        }
+}
+
+bool Game::voiceOf(int id, std::shared_ptr<const Bank>& bank, int& wave) const {
+    for (const auto& b : {narration_, raceVoices_[0], raceVoices_[1], raceVoices_[2]})
+        if (b && id >= b->first && id < b->first + int(b->waves.size())) {
+            bank = b;
+            wave = id - b->first;
+            return true;
+        }
+    return false;
+}
+
+void Game::voice(int id) {
+    stopVoice();
+    std::shared_ptr<const Bank> b;
+    int w = 0;
+    if (voiceOf(id, b, w)) voice_ = audio_.voices.play(b, w, Mixer::kPlain, 65535, 64, true);
+}
+
+namespace {
+// F_2a0170: 270-316 and 8000-8014 wait their turn; the rest are said at once.
+bool queued(int id) { return (id >= 270 && id < 317) || (id >= 8000 && id < 8015); }
+}  // namespace
+
+void Game::say(int id) {
+    if (!queued(id)) { voice(id); return; }
+    std::shared_ptr<const Bank> b;
+    int w = 0;
+    if (!voiceOf(id, b, w) || said_.size() >= 8) return;
+    const Stream* st = id >= 8000 ? &streams_[id - 8000] : nullptr;
+    // Nothing waiting and nothing said: at once, a streamed one after its gap of quiet (one
+    // of type 0 regardless); else it waits.
+    if (said_.empty() && !audio_.voices.sounding(voice_) && (!st || quiet_ >= st->gap || st->type == 0)) {
+        voice(id);
+        return;
+    }
+    said_.push_back({id, 0});
+}
+
+void Game::sayFrame() {
+    const bool busy = audio_.voices.sounding(voice_);
+    quiet_ = busy ? 0 : std::min(quiet_ + 1, 0xffff);
+    if (!said_.empty() && !busy) {
+        const int id = said_.front().id;
+        const Stream* st = id >= 8000 ? &streams_[id - 8000] : nullptr;
+        if (!st || quiet_ >= st->gap || st->type == 0) {
+            said_.erase(said_.begin());
+            voice(id);
+        }
+    }
+    // Each waits as long as its own (a bank's from its list, a stream's from 0x310e10).
+    for (size_t i = 0; i < said_.size();) {
+        Said& k = said_[i];
+        ++k.age;
+        std::shared_ptr<const Bank> b;
+        int w = 0;
+        const bool gone = k.id >= 8000 ? streams_[k.id - 8000].type != 0 && k.age > streams_[k.id - 8000].life
+                                       : voiceOf(k.id, b, w) && k.age > b->waves[size_t(w)].hold;
+        if (gone) said_.erase(said_.begin() + long(i));
+        else ++i;
+    }
+}
+
+namespace {
+// F_298ff0's banks by the race's mode (0x1dbe520 through the table at 0x32dbb0), here by
+// the port's numbering of the modes.
+int modeVoiceBank(int mode) {
+    switch (mode) {
+    case 0: return 911;  // Grand Prix
+    case 1: return 915;  // duel
+    case 2: return 921;  // time attack
+    case 4: return 917;  // free run
+    case 5: return 913;  // 99 Trial
+    case 6: return 919;  // Pac-Man
+    default: return -1;
+    }
+}
+constexpr int kRaceVoiceBank = 927, kFirstStream = 1097;
+constexpr uint32_t kStreams = 0x310e10;
+// The stream's pitch, 0xeb3 (F_297390): 44.1 kHz, as a note at 48 kHz.
+constexpr int kStreamNote = 62 << 8 | 68;
+}  // namespace
+
+void Game::readRaceVoices(RaceVoices& v, int mode, int time, bool lastRace) {
+    const int bank = modeVoiceBank(mode);
+    for (int k = 0; k < 2; ++k) {
+        auto b = std::make_shared<Bank>();
+        if (b->load(disc_, k ? kRaceVoiceBank : bank)) v.banks[k] = b;
+    }
+    // Each of 8000-8014 from one of its takes, as F_298ff0 picks them with rand().
+    auto pick = [](int n) { return std::rand() % n; };
+    int files[15];
+    files[0] = 1097 + (std::rand() & 1);
+    files[1] = 1099;
+    files[2] = 1100;
+    files[3] = 1101 + pick(3);
+    files[4] = 1104 + (std::rand() & 1);
+    files[5] = 1106 + pick(3);
+    files[6] = 1109 + (std::rand() & 1);
+    files[7] = 1111;
+    files[8] = 1112;
+    // 8009 and 8010 two different takes of the three, 8011 and 8012 likewise.
+    for (int k = 0; k < 2; ++k) {
+        const int r = pick(3), from = k ? 1116 : 1113;
+        files[9 + 2 * k] = r == 0 ? from + 1 : from;
+        files[10 + 2 * k] = r == 2 ? from + 1 : from + 2;
+    }
+    files[13] = 1119 + pick(5);
+    // 8014's: a GP's last race its own, else by the time of day (0x1dbe53c, 2 its third).
+    files[14] = lastRace ? 1126 : time == 2 ? 1125 : 1124;
+    auto s = std::make_shared<Bank>();
+    s->first = 8000;
+    const uint8_t* info = disc_.table(kStreams);
+    std::vector<uint8_t> f;
+    for (int k = 0; k < 15; ++k) {
+        f.clear();
+        disc_.load(files[k], f);
+        s->addStream(f.data(), f.size(), kStreamNote);  // empty if unread: nothing is said
+        if (info) {
+            const uint8_t* e = info + size_t(files[k] - kFirstStream) * 16;
+            v.streams[k] = {int(u32(e)), int(u32(e + 4)), int(u32(e + 8))};
+        }
+    }
+    v.banks[2] = s;
+}
+
+void Game::useRaceVoices(RaceVoices& v) {
+    for (int k = 0; k < 3; ++k) raceVoices_[k] = v.banks[k];
+    std::copy(v.streams, v.streams + 15, streams_);
+}
+
+// The race's own: the countdown's four (F_256f68, on its frames 40, 110, 170 and 240, each
+// after the last), 240 frames into the race the mode's greeting (F_212120's state 3), and in a
+// Grand Prix each place won or lost, and the car ahead come near (F_216cd0). None in a replay.
+void Game::sayRace() {
+    if (replay_ || radio_) return;
+    if (countdownFrame_ == 1) countSaid_ = 0;
+    static const int kCountFrames[4] = {40, 110, 170, 240};
+    if (countSaid_ < 4 && countdownFrame_ == kCountFrames[countSaid_]) say(300 + countSaid_++);
+    if (state_ != Race) return;
+    if (++raceFrame_ == 240) say(mode_ == kGrandPrix ? 8008 : 270);
+    if (mode_ != kGrandPrix || rivals_.empty()) return;
+    const int at = place_ - 1, was = placeWas_ - 1;
+    placeWas_ = place_;
+    // Near the car ahead: within 2500 of it (0xdb4), once each until the place is lost.
+    const Vehicle* ahead = nullptr;
+    for (const Rival& r : rivals_)
+        if (r.car.distCm > v_.distCm && (!ahead || r.car.distCm < ahead->distCm)) ahead = &r.car;
+    const bool near = ahead && ahead->distCm - v_.distCm < 2500;
+    if (at == 2 && !nearSaid_[1] && near) { say(8004); nearSaid_[1] = true; }
+    else if (at == 1 && lap_ == laps() && !nearSaid_[0] && near) { say(8003); nearSaid_[0] = true; }
+    if (nearSaid_[1] && at >= 4) nearSaid_[1] = false;
+    if (nearSaid_[0] && at >= 3) nearSaid_[0] = false;
+    if (was > at && at < 4) say(at & 1 ? 8009 : 8010);
+    if (was >= 0 && was < at) say(at & 1 ? 8011 : 8012);
+}
+
+// F_214d38, as the car crosses the line (`line` its count of crossings): at the finish, a Grand
+// Prix's verdict (314 first, 316 out, 315 or 270 through) or the other modes' 271; on the last
+// lap 8007, or a Grand Prix's 311 in the lead and 312 behind; else the laps to go.
+void Game::sayLap(int line) {
+    if (replay_ || radio_) return;
+    const int total = laps();
+    if (line > total) {
+        if (mode_ == kGrandPrix) {
+            if (rivals_.empty()) return;
+            const int at = place_ - 1, need = gpRace_[gp_][gpAt_].qualify;
+            say(at == 0 ? 314 : at >= need ? 316 : at >= 3 || need == 2 ? 270 : 315);
+        } else say(271);
+        return;
+    }
+    if (line == total) { say(mode_ != kGrandPrix ? 8007 : place_ == 1 ? 311 : 312); return; }
+    switch (total - line + 1) {
+    case 2: say(304); break;
+    case 3: say(305); break;
+    case 4: say(306); break;
+    case 5: say(307); break;
+    case 6: say(308); break;
+    case 10: say(309); break;
+    case 50: say(273); break;
+    case 99: say(272); break;
+    default: break;
+    }
+}
+
+namespace {
 int milliseconds(float t) { return int(std::lround(t * 60) * 1000 / 60); }
 
 std::string clock(float t) {
@@ -125,6 +323,12 @@ bool Game::open(const std::string& path, const std::string& savePath) {
     audio_.voices.setSteadyLevel(kEffects);
     auto beeps = std::make_shared<Bank>();
     if (beeps->load(disc_, kMenuBank)) beeps_ = beeps;  // without it the menus are silent
+    auto narration = std::make_shared<Bank>();
+    if (narration->load(disc_, kNarrationBank)) narration_ = narration;
+    for (int k = 0; k < 2; ++k) {
+        auto side = std::make_shared<Bank>();
+        if (side->load(disc_, kShowroomBank[k])) showroomBanks_[k] = side;
+    }
     gpRead_ = gpTables();
     name_ = disc_.text(kDefaultName);
     // Without its pictures the course and car are chosen straight away, as before.
@@ -384,6 +588,11 @@ void Game::resetRace() {
     std::fill(lapMs_, lapMs_ + 3, -1);
     sectorAt_ = sectorFrom_ = replayFrame_ = countdownFrame_ = 0;
     sectorFrame_ = leadFrame_ = wrongFrame_ = -1;
+    said_.clear();
+    stopVoice();
+    countSaid_ = raceFrame_ = 0;
+    nearSaid_[0] = nearSaid_[1] = false;
+    placeWas_ = place_;
 }
 
 // Two places divide each lap in three.
@@ -570,15 +779,19 @@ void Game::hear() {
         return;
     }
     fade_ = state_ == Countdown ? std::min(1.f, (kCountdown - countdown_) * 4) : state_ == Finished && !replay_ ? clampf(1 - (finished_ * 60 - 180) / 50, 0, 1) : 1;
-    audio_.voices.setLevel(kEffects * fade_);
-    audio_.music.setFade(fade_);
+    if (radio_) {
+        djLevels();  // the DJ's groups
+    } else {
+        audio_.voices.setLevel(kEffects * fade_);
+        audio_.music.setFade(fade_);
+    }
     CarSound::Ear ear;
     const Camera c = camera();
-    ear.replay = replay_;
-    ear.inside = cam_ && !replay_;
+    ear.replay = replay_ || radio_;
+    ear.inside = cam_ && !replay_ && !radio_;
     ear.eye = toView(c.eye);
     ear.look = norm(toView(c.at) - ear.eye);
-    if (replay_) {
+    if (replay_ || radio_) {
         const bool own = replayView_ < 2;
         ear.cut = replayView_ != hearView_ || (own && cameras_.cut(replayView_));
         hearView_ = replayView_;
@@ -586,7 +799,7 @@ void Game::hear() {
         const float ahead = dot(d, ear.look), aside = std::sqrt(std::max(0.f, dot(d, d) - ahead * ahead));
         ear.seesCar = ahead > 0 && aside < ahead * std::tan(c.fovY / 2) * float(r_.width()) / float(r_.height());
     }
-    sound_.step(audio_.voices, v_, road_, courseId_, model_, ear);
+    sound_.step(audio_.voices, v_, road_, courseId_, radio_ && !rivals_.empty() ? rivals_[0].model : model_, ear);
 }
 
 void Game::startReplay() {
@@ -601,7 +814,17 @@ void Game::startReplay() {
     replay_ = true;
     hearView_ = -1;
     state_ = Countdown;
-    playSong();
+    // The replay of a GP's last race, won: the tune of its own (F_216628 starts track 20,
+    // R5.ALL 19, when 0x1dbe884 is set and the player's place 0x1dbf234 is the first), the
+    // one with the radio's words in it. Any other replay: the race's own.
+    if (lastGpRace() && finishPlace_ == 1) audio_.music.play(kWinReplayTune.file, float(kWinReplayTune.level) / 65536 * kMusicLevel);
+    else playSong();
+}
+
+// The original's 0x1dbe884, set by F_281f58 as a GP race is entered: its fourth race, or
+// the first of the fifth GP (whose only race it is).
+bool Game::lastGpRace() const {
+    return mode_ == kGrandPrix && (gpAt_ == 3 || (gp_ == 4 && gpAt_ == 0));
 }
 
 // The original's chase view: it turns after the car by a fixed share each frame, and
@@ -647,7 +870,7 @@ void Game::step(const Controls& given) {
     if (driving && replay_) {
         if (replayAt_ >= record_.size()) { afterRace(); return; }
         c = record_[replayAt_++];
-    } else if (driving) {
+    } else if (driving && !radio_) {
         if (state_ == Countdown && !replayAt_) record_.clear();
         if (state_ == Finished) c = v_.coast(road_);
         record_.push_back(c);
@@ -656,6 +879,16 @@ void Game::step(const Controls& given) {
     // As the original's frame: each car's neighbours from where all were, then the player,
     // then the rivals, then the cars that touch, then the places.
     auto drive = [&](Vehicle::Phase phase) {
+        if (radio_) {
+            // The radio's run: the rivals alone; the camera and the ear follow the first.
+            std::vector<const Vehicle*> cars;
+            for (const Rival& r : rivals_) cars.push_back(&r.car);
+            listNeighbours(cars, -1, road_.lengthCm, near_);
+            near_.insert(near_.begin(), Neighbours{});
+            stepRivals(phase);
+            if (!rivals_.empty()) v_ = rivals_[0].car;
+            return;
+        }
         if (!rivals_.empty()) {
             std::vector<const Vehicle*> cars{&v_};
             for (const Rival& r : rivals_) cars.push_back(&r.car);
@@ -678,6 +911,8 @@ void Game::step(const Controls& given) {
         }
         follow();
         if (replay_) cameras_.step(v_, road_, lap_);
+        sayRace();
+        sayFrame();
         hear();
         return;
     }
@@ -707,8 +942,10 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); saveAskFrame(); saveFilesFrame(); }
+    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); }
     if (state_ != Race && state_ != Finished) return;
+    if (radio_) fmFrame();
+    if (state_ != Race && state_ != Finished) return;  // left the radio
     if (replay_) ++replayFrame_;
     countSections();
     countOver();
@@ -721,8 +958,10 @@ void Game::step(const Controls& given) {
     const CarLight l = ambience_.light(road_, v_.point, v_.place);
     Vec3 lit = l.ambient;
     for (int k = 0; k < 3; ++k) lit = lit + l.colour[k] * std::max(l.to[k].y, 0.f);
-    effects_.step(v_, road_, model_, {std::min(lit.x / 2, 1.f), std::min(lit.y / 2, 1.f), std::min(lit.z / 2, 1.f)});
-    if (replay_) cameras_.step(v_, road_, lap_);
+    if (!radio_) effects_.step(v_, road_, model_, {std::min(lit.x / 2, 1.f), std::min(lit.y / 2, 1.f), std::min(lit.z / 2, 1.f)});
+    if (replay_ || radio_) cameras_.step(v_, road_, lap_);
+    sayRace();
+    sayFrame();
     hear();
     if (state_ == Finished && !replay_) {
         clockTime();
@@ -765,6 +1004,7 @@ void Game::step(const Controls& given) {
         // A Grand Prix's first crossing of the line starts the race information, on the count
         // the section display behind uses (as the original's lap change, 0x215334).
         if (lap_ == 0 && mode_ == kGrandPrix && !rivals_.empty() && !replay_) sectorFrame_ = 0;
+        const int line = lap_ + 1;
         ++lap_;
         if (mode_ != kFreeRun && lap_ > laps()) {
             lap_ = laps();
@@ -782,6 +1022,7 @@ void Game::step(const Controls& given) {
                 keep();
             }
         }
+        if (mode_ != kFreeRun || line <= laps()) sayLap(line);
     }
 }
 
@@ -848,8 +1089,12 @@ bool Game::readRivals(RivalsRead& r) {
         first = mode_ == kPacMan ? 8 : duel_;
         count = mode_ == kPacMan || duel_ == 4 ? 4 : 1;
     }
+    // RIDGE CITY FM's run (race type 8): no player, as many rivals as the table's first word.
+    if (radio_) file = kFmRivalFile;
     std::vector<uint8_t> f;
-    if (!disc_.load(file, f) || f.size() < 4 + 276 * size_t(first + count)) return false;
+    if (!disc_.load(file, f) || f.size() < 4) return false;
+    if (radio_) count = std::clamp(int(u32(f.data())), 1, kRivals + 1);
+    if (f.size() < 4 + 276 * size_t(first + count)) return false;
     std::vector<Rival::Entry>& e = r.entries;
     e.assign(static_cast<size_t>(count), {});
     for (int i = 0; i < count; ++i)
@@ -857,7 +1102,7 @@ bool Game::readRivals(RivalsRead& r) {
     // Places from 14 less the cars (the player last, 13) on; Pac-Man's ghosts swapped four
     // times, two places of chance each (the original draws them from its shared sequence).
     r.seed = seedFrom_;
-    for (int i = 0; i < count; ++i) r.grid.push_back(kRivals + 1 - count - 1 + i);
+    for (int i = 0; i < count; ++i) r.grid.push_back(kRivals + 1 - count - (radio_ ? 0 : 1) + i);
     if (mode_ == kPacMan)
         for (int k = 0; k < 4; ++k) {
             r.seed = r.seed * 0x41c64e6du + 0x3039u;
@@ -949,7 +1194,8 @@ void Game::stepRivals(Vehicle::Phase phase) {
         r.car.draft[1] = near_[1 + i].ahead[1].car;
         r.step(road_, near_[1 + i], v_, phase, gridFrame_);
     }
-    std::vector<Vehicle*> cars{&v_};
+    std::vector<Vehicle*> cars;
+    if (!radio_) cars.push_back(&v_);  // the radio's run has no player's car
     for (Rival& r : rivals_) cars.push_back(&r.car);
     touchCars(cars, road_);
     if (phase == Vehicle::Grid) ++gridFrame_;
@@ -1231,9 +1477,42 @@ void Game::modesFrame() {
             } else toScreen(kSetup);
             return;
         }
+        // Its name, said on the first frame of the black (F_2751a8: 470 + 2 * its message).
+        if (modeOut_ == 0) se(550 + 2 * mode_);
         modeOut_ += 4;
     }
     if (modeCounter_ != 0x77) ++modeCounter_;
+}
+
+// Each race mode's screens (27-33, F_281f58 to F_283418) count their frames from SELECT RACE
+// MODE, which ends any narration and holds the count at 0 (F_2751a8); at the mode's frame the
+// narration is said, if the mode is still at its first choice (0x1e2f044's states before it).
+void Game::narrationFrame() {
+    if (screen_ == kRaceModes) {
+        stopVoice();
+        voiceAt_ = 0;
+        return;
+    }
+    if (voiceAt_ < 0 || state_ != Menu) return;
+    struct Says { Mode mode; int frame, id; bool stop; };
+    static const Says kSays[] = {
+        {kGrandPrix, 60, 551, false}, {kDuel, 30, 553, true}, {kTimeAttack, 30, 555, true},
+        {kFreeRun, 60, 559, true},    {kTrial, 60, 561, true}, {kPacMan, 20, 563, true},
+    };
+    ++voiceAt_;
+    for (const Says& k : kSays) {
+        if (k.mode != mode_ || voiceAt_ != k.frame) continue;
+        const bool first = mode_ == kGrandPrix   ? screen_ == kGpSelect && gpState_ == 0
+                           : mode_ == kDuel      ? screen_ == kDuelSelect && dsState_ < 2
+                           : mode_ == kTimeAttack ? screen_ == kTaClass && taState_ < 2
+                           : mode_ == kFreeRun   ? screen_ == kPickCourse
+                                                 : screen_ == kLoading || screen_ == kCarSelect;
+        if (first) {
+            if (k.stop) stopVoice();
+            voice(k.id);
+        }
+    }
+    if (voiceAt_ >= 60) voiceAt_ = -1;  // said, or not at all
 }
 
 void Game::toCourses(bool first) {
@@ -1397,7 +1676,7 @@ void Game::gpFrame() {
         else gpInfo_ = 50;
         if (gpState_ == 3 || (gpCount_ >= 181 && accept)) {
             if (gpClass_ == 1 && locked(gpSeries_)) {
-                beep(kNotice);
+                se(kRefused);
                 gpInfo_ = 5;
                 gpTimer_ = -120;
             } else {
@@ -1806,6 +2085,13 @@ void Game::startCarSelect() {
     csKeys_ = {};
     toScreen(kCarSelect);
     audio_.music.play(kCarTune.file, float(kCarTune.level) / 65536 * kMusicLevel);
+    // F_2693e0, on the black's first frame: the narration ends, and sounds 650 and 700 (banks
+    // 987 and 989) play a side each through F_29fb80, as the logo's do.
+    stopVoice();
+    for (int k = 0; k < 2; ++k) {
+        audio_.voices.release(showroomSound_[k]);
+        if (showroomBanks_[k]) showroomSound_[k] = audio_.voices.play(showroomBanks_[k], 0, kLogoPitch, 65535, k ? 0 : 127, true);
+    }
 }
 
 void Game::carSelectFrame() {
@@ -1925,7 +2211,7 @@ void Game::carSelectFrame() {
             csFade_ = std::max(0, csOut_);
             if (csOut_ <= 0) csFadeState_ = kCsConfirmLive;
         } else if (csFadeState_ == kCsConfirmLive) {
-            if (accept) { beep(kOpen); csFadeState_ = kCsFadeRace; csOut_ = 0; }
+            if (accept) { beep(kChoose); csFadeState_ = kCsFadeRace; csOut_ = 0; }
             else if (in.back) { beep(kBack); csFadeState_ = kCsFadeTrans; csOut_ = 0; }
         }
         return;
@@ -1961,8 +2247,8 @@ void Game::carSelectFrame() {
         csInfo_ = csCount_ < 270 ? 63 : curBody + 1;
         csGuide_ = 1;
         if (csFadeState_ == kCsLive && csCount_ >= 270) {
-            if (in.left && csAt_ > 0) { --csAt_; beep(kMove); }
-            else if (in.right && csAt_ + 1 < n) { ++csAt_; beep(kMove); }
+            if (in.left && csAt_ > 0) { --csAt_; beep(kTick); }
+            else if (in.right && csAt_ + 1 < n) { ++csAt_; beep(kTick); }
             if (in.next) {
                 // Each car again in the next paint, the nearest first; until then, as it was.
                 variant_ = (variant_ + 1) % Car::kVariants;
@@ -1979,6 +2265,7 @@ void Game::carSelectFrame() {
                 beep(kChoose);
             } else if (in.back) {
                 beep(kBack);
+                for (Voice& v : showroomSound_) audio_.voices.release(v);  // F_29fc78
                 csFadeState_ = kCsFadeBack;
                 csOut_ = 0;
             }
@@ -1988,8 +2275,8 @@ void Game::carSelectFrame() {
         csInfo_ = curEntry + 22;
         csGuide_ = ne >= 2 ? 1 : 12;
         if (csFadeState_ == kCsLive) {
-            if (ne >= 2 && in.left && csEngAt_ > 0) { --csEngAt_; beep(kMove); }
-            else if (ne >= 2 && in.right && csEngAt_ + 1 < ne) { ++csEngAt_; beep(kMove); }
+            if (ne >= 2 && in.left && csEngAt_ > 0) { --csEngAt_; beep(kTick); }
+            else if (ne >= 2 && in.right && csEngAt_ + 1 < ne) { ++csEngAt_; beep(kTick); }
             if (accept) { csTransAnim_ = manual_ ? 16 : 0; csPhase_ = 2; beep(kChoose); }
             else if (in.back) { csPhase_ = 0; beep(kBack); }
         }
@@ -2050,7 +2337,7 @@ void Game::menu(const Input& in) {
         move(topChoice_, Menus::kTopItems);
         if (!ok) break;
         const bool on[Menus::kTopItems] = {true, teamReady_, false, !savePath_.empty(), true};
-        if (!on[topChoice_]) { beep(kNotice); break; }
+        if (!on[topChoice_]) { beep(kChoose); se(kRefused); break; }
         beep(kChoose);
         if (topChoice_ == Menus::kNewEntry) { menus_.resetPanel(); toIntro(); }
         else if (topChoice_ == Menus::kContinue) { restore(); menus_.resetPanel(); toModes(kModes); }
@@ -2080,7 +2367,7 @@ void Game::menu(const Input& in) {
             beep(kMove);
         }
         if (ok && (modeChoice_ == kDesign || modeChoice_ == kGarage || modeChoice_ == kRecord || (modeChoice_ == kSave && savePath_.empty())))
-            beep(kNotice);  // DESIGN, GARAGE and RECORD are not here yet
+            beep(kChoose), se(kRefused);  // DESIGN, GARAGE and RECORD are not here yet
         else if (ok) {
             beep(kChoose);
             if (modeChoice_ == kRace) toModes(kRaceModes);
@@ -2105,7 +2392,7 @@ void Game::menu(const Input& in) {
         // EXIT goes back to SELECT GAME MODE as it is, at RACE, without coming in again.
         auto leave = [&] { toModes(kModes); modeState_ = 1; };
         if (ok && m == kModeExit) { beep(kChoose); leave(); }
-        else if (ok && m == kGrandPrix && !gpRead_) beep(kNotice);
+        else if (ok && m == kGrandPrix && !gpRead_) { se(kRefused); beep(kChoose); }
         else if (ok) { beep(kChoose); mode_ = m; modeState_ = 2; modeOut_ = 0; }
         else if (in.back) {
             beep(kBack);
@@ -2123,7 +2410,8 @@ void Game::menu(const Input& in) {
             if (optionsFrom_ == kModes) toModes(kModes);
             else toScreen(kTop);
             keep();
-        } else if (by && optionChoice_ == kGearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
+        } else if (ok && optionChoice_ == kRadio) { beep(kChoose); toFmTime(); }
+        else if (by && optionChoice_ == kGearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
         else if (by && optionChoice_ == kMusic) { song_ = (song_ + by + kSongCount + 2) % (kSongCount + 2); beep(kMove); }
         else if (by && optionChoice_ == kView) { cam_ ^= 1; beep(kMove); }
         break;
@@ -2144,8 +2432,9 @@ void Game::menu(const Input& in) {
     case kSaveFiles:
     case kEntry:
     case kWelcome:
+    case kFmTime:
         // Taken by its frame.
-        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_, &nkKeys_}) {
+        for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_, &nkKeys_, &fmKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
             k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
             k->next |= in.next;
@@ -2180,6 +2469,9 @@ std::string Game::songName() const {
 
 void Game::menuHud() {
     switch (screen_) {
+    case kFmTime:
+        menus_.fmTime(fmTime_, fmFade_);
+        break;
     case kTop:
         menus_.top(screenFrame_, topChoice_);
         break;
@@ -2217,7 +2509,7 @@ void Game::menuHud() {
     }
     case kOptions: {
         // The original's option screen was not followed; these are this game's own.
-        const std::vector<Menus::Item> items = {{"TRANSMISSION", manual_ ? "MT" : "AT"}, {"MUSIC", songName()}, {"VIEW", cam_ ? "DRIVER" : "BEHIND"}, {disc_.text(kExitWord), ""}};
+        const std::vector<Menus::Item> items = {{"TRANSMISSION", manual_ ? "MT" : "AT"}, {"MUSIC", songName()}, {"VIEW", cam_ ? "DRIVER" : "BEHIND"}, {"RIDGE CITY FM", ""}, {disc_.text(kExitWord), ""}};
         menus_.list(disc_.text(kOptionWord), items, optionChoice_, optionChoice_ == kOptionExit ? disc_.text(kBackNote) : std::string());
         break;
     }
@@ -2415,8 +2707,13 @@ void Game::menuHud() {
 void Game::update(const Input& in, float seconds) {
     if (seconds > 0) fps_ += (1 / seconds - fps_) * 0.05f;
     if (in.camera && replay_) replayView_ = (replayView_ + 1) % 3;
-    else if (in.camera) cam_ ^= 1;
-    if (replay_ && state_ != Paused) {
+    else if (in.camera && !radio_) cam_ ^= 1;
+    if (radio_ && state_ != Menu) {
+        // The DJ's buttons, taken by the run's next frame.
+        Input& k = fmKeys_;
+        k.accept |= in.accept, k.start |= in.start, k.back |= in.back;
+        k.up |= in.up, k.down |= in.down, k.left |= in.left, k.right |= in.right;
+    } else if (replay_ && state_ != Paused) {
         if (in.accept || in.start) afterRace();
     } else if (state_ == PreRace) {
         if ((in.start || in.accept) && !preRaceSkipping_ && preRaceFrame_ >= 30) {
@@ -2506,14 +2803,14 @@ Camera Game::camera() const {
         return viewFrom(w.eye, w.at, down * -std::cos(w.roll) + right * std::sin(w.roll), w.zoom);
     }
     // Going the wrong way, the original's replay stays behind the car.
-    if (replay_ && replayView_ < 2 && !(v_.alongRoad && v_.speed > 5)) {
+    if ((replay_ || radio_) && replayView_ < 2 && !(v_.alongRoad && v_.speed > 5)) {
         const View w = cameras_.view(replayView_, v_, road_);
         if (w.zoom > 1) {
             const Vec3 f = norm(w.at - w.eye), right = norm(cross({0, 1, 0}, f)), down = cross(f, right);
             return viewFrom(w.eye, w.at, down * -std::cos(w.roll) + right * std::sin(w.roll), w.zoom);
         }
     }
-    const bool inside = cam_ && !replay_;
+    const bool inside = cam_ && !replay_ && !radio_;
     const Mat3 m = inside ? v_.toWorld : bodyToWorld(view_);
     const Vec3 eye = v_.pos + (inside ? m * Vec3{0, 0, v_.nose - 1} + Vec3{0, -0.35f, 0} : m * Vec3{0, -1.2f, v_.tail - reach_});
     return viewFrom(eye, eye + m * ahead * 10, m * Vec3{0, -1, 0}, 530);
@@ -2688,12 +2985,12 @@ void Game::draw() {
     }
     visibleBlocks();
     r_.drawCourse(blocks_);
-    if (cam_ == 0 || state_ == Menu || state_ == PreRace || replay_) {
+    if (!radio_ && (cam_ == 0 || state_ == Menu || state_ == PreRace || replay_)) {
         r_.drawCar(poseOf(v_, model_, lamps_, popup_));
         drawHeadlights(view);
     }
     if (state_ != Menu) drawRivals(view);
-    if (state_ != Menu) effects_.draw(r_, v_);
+    if (state_ != Menu && !radio_) effects_.draw(r_, v_);
     course_.watchGlares(view.eye, norm(view.at - view.eye), r_.glareReach(), blocks_);
     r_.drawGlares(blocks_);
     r_.endEffects();
@@ -2703,6 +3000,7 @@ void Game::draw() {
 }
 
 void Game::raceHud() {
+    if (radio_) { fmHud(); return; }
     if (replay_) {
         static const char* const kViews[] = {"Normal", "Race Analysis", "Car View"};
         display_.replay(replayFrame_, std::max(1, lap_), laps(), kViews[replayView_]);
@@ -2913,6 +3211,13 @@ void Game::loadRaceThen(int course, int car, int time, bool rivals, std::functio
     }
     car = (car + kCarCount) % kCarCount;
     loadCourseStep(course, time);
+    {
+        // Read again for each race, as F_298ff0 does: the takes are picked afresh.
+        auto voices = std::make_shared<RaceVoices>();
+        const int mode = mode_;
+        const bool last = lastGpRace();
+        loader_.add({[=] { readRaceVoices(*voices, mode, time, last); return true; }, [=] { useRaceVoices(*voices); return true; }});
+    }
     auto k = std::make_shared<CarRead>();
     loader_.add({[=] { return readCar(*k, car, variant_); }, [=] { return useCar(*k); }});
     if (rivals) {
@@ -2955,7 +3260,7 @@ void Game::loadRaceThen(int course, int car, int time, bool rivals, std::functio
             toMenu(false);
         }
         then();
-        toCourseIntro();
+        if (!radio_) toCourseIntro();  // the radio's run begins at once
     });
 }
 
@@ -3041,7 +3346,7 @@ void Game::courseIntroFrame() {
                 ciBgmWas_ = ciBgm_;
                 ciBgm_ = (ciBgm_ + delta + 16) % 16;
                 ciBgmCount_ = 0;
-                beep(kMove);
+                beep(kTick);  // F_27ac28: F_24d868's sound 3
                 if (ciBgm_ == 0) song_ = kSongCount + 1;
                 else if (ciBgm_ == 1) song_ = 1 + kCourseSong[courseId_];
                 else {
@@ -3155,7 +3460,8 @@ void Game::toEntry(int state) {
 // rows; up and down past the edge scroll its eight rows four at a time. A letter is added
 // (a space only after another letter); BS, or back, takes the last off, or the whole name
 // when none was typed; START goes to OK. OK with no name, or one that begins with a space,
-// is refused. 1: taken; -1: EXIT.
+// is refused. Its sounds: 10 a move, 4 a letter, 5 BS, EXIT and back; 2 the name taken, 565
+// and 2 one refused; START's move to OK, none. 1: taken; -1: EXIT.
 int Game::nameKeys(const Input& in) {
     Menus::Entry& e = en_;
     std::string& name = e.state == 1 ? e.team : e.driver;
@@ -3167,14 +3473,14 @@ int Game::nameKeys(const Input& in) {
         else name.clear();
     };
     auto ok = [&] {
-        if (name.empty() || name[0] == ' ') { beep(kNotice); return 0; }
+        if (name.empty() || name[0] == ' ') { se(kRefused); beep(kChoose); return 0; }
         beep(kChoose);
         return 1;
     };
-    if (in.right) { beep(kMove); e.column = e.column == last ? 0 : e.column + 1; }
-    else if (in.left) { beep(kMove); e.column = e.column == 0 ? last : e.column - 1; }
+    if (in.right) { beep(kPage); e.column = e.column == last ? 0 : e.column + 1; }
+    else if (in.left) { beep(kPage); e.column = e.column == 0 ? last : e.column - 1; }
     else if (in.up) {
-        beep(kMove);
+        beep(kPage);
         if (e.row == 0) {
             if (e.scroll) --e.scroll;
             else e.row = 3, e.scroll = 4;
@@ -3183,27 +3489,27 @@ int Game::nameKeys(const Input& in) {
             --e.row;
         }
     } else if (in.down) {
-        beep(kMove);
+        beep(kPage);
         if (e.row == 3) {
             if (e.scroll == 4) e.scroll = e.row = 0;
             else ++e.scroll;
         } else ++e.row;
     } else if (in.accept && !in.start) {
         if (e.column == 14) {
-            if (e.row == 1) { beep(kBack); rub(); }
+            if (e.row == 1) { beep(kErase); rub(); }
             else if (e.row == 2) done = ok();
-            else { beep(kBack); done = -1; }
+            else { beep(kErase); done = -1; }
         } else {
             const uint8_t* letters = disc_.table(kNameLetters);
             const char c = letters ? char(letters[(e.scroll + e.row) * 14 + e.column]) : ' ';
-            if (c == ' ' && enLen_ == 0) beep(kNotice);
+            if (c == ' ' && enLen_ == 0) { se(kRefused); beep(kChoose); }
             else {
-                beep(kChoose);
+                beep(kType);
                 if (size_t(enLen_) < most) { name.resize(size_t(enLen_)); name += c; ++enLen_; }
             }
         }
     } else if (in.back) {
-        beep(kBack);
+        beep(kErase);
         if (e.column == 14 && e.row == 3) done = -1;
         else rub();
     }
@@ -3326,7 +3632,7 @@ void Game::welcomeFrame() {
     nkKeys_ = {};
     ++menuFrame_;
     ++wcFrame_;
-    if (!wcLeaving_ && in.accept) { beep(kMove); wcLeaving_ = true; }
+    if (!wcLeaving_ && in.accept) { beep(kPage); wcLeaving_ = true; }
     if (!wcLeaving_) return;
     wcOut_ += 4;
     if (wcOut_ >= 0x80) toModes(kModes);
@@ -3407,7 +3713,7 @@ void Game::saveFilesFrame() {
             sfInfo_ = sfLoad_ ? kCardPickLoad : kCardPickSave;
             beep(kMove);
         } else if (ok && sfLoad_ && !slots_[sfAt_].used) {
-            beep(kNotice);
+            se(kRefused);
             sfInfo_ = kCardEmpty;
         } else if (ok) {
             beep(kChoose);

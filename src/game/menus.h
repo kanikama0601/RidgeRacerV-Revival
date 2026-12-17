@@ -104,6 +104,18 @@ public:
         int info = 26;    // message index in part 4 of bundle 526
     };
     void timeOfDay(const TimeOfDay& tod, const Team& t);
+    // RIDGE CITY FM's: SELECT TIME OF DAY (F_291cf8, screens 10 and 11), and the words over
+    // the radio's run (F_2a50d8).
+    void fmTime(int at, int fade);
+    struct Radio {
+        bool shown = true;      // 0x332cc0: the line, the program, the arrows
+        int prog = -1;          // the program on, -1 none
+        std::string artist, title;
+        bool repeat = false;
+        float words = 1;        // their alpha
+        int arrow[2] = {};      // the arrows' swell
+    };
+    void radio(const Radio& r);
 
     // Free Run's SELECT Car Class (F_280340): STANDARD, EXTRA, DUEL with side-profile cars.
     struct CarClass {

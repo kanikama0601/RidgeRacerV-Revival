@@ -59,6 +59,7 @@ bool Bank::load(Disc& disc, int id) {
     const size_t tones = vh + 32 + 2048, sizes = tones + size_t(programs) * 512;
     if (programs > 128 || recordings > 254 || sizes + 512 > vhEnd) return false;
     const uint32_t described = u32(&info[list + 4]);
+    first = int(u32(&info[list]));
     size_t d = list + 8;
     for (int p = 0; p < programs; ++p)
         for (int t = 0; t < f[vh + 32 + size_t(p) * 16] && t < 16; ++t) {
@@ -79,6 +80,7 @@ bool Bank::load(Disc& disc, int id) {
             if (from + bytes > vbEnd) return false;
             unpack(&f[from], bytes, w);
             if (waves.size() < described && d + 12 <= listEnd) {
+                w.hold = int(u16(&info[d]));
                 w.core = int(u32(&info[d + 4]));
                 w.jitter = int(u32(&info[d + 8]));
                 d += 12;
@@ -88,6 +90,13 @@ bool Bank::load(Disc& disc, int id) {
     size_t e, end;
     if (section(info, 2, e, end)) extra.assign(info.begin() + long(e), info.begin() + long(end));
     return !waves.empty();
+}
+
+void Bank::addStream(const uint8_t* p, size_t bytes, int note) {
+    Wave w;
+    w.note = note;
+    unpack(p, bytes, w);
+    waves.push_back(std::move(w));
 }
 
 }  // namespace rrv

@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -51,6 +52,13 @@ public:
     void startOpening();
     void startTitle();
     void startIntro();
+    // RIDGE CITY FM, as from its screen; below 0, its SELECT TIME OF DAY.
+    void startRadio(int time) {
+        if (time < 0) { toFmTime(); return; }
+        fmTime_ = time;
+        startFm();
+    }
+    bool loading() const { return state_ == Menu && screen_ == kLoading; }
     void startEnding();
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
     void update(const Input& in, float seconds);
@@ -77,17 +85,18 @@ private:
     // the car (and the course, when it was not chosen before).
     enum Screen { kNamcoLogo, kOpening, kTitle,
                   kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
-                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading };
+                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading, kFmTime };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
     enum Mode { kGrandPrix, kDuel, kTimeAttack, kPylon, kFreeRun, kTrial, kPacMan, kModeExit, kModes_ };
-    enum Option { kGearbox, kMusic, kView, kOptionExit, kOptions_ };
+    enum Option { kGearbox, kMusic, kView, kRadio, kOptionExit, kOptions_ };
     void menu(const Input& in);
     void menuHud();
     void toScreen(Screen s);
     void toModes(Screen s);  // SELECT GAME MODE or SELECT RACE MODE, from its start
-    void modesFrame();       // what those count each frame
+    void modesFrame();
+    void narrationFrame();       // what those count each frame
     void toCourses(bool first);  // SELECT COURSE; `first`: at the first course
     void coursesFrame();     // what it does each frame
     void toGp();             // SELECT GRAND PRIX, from its start
@@ -110,6 +119,29 @@ private:
     int introDefaultSpline() const;
     int introLogoIndex() const;
     void raceCourse(int& course, int& time) const;  // the course and time the car is chosen for
+    // ---- RIDGE CITY FM (fm.cpp): OPTIONS' screen 11 (F_291ef8), the rivals' own run (race
+    // type 8, F_218fb0) and the DJ over it (F_2a5378) ----
+    void toFmTime();          // SELECT TIME OF DAY, from its start
+    void fmTimeFrame();       // what it does each frame
+    void startFm();           // the run, read behind NOW LOADING
+    void fmRun();             // then begun
+    void fmFrame();           // the run's frame, after the cars
+    void leaveFm();
+    bool readFmSounds();
+    void djFrame(const Input& in);  // F_2a5378
+    int djShow(int want);     // F_2a4090
+    int djProgram(int want);  // F_2a3a80
+    void djPlay(int prog);    // F_2a3a48
+    int djSkip(int by);       // F_2a3f00, F_2a3e88
+    void djQuit();            // F_2a3750
+    void djSay(int id);       // F_2a0170 (its third argument 1)
+    void djPair(int bank);    // F_29fb80: a recording a side
+    void djStop();            // F_29ffb8 and F_29fc78: what is said, the pair
+    bool djTalking() const;
+    bool djPairing() const;
+    void djFade(int group, int level, int frames);  // F_294460
+    void djLevels();          // the groups to the mixer, each frame
+    void fmHud();
     void readShowroomCar(int item);  // its car in the paint chosen, by the loader
     // ---- Loading behind NOW LOADING (the original's, F_27ac28) ----
     // What select() reads, in two parts: from the disc (on the loading thread) and then put to
@@ -140,6 +172,13 @@ private:
         std::vector<Rival::Entry> looks;
         std::vector<Car> cars;
         uint32_t seed = 0;
+    };
+    // F_298ff0: the mode's narration (a bank from 270), bank 927 (from 300) and 8000-8014,
+    // each one recording of its own file, picked at random from its takes.
+    struct Stream { int type = 0, life = 0, gap = 0; };  // 0x310e10, per file from 1097
+    struct RaceVoices {
+        std::shared_ptr<Bank> banks[3];
+        Stream streams[15];
     };
     struct IntroRead {
         CourseIntroData data;
@@ -176,8 +215,28 @@ private:
     // music: switch to the menu tune. Loading a race keeps what plays (the car select's tune runs on into the course intro).
     void toMenu(bool music = true);
     void playSong();
-    enum Beep { kMove = 0, kBack = 1, kChoose = 2, kNotice = 6, kExtend = 7, kWhoosh = 8, kRound = 9, kPage = 10, kOpen = 11 };  // of the menus' bank
+    enum Beep { kMove = 0, kBack = 1, kChoose = 2, kTick = 3, kType = 4, kErase = 5, kNotice = 6, kExtend = 7, kWhoosh = 8, kRound = 9, kPage = 10, kOpen = 11 };  // of the menus' bank
     void beep(Beep b, int volume = 65535, int pan = 64) { audio_.voices.play(beeps_, b, Mixer::kPlain, volume, pan, true); }
+    // A sound by the id the game plays it by (F_29fb60): the menus' 0-11 above, the narration's
+    // 550-565 (bank 981, from the first id its list names). 565 says "not available".
+    enum { kRefused = 565 };
+    void se(int id, int volume = 65535);
+    // F_2a0170: narration, one at a time on its own handle; a new one ends the last, F_29ffb8
+    // ends it.
+    void voice(int id);
+    void stopVoice() { audio_.voices.release(voice_); }
+    // The race's narration goes through F_2a0170's queue: up to eight waiting, said in turn once
+    // nothing is being said; a streamed one first waits its gap of quiet, and one that waits
+    // too long is dropped (F_2a03b0, each frame).
+    void say(int id);
+    void sayFrame();
+    void sayRace();            // what the race says each frame (F_212120, F_216cd0)
+    void sayLap(int lap);      // on crossing the line (F_214d38)
+    bool voiceOf(int id, std::shared_ptr<const Bank>& bank, int& wave) const;
+    struct RaceVoices;
+    void readRaceVoices(RaceVoices& v, int mode, int time, bool lastRace);
+    bool lastGpRace() const;
+    void useRaceVoices(RaceVoices& v);
     void hear();
     Camera viewFrom(Vec3 eye, Vec3 at, Vec3 up, float zoom) const;
     void drawHeadlights(const Camera& c);
@@ -243,6 +302,8 @@ private:
     CarPose poseOf(const Vehicle& v, int model, const float* lamps, float popup) const;
     void drawRivals(const Camera& view);
     static constexpr int kGps = 6, kGpRaces = 4, kRivals = 13;
+    // RIDGE CITY FM's run: course 2 (F_213c20), its rivals' table 35 + course + 104 (F_21a3b0).
+    static constexpr int kFmCourse = 2, kFmRivalFile = 104 + 35 + kFmCourse;
     GpRace gpRace_[kGps][kGpRaces];
     int gpLapTable_[kGps] = {};
     bool gpRead_ = false;
@@ -412,6 +473,19 @@ private:
     Audio audio_;
     CarSound sound_;
     std::shared_ptr<const Bank> beeps_;
+    std::shared_ptr<const Bank> narration_;  // bank 981
+    std::shared_ptr<const Bank> showroomBanks_[2];  // banks 987 and 989: sounds 650 and 700, a side each
+    Voice voice_, showroomSound_[2];
+    std::shared_ptr<const Bank> raceVoices_[3];  // the mode's, 927's, the streamed
+    Stream streams_[15];
+    struct Said { int id = 0, age = 0; };
+    std::vector<Said> said_;
+    int quiet_ = 0;        // frames since anything was said (0x3334ec)
+    int countSaid_ = 0;    // the countdown's next (0x332660)
+    int raceFrame_ = 0;    // frames since the start
+    bool nearSaid_[2] = {};  // 0x1dbf380 and 0x1dbf384: second on the last lap, third, near the car ahead
+    int placeWas_ = 0;     // the place a frame before (c68)
+    int voiceAt_ = -1;  // the menus' count of frames to a mode's narration (0x1e2f058); -1: none to come
     int song_ = 0;        // 0: the course's own, then the disc's fourteen, then none
     float fade_ = 1;      // of everything, around the start and the finish
     int hearView_ = -1;
@@ -442,6 +516,36 @@ private:
     float finished_ = 0, result_ = 0;   // seconds since the finish; the race's time
     std::vector<uint16_t> blocks_;
     std::vector<uint8_t> mark_;
+    // RIDGE CITY FM. The original's names are kept by each.
+    struct Dj {
+        int state = 0;        // 0x332d28: 0 begin, 10 on, 20 gone
+        int show = 3;         // 0x332cb8: the show's state (F_2a4090's table 0x32ddc0)
+        int prog = -1;        // 0x332cbc: the program on, -1 none
+        int step = 0;         // 0x332cd8: its state (F_2a3a80's table 0x32dc30)
+        int count = 0;        // 0x332ce0: frames in that state
+        int talks = 0;        // 0x332ce4: talks left in the program
+        int bye = 0;          // 0x332cc4: which of the three between programs comes next
+        int wait = 0;         // 0x332d04: frames in the show's states 7 to 9
+        bool repeat = false;  // 0x332cdc
+        bool on = false;      // 0x332cec: the words drawn at all
+        bool shown = true;    // 0x332cc0: the words over the race
+        int fade = 0, fadeBy = 0, panel = 0;  // 0x332cf4 (to 60), 0x332cf8, 0x332cf0 (to 15)
+        bool fadeWords = false;               // 0x332ce8: the words with that fade too
+        int arrow[2] = {}, arrowBy[2] = {};   // 0x332d18, 0x332d20: the arrows' swell
+        uint8_t order[2][15] = {};            // 0x1da79b0 (14), 0x1da79c0 (15): shuffled
+        int orderAt[2] = {};
+        int out = -1;         // 0x1dbe2410: frames to leaving, once over
+    };
+    struct DjGroup { float level = 0, from = 0, to = 0; int frames = 0, at = 0; };
+    Dj dj_;
+    int djWant_ = 0;          // 0x332d2c: the program asked for (kept from one show to the next)
+    DjGroup djGroups_[3];     // 0x1d72350: 0 the cars, 1 the talk, 2 the music
+    std::shared_ptr<const Bank> djBanks_[5];  // 50, 51 (the time's), 52-55, 56-59, 8015-8084
+    Voice djVoice_, djPairVoice_[2];
+    bool radio_ = false;      // the run is the radio's
+    int fmTime_ = 0, fmMode_ = 0;  // the time chosen (0x1e2f06c); the mode it was before
+    int fmState_ = 0, fmCount_ = 0, fmFade_ = 0, fmIn_ = 0;
+    Input fmKeys_;            // pressed since the last frame
     // NOW LOADING: its frames (the original's 0x1e2f054), for the turning mark; what follows.
     // Last, so that a step still reading is waited for before anything it uses goes.
     int loadCount_ = 0;

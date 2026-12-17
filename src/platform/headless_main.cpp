@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <thread>
 #include <cstdlib>
 
 #include "game/game.h"
@@ -52,12 +53,16 @@ int main(int argc, char** argv) {
     } else if (std::getenv("RRV_TITLE")) {
         g.startTitle();
     } else {
+        // The opening is read behind the logo from open(): stopped first, or select() reads the
+        // disc beside it (one file for both).
+        if (std::getenv("RRV_MENU")) g.skipBoot();
         if (!g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
         if (std::getenv("RRV_INTRO")) g.startIntro();
         else if (std::getenv("RRV_ENDING")) g.startEnding();
         else if (std::getenv("RRV_MENU")) g.skipBoot();
         else g.skipMenus();
     }
+    if (const char* fm = std::getenv("RRV_FM")) g.startRadio(std::atoi(fm));  // RIDGE CITY FM at that time of day
     const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
     const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
 
@@ -87,7 +92,12 @@ int main(int argc, char** argv) {
     float pitch[3] = {}, height[3] = {}, pitchMax = 0, heightMax = 0;
     double pitchSum = 0, heightSum = 0;
     int shakeFrames = 0;
+    const bool waitLoad = std::getenv("RRV_WAIT_LOAD");  // the frames counted from when NOW LOADING is done
     for (int f = 0; f < int(seconds * 60); ++f) {
+        while (waitLoad && g.loading()) {
+            g.update({}, Game::kStep);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         Input in;
         in.accept = f == 60 && !bootMode && !std::getenv("RRV_MENU");
         in.camera = f > 0 && f <= cam;
