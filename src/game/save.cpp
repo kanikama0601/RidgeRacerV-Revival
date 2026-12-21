@@ -9,7 +9,9 @@ namespace rrv {
 namespace {
 
 constexpr char kMagic[4] = {'R', 'R', 'V', 'S'};
-constexpr uint32_t kVersion = 4;  // 1: before the difficulty, read as EASY; 2: before the names; 3: before the distance and events
+// 1: before the difficulty, read as EASY; 2: before the names; 3: before the distance and
+// events; 4: before the team's design, its trophies and what RECORD tells.
+constexpr uint32_t kVersion = 5;
 
 // Little endian whatever the machine.
 void put(std::vector<uint8_t>& o, uint32_t v) {
@@ -61,6 +63,37 @@ void fields(SaveData& s, uint32_t version, F&& f) {
         int32_t v = int32_t(uint32_t(e.a) | uint32_t(e.b) << 8 | uint32_t(e.c) << 16 | uint32_t(e.type) << 24);
         f(v);
         e = {uint8_t(v), uint8_t(uint32_t(v) >> 8), uint8_t(uint32_t(v) >> 16), uint8_t(uint32_t(v) >> 24)};
+    }
+    if (version < 5) return;
+    auto bytes = [&](uint8_t* b, int n) {
+        for (int i = 0; i < n; i += 4) {
+            uint32_t v = 0;
+            for (int k = 0; k < 4 && i + k < n; ++k) v |= uint32_t(b[i + k]) << (8 * k);
+            int32_t w = int32_t(v);
+            f(w);
+            for (int k = 0; k < 4 && i + k < n; ++k) b[i + k] = uint8_t(uint32_t(w) >> (8 * k));
+        }
+    };
+    bytes(&s.design.colours[0][0][0], int(sizeof s.design.colours));
+    for (int32_t* v : {&s.design.set, &s.design.pattern, &s.design.wheel, &s.design.number, &s.design.numberOpen}) f(*v);
+    for (int32_t& v : s.trophy) f(v);
+    for (int32_t& v : s.medal) f(v);
+    for (int k = 0; k < SaveData::kGps; ++k) { f(s.gpWins[k]); f(s.gpPerfect[k]); }
+    for (int k = 0; k < SaveData::kDuels; ++k) { f(s.duelWins[k]); f(s.duelLap[k]); f(s.duelTotal[k]); }
+    for (int32_t* v : {&s.pacWins, &s.pacLap, &s.pacTotal, &s.ranked}) f(*v);
+    for (auto* all : {&s.lapRank, &s.totalRank})
+        for (auto& cls : *all)
+            for (auto& course : cls)
+                for (SaveData::Rank& r : course) { f(r.ms); letters(r.name, 8); }
+    for (SaveData::TrialRank& r : s.trialRank) { f(r.laps); f(r.ms); f(r.metres); letters(r.name, 8); }
+    for (auto& cls : s.taFirst) for (int32_t& v : cls) f(v);
+    f(s.raced);
+    for (SaveData::Past& p : s.past) {
+        uint8_t b[8] = {p.kind, p.sub, p.car, p.course, p.result};
+        bytes(b, 8);
+        p.kind = b[0], p.sub = b[1], p.car = b[2], p.course = b[3], p.result = b[4];
+        f(p.ms);
+        f(p.best);
     }
 }
 
@@ -131,6 +164,24 @@ void SaveData::clearEvents() {
     eventCount = 0;
 }
 
+void SaveData::addPast(const Past& p) {
+    for (int i = kHistory - 1; i > 0; --i) past[i] = past[i - 1];
+    past[0] = p;
+    if (raced < 9999) ++raced;
+}
+
+void SaveData::lowerNumber(int by) {
+    if (design.numberOpen) return;
+    if (design.number - by < 2) {
+        design.number = 1;
+        design.numberOpen = 1;
+        addEvent(47, 0, 0, 0);
+    } else {
+        design.number -= by;
+        addEvent(46, design.number, 0, 0);
+    }
+}
+
 bool SaveFile::exists() const {
     if (path_.empty()) return false;
     SaveData s;
@@ -149,7 +200,7 @@ bool SaveFile::load(SaveData& out) const {
     std::FILE* f = std::fopen(path_.c_str(), "rb");
     if (!f) f = std::fopen((path_ + ".new").c_str(), "rb");  // cut off between the two steps of save()
     if (!f) return false;
-    std::vector<uint8_t> d(4096);
+    std::vector<uint8_t> d(16384);
     d.resize(std::fread(d.data(), 1, d.size(), f));
     std::fclose(f);
     if (d.size() < 16 || std::memcmp(d.data(), kMagic, 4) != 0) return false;

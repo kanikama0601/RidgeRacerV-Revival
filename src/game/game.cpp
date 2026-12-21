@@ -82,8 +82,9 @@ constexpr uint32_t kDefaultName = 0x32d098;  // the team's name when none was en
 constexpr uint32_t kDefaultDriver = 0x32d0a8;  // and its driver's
 // NEW ENTRY's letters, 14 to a row, eight rows (F_284bb0 copies them from here).
 constexpr uint32_t kNameLetters = 0x32d020;
+constexpr uint32_t kPaints = 0x3043f8;  // four colours to a row: TYPE A to D in each pattern, then the later cars'
 // Messages of part 0: the steps of screen 19 (F_285548).
-constexpr int kTeamNameMessage = 9, kDriverNameMessage = 10, kPaintMessage = 11, kConfirmMessage = 12, kWelcomeMessage = 14;
+constexpr int kTeamNameMessage = 9, kDriverNameMessage = 10, kPaintMessage = 11, kConfirmMessage = 12;
 // The card's words (F_2ac8b0, F_2acb40, F_2ad418).
 constexpr uint32_t kCreateArea = 0x32e3d8, kOnThisCard = 0x32e408, kNowCreating = 0x32e428, kDoNotTurnOff = 0x32e440,
                    kMemoryCardLine = 0x32e3a8, kOverwrite = 0x32e4a0, kNowSaving = 0x32e200, kSaveFailedWord = 0x32e1f0,
@@ -109,9 +110,6 @@ const FlareAt kFlares[] = {
 };
 
 int modelOf(int car) { return car < 18 ? car / 3 * 2 + (car % 3 ? 1 : 0) : car < 23 ? car - 6 : 17; }
-// The row of the course's paints: the ghosts share model 17 and differ only in it (red,
-// blue, pink, orange); the others take their livery's.
-int paintOf(int car, int variant) { return car >= 23 ? car - 23 : variant; }
 int specOf(int car) { return 216 + car; }
 
 // Times are counted in frames.
@@ -497,6 +495,7 @@ bool Game::open(const std::string& path, const std::string& savePath) {
             teamReady_ = true;
         }
     }
+    fillTeam();
     if (!select(0, 0)) return false;
     if (hasMenus) {
         startNamcoLogo();
@@ -507,10 +506,27 @@ bool Game::open(const std::string& path, const std::string& savePath) {
 }
 
 bool Game::restore() {
-    return select(saved_.course, saved_.car, saved_.variant >= 0 && saved_.variant < Car::kVariants ? saved_.variant : 0);
+    return select(saved_.course, saved_.car);
 }
 
-bool Game::select(int course, int car, int variant, int time) {
+// F_273d70. The team's four colours are 0x1e2ba30 on; the cars from 18 on have theirs in the
+// executable, a row to a model, the four ghosts (one model) one each.
+Game::Look Game::lookOf(int car) const {
+    const TeamDesign& d = saved_.design;
+    Look l;
+    l.model = modelOf(car);
+    l.number = d.number;
+    if (l.model < 12) {
+        l.livery = d.pattern;
+        l.rims = d.wheel;
+        std::copy(&d.colours[d.set][0][0], &d.colours[d.set][0][0] + 12, l.colours.begin());
+    } else if (const uint8_t* row = disc_.table(kPaints + uint32_t(12 * (car >= 23 ? car - 6 : l.model)))) {
+        std::copy(row, row + 12, l.colours.begin());
+    }
+    return l;
+}
+
+bool Game::select(int course, int car, int time) {
     course = (course + kCourseCount) % kCourseCount;
     car = (car + kCarCount) % kCarCount;
     if (!Ambience::validTime(course, time)) time = Ambience::defaultTime(course);
@@ -520,7 +536,7 @@ bool Game::select(int course, int car, int variant, int time) {
         useCourse(c);
     }
     CarRead k;
-    if (!readCar(k, car, variant) || !useCar(k)) return false;
+    if (!readCar(k, car, lookOf(car)) || !useCar(k)) return false;
     toMenu(false);
     return true;
 }
@@ -583,13 +599,11 @@ void Game::useCourse(CourseRead& c, bool pagesLater) {
 }
 
 // The body only when it is another than the one the renderer has; the rest when the car is.
-bool Game::readCar(CarRead& k, int car, int variant) {
+bool Game::readCar(CarRead& k, int car, const Look& look) {
     k.car = car;
-    k.model = modelOf(car);
-    k.variant = variant;
-    k.paint = paintOf(car, variant);
-    k.body = k.model != model_ || variant != variant_ || k.paint != paint_;
-    if (k.body && !k.c.load(disc_, k.model, variant, variant, k.paint, line_)) { error_ = "cannot load car"; return false; }
+    k.look = look;
+    k.body = model_ < 0 || look != look_;
+    if (k.body && !k.c.load(disc_, look.model, look.livery, look.rims, 0, line_, look.colours.data(), look.number)) { error_ = "cannot load car"; return false; }
     k.data = car != carId_;
     if (k.data) {
         if (!disc_.load(specOf(car), k.spec)) { error_ = "cannot load car data"; return false; }
@@ -604,9 +618,8 @@ bool Game::useCar(CarRead& k) {
     if (k.body) {
         car_ = std::move(k.c);
         r_.setCar(car_);
-        model_ = k.model;
-        variant_ = k.variant;
-        paint_ = k.paint;
+        model_ = k.look.model;
+        look_ = k.look;
     }
     if (k.data) {
         if (!spec_.load(k.spec)) { error_ = "cannot load car data"; return false; }
@@ -638,7 +651,6 @@ void Game::keep() {
     }
     saved_.course = courseId_;
     saved_.car = carId_;
-    saved_.variant = variant_;
     saved_.song = song_;
     saved_.camera = cam_;
     saved_.manual = manual_;
@@ -670,6 +682,7 @@ void Game::useSave(const SaveData& s) {
     name_ = teamEntered_ ? std::string(saved_.team) : disc_.text(kDefaultName);
     driver_ = saved_.driver;
     teamPaint_ = std::clamp(int(saved_.paint), 0, 3);
+    fillTeam();
     discRecords();
     if (recordsRead_) applySave();
 }
@@ -683,6 +696,11 @@ void Game::discRecords() {
 
 void Game::resetRace() {
     countDriven();
+    // A lap's record counts once its race is finished.
+    if (recordsRead_) {
+        discRecords();
+        applySave();
+    }
     const bool racing = !entries_.empty() && int(rivalGrid_.size()) == int(entries_.size()) && state_ != Menu;
     // The draught behind another car (F_213d60 by the race's 0x1dbe528, the difficulty):
     // stronger the harder the game.
@@ -828,6 +846,7 @@ void Game::clockTime() {
         timeUpFrame_ = 0;
         if (!rivals_.empty()) finishPlace_ = place_;
         if (!rivals_.empty() && mode_ == kGrandPrix) gpResult_ = kGpOut;
+        keepResult(false);
     }
 }
 
@@ -1124,7 +1143,7 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); showroomFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); reportFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); }
+    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); showroomFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); reportFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); garageFrame(); garageViewFrame(); recordFrame(); designFrame(); paintShopFrame(); numberFrame(); awardFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (radio_) fmFrame();
     if (state_ != Race && state_ != Finished) return;  // left the radio
@@ -1204,6 +1223,7 @@ void Game::step(const Controls& given) {
                 ++saved_.races;
                 keep();
             }
+            if (!replay_) keepResult(true);
         }
         if (mode_ != kFreeRun || line <= laps()) sayLap(line);
     }
@@ -1314,11 +1334,11 @@ bool Game::readRivals(RivalsRead& r) {
     if (mode_ == kGrandPrix && courseId_ < 6) {
         bool same = false;
         for (Rival::Entry& x : e)
-            if (x.model == model_) { x.livery = variant_; same = true; }
+            if (x.model == model_) { x.livery = look_.livery; same = true; }
         if (!same) {
             const int other = (model_ % 6 + 2) % 6 + model_ / 6 * 6;
             for (Rival::Entry& x : e)
-                if (x.model == other) { x.model = model_; x.livery = variant_; }
+                if (x.model == other) { x.model = model_; x.livery = look_.livery; }
         }
     }
     // Each different car once.
@@ -1374,7 +1394,7 @@ bool Game::startGp() {
 }
 
 bool Game::loadRace(bool drive) {
-    if (!select(gpRace_[gp_][gpAt_].course, carId_, variant_, gpRace_[gp_][gpAt_].time)) return false;
+    if (!select(gpRace_[gp_][gpAt_].course, carId_, gpRace_[gp_][gpAt_].time)) return false;
     newSeeds();
     gpResult_ = kGpRacing;
     finishPlace_ = 0;
@@ -1465,10 +1485,17 @@ void Game::stepPause() {
         saved_.addEvent(chances_ == -1 ? 10 : 9, gp_ == 5 ? 2 : gp_ != 0, 5 * difficulty_ + gp_, 0);
         [[fallthrough]];
     case Pause::kQuit:
+        // A free run ends only here (F_2705a8).
+        if (mode_ == kFreeRun && a == Pause::kQuit && !radio_) keepResult(true);
         // A Grand Prix's end goes back to choosing one (menu 27, 17); the others to the modes.
         entries_.clear();
         rivals_.clear();
         gpResult_ = kGpRacing;
+        if (mode_ == kFreeRun && menus_.ready() && screen_ != kSetup) {
+            toMenu(false);
+            toAward(kModes);
+            break;
+        }
         toMenu();
         if (a == Pause::kGameOver) toGp();
         else if (menus_.ready() && screen_ != kSetup) toModes(kModes);
@@ -1487,11 +1514,9 @@ void Game::afterRace() {
         entries_.clear();
         rivals_.clear();
         if (r == kGpWon) {
-            // F_26bf20: event 8 for the ULTIMATE GP, else 7 (which series, its name).
-            if (gp_ == 5) saved_.addEvent(8, 0, 0, 0);
-            else saved_.addEvent(7, gp_ != 0, 5 * difficulty_ + gp_, 0);
             toMenu(false);
-            toEnding();
+            if (menus_.ready()) toAward(kEnding);
+            else toEnding();
             return;
         }
         toMenu();
@@ -1500,8 +1525,8 @@ void Game::afterRace() {
     }
     entries_.clear();
     rivals_.clear();
-    toMenu();
-    if (menus_.ready() && screen_ != kSetup) toModes(kModes);
+    toMenu(!menus_.ready() || screen_ == kSetup);
+    if (menus_.ready() && screen_ != kSetup) toAward(kModes);
 }
 
 // ---- The menus ----
@@ -2117,6 +2142,7 @@ void Game::timeOfDayFrame() {
 
 void Game::toCarClass() {
     toScreen(kCarClass);
+    ccGarage_ = false;
     ccClasses_ = mode_ == kDuel ? 2 : kTaClasses;
     ccState_ = ccClass_ = ccWas_ = 0;
     ccCount_ = 20;
@@ -2153,7 +2179,7 @@ void Game::carClassFrame() {
         }
         if (accept) {
             beep(kChoose);
-            (mode_ == kDuel ? duelClass_ : freeClass_) = ccClass_;
+            if (!ccGarage_) (mode_ == kDuel ? duelClass_ : freeClass_) = ccClass_;
             ccState_ = 2;
         } else if (in.back) {
             beep(kBack);
@@ -2164,7 +2190,9 @@ void Game::carClassFrame() {
         ccFade_ = ccOut_;
         if (ccOut_ == 0x80) {
             ccOut_ = 0;
-            if (ccState_ == 2) toCarSelect();
+            if (ccGarage_ && ccState_ == 2) toGarageView(Menus::kShowCar, ccClass_);
+            else if (ccGarage_) toGarage();
+            else if (ccState_ == 2) toCarSelect();
             else if (mode_ == kDuel) toDuel();
             else toTimeOfDay();
             return;
@@ -2248,10 +2276,10 @@ void Game::raceCourse(int& course, int& time) const {
 
 // As the race would have it: in the paint chosen, with the course's paints.
 void Game::readShowroomCar(int item) {
-    const int car = carItems_[size_t(item)].carId[0], model = modelOf(car), variant = variant_, paint = paintOf(car, variant);
+    const Look look = lookOf(carItems_[size_t(item)].carId[0]);
     auto c = std::make_shared<Car>();
     auto ok = std::make_shared<bool>(false);
-    loader_.add({[=] { *ok = c->load(disc_, model, variant, variant, paint, line_); return true; },
+    loader_.add({[=] { *ok = c->load(disc_, look.model, look.livery, look.rims, 0, line_, look.colours.data(), look.number); return true; },
                  [=] {
                      if (!*ok || item >= int(showroomCars_.size())) return true;  // without it, no car stands there
                      ShowroomCar& s = showroomCars_[size_t(item)];
@@ -2260,9 +2288,7 @@ void Game::readShowroomCar(int item) {
                      s.midZ = (f32(&c->info[0x28]) + f32(&c->info[0x48])) * 0.5f;
                      strip(*c);
                      s.car = std::move(*c);
-                     s.model = model;
-                     s.variant = variant;
-                     s.paint = paint;
+                     s.look = look;
                      return true;
                  }});
 }
@@ -2427,12 +2453,11 @@ void Game::carSelectFrame() {
             // The car shown is the one raced, when it is in the paint chosen; the others go.
             loader_.cancel();
             const ShowroomCar& shown = showroomCars_[size_t(csAt_)];
-            if (shown.model == modelOf(chosen) && shown.variant == variant_ && shown.paint == paintOf(chosen, variant_)) {
+            if (shown.look == lookOf(chosen)) {
                 r_.moveCar(kShowroomSlot + csAt_, 0);
                 car_ = std::move(showroomCars_[size_t(csAt_)].car);
-                model_ = shown.model;
-                variant_ = shown.variant;
-                paint_ = shown.paint;
+                model_ = shown.look.model;
+                look_ = shown.look;
             }
             r_.clearCars(1);
             r_.clearEngines();
@@ -2538,8 +2563,8 @@ void Game::carSelectFrame() {
             if (in.left && csAt_ > 0) { --csAt_; beep(kTick); }
             else if (in.right && csAt_ + 1 < n) { ++csAt_; beep(kTick); }
             if (in.next) {
-                // Each car again in the next paint, the nearest first; until then, as it was.
-                variant_ = (variant_ + 1) % Car::kVariants;
+                // Each car again in the next pattern, the nearest first; until then, as it was.
+                saved_.design.pattern = (saved_.design.pattern + 1) % Car::kVariants;
                 loader_.cancel();
                 for (int d = 0; d < n; ++d) {
                     if (csAt_ - d >= 0) readShowroomCar(csAt_ - d);
@@ -2659,13 +2684,15 @@ void Game::menu(const Input& in) {
             modeCounter_ = 0;
             beep(kMove);
         }
-        if (ok && (modeChoice_ == kDesign || modeChoice_ == kGarage || modeChoice_ == kRecord || (modeChoice_ == kSave && savePath_.empty())))
-            beep(kChoose), se(kRefused);  // DESIGN, GARAGE and RECORD are not here yet
+        if (ok && modeChoice_ == kSave && savePath_.empty()) beep(kChoose), se(kRefused);
         else if (ok) {
             beep(kChoose);
             if (modeChoice_ == kRace) toModes(kRaceModes);
             else if (modeChoice_ == kOption) { optionChoice_ = 0; optionsFrom_ = kModes; toScreen(kOptions); }
             else if (modeChoice_ == kSave) toSaveFiles(false, kModes, kModes);
+            else if (modeChoice_ == kDesign) toDesign();
+            else if (modeChoice_ == kGarage) toGarage();
+            else if (modeChoice_ == kRecord) toRecord();
             else toScreen(kTop);
         } else if (in.back) {
             beep(kBack);
@@ -2727,12 +2754,21 @@ void Game::menu(const Input& in) {
     case kWelcome:
     case kReport:
     case kFmTime:
+    case kGarageList:
+    case kGarageView:
+    case kRecordView:
+    case kDesignList:
+    case kPaintShop:
+    case kNumberEntry:
+    case kAward:
         // Taken by its frame.
         for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_, &nkKeys_, &fmKeys_}) {
             k->accept |= in.accept, k->start |= in.start, k->back |= in.back;
             k->up |= in.up, k->down |= in.down, k->left |= in.left, k->right |= in.right;
             k->next |= in.next;
         }
+        nkKeys_.heldLeft = in.heldLeft, nkKeys_.heldRight = in.heldRight;
+        nkKeys_.nearer = in.nearer, nkKeys_.farther = in.farther, nkKeys_.raise = in.raise, nkKeys_.lower = in.lower;
         break;
     case kLoading:
         break;  // nothing is taken while the disc is read
@@ -2741,8 +2777,8 @@ void Game::menu(const Input& in) {
         // A Grand Prix's courses are its own; a time attack's was chosen before.
         const bool gp = mode_ == kGrandPrix, fixed = gp || (mode_ == kTimeAttack && pickChosen_);
         int c = fixed ? courseId_ : courseId_ + (in.right ? 1 : 0) - (in.left ? 1 : 0), k = carId_ + (in.down ? 1 : 0) - (in.up ? 1 : 0);
-        const int v = in.next ? (variant_ + 1) % Car::kVariants : variant_;
-        if (c != courseId_ || k != carId_ || v != variant_) { select(c, k, v); beep(kMove); }
+        if (in.next) saved_.design.pattern = (saved_.design.pattern + 1) % Car::kVariants;
+        if (c != courseId_ || k != carId_ || in.next) { select(c, k); beep(kMove); }
         if (in.gearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
         if (in.back && menus_.ready()) {
             beep(kBack);
@@ -2761,9 +2797,17 @@ std::string Game::songName() const {
     return song_ > kSongCount ? "OFF" : song_ ? kSongs[song_ - 1].name : std::string("AUTO");
 }
 
-// The team as the menus show it: the original's number for a new one (no.99) and its colours.
+// The team as the menus show it.
 Menus::Team Game::team() const {
-    return Menus::Team{name_, 99, uint32_t(std::max(0, int(saved_.metres)))};
+    Menus::Team t{name_, saved_.design.number, uint32_t(std::max(0, int(saved_.metres))), {}};
+    // F_274638: a stripe for each colour the pattern shows, each 30 brighter.
+    static const int kStripe[3][3] = {{0, 1, 0}, {0, 0, 1}, {0, 1, 2}};
+    const TeamDesign& d = saved_.design;
+    for (int k = 0; k < 3; ++k) {
+        const uint8_t* c = d.colours[d.set][kStripe[d.pattern][k]];
+        t.stripes[k] = uint32_t(uint8_t(c[0] + 30)) << 24 | uint32_t(uint8_t(c[1] + 30)) << 16 | uint32_t(uint8_t(c[2] + 30)) << 8 | 0x80;
+    }
+    return t;
 }
 
 void Game::menuHud() {
@@ -2772,6 +2816,7 @@ void Game::menuHud() {
         d.team = name_;
         d.metres = uint32_t(std::max(0, int(saved_.metres)));
         d.chances = chances_;
+        d.car = saved_.design.number;
         d.event = screen_ == kReport ? rpEvent_ : 0;
         d.events = &saved_.events[0].a;
         d.eventBytes = int(sizeof saved_.events);
@@ -2780,6 +2825,41 @@ void Game::menuHud() {
     switch (screen_) {
     case kFmTime:
         menus_.fmTime(fmTime_, fmFade_);
+        break;
+    case kGarageList:
+    case kDesignList:
+        list_.frame = menuFrame_;
+        list_.fade = fa_.fade;
+        menus_.factoryList(list_);
+        break;
+    case kGarageView: {
+        const int id = showing_.empty() ? 0 : showing_[size_t(showAt_)];
+        const uint8_t* e = disc_.table(0x303848 + uint32_t(12 * id));
+        const int info = show_ == Menus::kShowCar ? (e ? int(u16(e)) : 0) + 12 : show_ == Menus::kShowEngine ? id + 35
+                       : show_ == Menus::kShowTrophy ? id + 8 * difficulty_ + 65 : id + 89;
+        menus_.garageView(show_, showing_.size() < 2, fa_.fade, info);
+        break;
+    }
+    case kRecordView:
+        rec_.frame = menuFrame_;
+        rec_.fade = fa_.fade;
+        menus_.record(rec_, saved_, name_);
+        break;
+    case kPaintShop:
+        ds_.frame = menuFrame_;
+        ds_.fade = fa_.fade;
+        ds_.design = saved_.design;
+        menus_.design(ds_);
+        break;
+    case kAward:
+        aw_.subtitle = awSubtitle_;
+        aw_.fade = fa_.fade;
+        menus_.award(aw_);
+        break;
+    case kNumberEntry:
+        num_.frame = menuFrame_;
+        num_.fade = fa_.fade;
+        menus_.number(num_);
         break;
     case kTop:
         menus_.top(screenFrame_, topChoice_);
@@ -2903,10 +2983,11 @@ void Game::menuHud() {
         // The records shown are of the class of the car last chosen.
         const int k = pickList_[size_t(pickAt_)] % 7, cls = recordClass();
         v.recordClass = cls;
-        v.lap = recordsRead_ && records_[cls][k] < display_.art().record[cls][k] ? records_[cls][k] : -1;
-        v.total = saved_.total[cls][k];
+        for (int i = 0; i < SaveData::kTop; ++i) {
+            v.laps[i] = {saved_.lapRank[cls][k][i].name, saved_.lapRank[cls][k][i].ms};
+            v.totals[i] = {saved_.totalRank[cls][k][i].name, saved_.totalRank[cls][k][i].ms};
+        }
         std::copy(fastest_[cls][k], fastest_[cls][k] + 3, v.sectors);
-        v.player = name_;
         menus_.courses(v);
         break;
     }
@@ -2931,6 +3012,7 @@ void Game::menuHud() {
         v.fade = ccFade_;
         v.info = mode_ == kDuel ? 11 : 20;  // F_2824a8 and F_282d78 give the message
         v.part = mode_ == kDuel ? 2 : 4;
+        if (ccGarage_) v.info = ccClass_ + 9, v.part = 11;  // F_27ac28
         menus_.carClass(v, team());
         break;
     }
@@ -2976,7 +3058,8 @@ void Game::menuHud() {
         break;
     }
     case kLoading:
-        menus_.loading(loadCount_);
+        if (loadPlain_) menus_.loadingText(loadCount_);
+        else menus_.loading(loadCount_);
         break;
     case kCourseIntro: {
         Menus::CourseIntro v;
@@ -3087,6 +3170,7 @@ Camera Game::camera() const {
         const Vec3 up = spin({0, -1, 0});
         return viewFrom(eye, eye + fwd * 10.f, up, 512.f);
     }
+    if (state_ == Menu && (screen_ == kGarageView || screen_ == kPaintShop || screen_ == kAward)) return stageCamera();
     if (state_ == Menu) {
         const Vec3 mid = toView(v_.pos + v_.toWorld * Vec3{0, 0.3f, 0});
         c.eye = mid + Vec3{std::sin(orbit_) * 5.2f, 1.5f, std::cos(orbit_) * 5.2f};
@@ -3205,7 +3289,7 @@ void Game::draw() {
                 r_.drawSpotlight(toView({0, 0, z}), 4 * 13.6f / 16.f);
             }
             for (int i = from; i <= to; ++i) {
-                if (i >= int(showroomCars_.size()) || showroomCars_[size_t(i)].model < 0) continue;
+                if (i >= int(showroomCars_.size()) || showroomCars_[size_t(i)].look.model < 0) continue;
                 const int slot = kShowroomSlot + i;
                 const float z = (-1800.f + float(i) * 200.f) / 16.f;
                 const ShowroomCar& sl = showroomCars_[size_t(i)];
@@ -3248,6 +3332,7 @@ void Game::draw() {
         r_.endHud();
         return;
     }
+    if (state_ == Menu && (screen_ == kGarageView || screen_ == kPaintShop || screen_ == kAward)) { drawStage(view); return; }
     if (state_ == Menu && (screen_ == kNamcoLogo || screen_ == kOpening || screen_ == kTitle)) {
         if (screen_ == kNamcoLogo && namcoLogo_) namcoLogo_->draw(r_);
         else if (screen_ == kOpening && opening_ && opening_->begun()) opening_->draw(r_);
@@ -3371,7 +3456,7 @@ void Game::hud() {
         r_.text(30 * s, 24 * s, 5 * s, "RIDGE RACER V REVIVAL", white);
         std::snprintf(b, sizeof b, "< %s >  %.1f KM", kCourses[courseId_].name, double(road_.lengthCm) * 1e-5);
         r_.text(30 * s, H - 78 * s, 4 * s, b, amber);
-        std::snprintf(b, sizeof b, "CAR %d/%d  GRADE %d  TYPE %d  %s", carId_ + 1, kCarCount, carId_ < 18 ? carId_ % 3 + 1 : 1, variant_ + 1, manual_ ? "MT" : "AT");
+        std::snprintf(b, sizeof b, "CAR %d/%d  GRADE %d  TYPE %d  %s", carId_ + 1, kCarCount, carId_ < 18 ? carId_ % 3 + 1 : 1, saved_.design.pattern + 1, manual_ ? "MT" : "AT");
         r_.text(30 * s, H - 38 * s, 3 * s, b, white);
         const std::string song = song_ ? songName() : "AUTO " + std::string(kSongs[kCourseSong[courseId_]].name);
         r_.text(W - 30 * s - float(song.size() + 5) * 12 * s, H - 78 * s, 2 * s, "SONG " + song, white);
@@ -3516,7 +3601,8 @@ void Game::loadRaceThen(int course, int car, int time, bool rivals, std::functio
         loader_.add({[=] { readRaceVoices(*voices, mode, time, last); return true; }, [=] { useRaceVoices(*voices); return true; }});
     }
     auto k = std::make_shared<CarRead>();
-    loader_.add({[=] { return readCar(*k, car, variant_); }, [=] { return useCar(*k); }});
+    const Look look = lookOf(car);
+    loader_.add({[=] { return readCar(*k, car, look); }, [=] { return useCar(*k); }});
     if (rivals) {
         // The table, then each rival's car read and sent to the GPU in a step of its own.
         auto r = std::make_shared<RivalsRead>();
@@ -3565,6 +3651,7 @@ void Game::toLoading(std::function<void()> then) {
     state_ = Menu;
     toScreen(kLoading);
     loadCount_ = 0;
+    loadPlain_ = false;
     loaded_ = std::move(then);
 }
 
@@ -3844,6 +3931,7 @@ void Game::entryFrame() {
         enFade_ = std::min(enOut_, 0x80);
         if (enOut_ < 0x80) return;
         enOut_ = 0;
+        if (e.design) { toDesign(); return; }
         if (e.state == 4 && e.yes) {
             // The team: the disc's records, the first course and car, its difficulty and names.
             name_ = e.team;
@@ -3851,8 +3939,11 @@ void Game::entryFrame() {
             driver_ = e.driver;
             teamPaint_ = e.paint;
             saved_ = SaveData();
+            saved_.difficulty = difficulty_;
+            saved_.paint = teamPaint_;
+            fillTeam();
             discRecords();
-            select(0, 0, 0);
+            select(0, 0);
             keep();
             toSaveAsk();
         } else toEntry(1);
@@ -3861,7 +3952,14 @@ void Game::entryFrame() {
     }
     if (e.state <= 2) {
         const int r = nameKeys(in);
-        if (r == 1) {
+        if (e.design && r) {
+            // F_28ed28, states 1 and 2: back from the first leaves the names as they were.
+            if (r == 1 && e.state == 1) toEntry(2);
+            else if (r == 1) { name_ = e.team; driver_ = e.driver; teamEntered_ = true; keep(); enOut_ = 4; }
+            else if (e.state == 1) enOut_ = 4;
+            else { e.driver = driver_.empty() ? disc_.text(kDefaultDriver) : driver_; toEntry(1); }
+            if (e.state < 3) e.info = e.state + 7;
+        } else if (r == 1) {
             if (e.state == 1) toEntry(2);
             else { e.count = 20; e.at = e.was = 0; toEntry(3); }
         } else if (r == -1) {
@@ -4034,11 +4132,17 @@ void Game::readSlots() {
         if (!f.used) continue;
         f.team = s.team[0] ? std::string(s.team) : disc_.text(kDefaultName);
         f.difficulty = s.difficulty;
+        f.metres = uint32_t(s.metres);
+        f.cars = 18, f.engines = kCarCount;  // as RECORD counts them: all is here
     }
 }
 
 void Game::leaveTo(Screen s) {
-    if (s == kModes) toModes(kModes);
+    if (s == kModes) {
+        toModes(kModes);
+        if (audio_.music.file() != kMenuTune.file) audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
+    } else if (s == kEnding) toEnding();
+    else if (s == kAward) toAwardAsk();
     else if (s == kSaveAsk) toSaveAsk();
     else if (s == kWelcome) toWelcome();
     else if (s == kReport) toReport();

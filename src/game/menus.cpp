@@ -9,6 +9,7 @@
 #include "data/bytes.h"
 #include "data/gsmem.h"
 #include "game/ease.h"
+#include "game/menutext.h"
 
 namespace rrv {
 namespace {
@@ -18,12 +19,11 @@ constexpr int kTickerLines = 20, kTickerStride = 56;
 constexpr uint32_t kAdvances = 0x305b90;      // each font's steps, 96 to a font, by its number mod 12
 constexpr uint32_t kGlyphSteps = 0x306130;    // the information's first 95 letters'; the rest are 16
 constexpr uint32_t kLogoSteps = 0x307ed0;     // the team's name's letters', as floats, from ' '
-constexpr uint32_t kTeamColours = 0x3043f8;   // a new team's colours: four of red, green, blue
 constexpr uint32_t kDistanceWord = 0x32b6a0, kKm = 0x332990;
 constexpr uint32_t kGuideWords[4] = {0x32ec40, 0x32ec88, 0x32ecb0, 0x333248};
 // Entries of R5.ALL: the table of colours (after a head of 32), the moving pictures of the
 // choices, the team's name's letters, the information's messages.
-constexpr int kColourFile = 510, kIntroFontFile = 513, kClipFile = 682, kLogoFile = 511, kMessageFile = 526, kIntroPosFile = 1134;
+constexpr int kColourFile = 510, kIntroFontFile = 513, kClipFile = 682, kLogoFile = 511, kMessageFile = 526, kRaceMessageFile = 528, kIntroPosFile = 1134;
 constexpr uint32_t kIntroSubtitles = 0x304358, kIntroRounds = 0x3133f8;
 constexpr uint32_t kBgmNames = 0x311390, kBgmTracks = 0x311480, kBgmMute = 0x329c78, kRandomPlay = 0x329c88, kBgmFormat = 0x329c98;
 constexpr uint32_t kTodNames = 0x32c7b0, kTodFormat = 0x32c7c8, kLapLenFormat = 0x32c7e0;
@@ -32,9 +32,8 @@ constexpr uint32_t kSpriteTable = 0x3044f8;  // the pictures: TEX0, then where t
 constexpr int kFirstClip = 3;  // of 682's parts: those before are how it is sent
 // SELECT COURSE: each course's name, length and its sectors' lengths (36 bytes each); its
 // pictures (bundle 681: the names, then the plans, then the views, seven of each), kept here
-// two courses at a time; the names its records begin with (9 letters each) and their times,
-// of a lap and of the race, 14 courses to a class.
-constexpr uint32_t kCourseTable = 0x304068, kRecordNames = 0x32c3b0, kLapRecords = 0x30a3f8, kTotalRecords = 0x30a4a0;
+// two courses at a time.
+constexpr uint32_t kCourseTable = 0x304068;
 constexpr int kCourseFile = 681, kCoursePage = 1024, kSlotHeight = 512;
 constexpr int kNameSprite = 47, kPlanSprite = 34, kViewSprite = 41;
 // Its words, with the executable's codes: 7 begins and ends numbers.
@@ -79,6 +78,7 @@ constexpr uint32_t kSelectSaveFile = 0x32e4c0, kSelectLoadFile = 0x32e668, kFile
                    kFileDifficulties = 0x332dc8, kDifficultyLine = 0x32e0c8, kDistanceLine = 0x32e0d8, kCarsLine = 0x32e0f0,
                    kEnginesLine = 0x32e100;
 constexpr int kMemoryCardMessages = 13;  // the part of bundle 526 the files' screens take (0x1e2ef5c)
+constexpr int kDesignMessages = 12;   // DESIGN's
 constexpr int kGpMessages = 1;  // the part of bundle 526 its screen takes for its information (F_281f58)
 // SELECT T.A. CLASS (F_280840): the classes' names (9 letters each), title, heading, notes.
 constexpr uint32_t kTaClassNames = 0x32cb20, kSelectTaClass = 0x32cb40, kTaSelectClass = 0x32cb58,
@@ -120,37 +120,6 @@ int tickerAlpha(int y) {
     return kIn[(y - kTickerFull) / 8];
 }
 
-// The executable's words for numbers, filled in as its sprintf would. Only its numbers, %d and
-// %f with their flags, are taken; anything else is left out.
-std::string fill(const std::string& f, std::initializer_list<double> values) {
-    std::string out;
-    auto v = values.begin();
-    for (size_t i = 0; i < f.size(); ++i) {
-        if (f[i] != '%') { out += f[i]; continue; }
-        size_t j = i + 1;
-        while (j < f.size() && j - i < 8 && std::strchr("0123456789.-+ #", f[j])) ++j;
-        if (j >= f.size()) break;
-        if ((f[j] == 'd' || f[j] == 'f') && v != values.end()) {
-            char spec[16], b[64];
-            std::snprintf(spec, sizeof spec, "%.*s", int(j - i + 1), f.c_str() + i);
-            if (f[j] == 'd') std::snprintf(b, sizeof b, spec, int(*v++));
-            else std::snprintf(b, sizeof b, spec, *v++);
-            out += b;
-        } else if (f[j] == '%') out += '%';
-        i = j;
-    }
-    return out;
-}
-
-// The executable's word for a name, filled in as its sprintf would.
-std::string named(const std::string& f, const std::string& name) {
-    const size_t at = f.find("%s");
-    return at == std::string::npos ? f : f.substr(0, at) + name + f.substr(at + 2);
-}
-
-// The original's float to integer: towards zero.
-int f2i(float f) { return int(f); }
-
 // A bundle's part `k`: where it starts and how long it is; false if there is no such.
 bool part(const std::vector<uint8_t>& d, uint32_t k, size_t& from, size_t& size) {
     const uint32_t count = d.size() >= 4 ? u32(d.data()) : 0;
@@ -169,8 +138,7 @@ bool Menus::load(Disc& disc) {
     advances_ = disc.table(kAdvances);
     glyphSteps_ = disc.table(kGlyphSteps);
     logoSteps_ = disc.table(kLogoSteps);
-    const uint8_t* team = disc.table(kTeamColours);
-    if (!advances_ || !glyphSteps_ || !logoSteps_ || !disc.table(kLogoSteps - 128) || !team) return false;
+    if (!advances_ || !glyphSteps_ || !logoSteps_ || !disc.table(kLogoSteps - 128)) return false;
     if (!disc.load(kColourFile, colours_) || colours_.size() < 32 + 256 * 4) return false;
     if (!disc.load(kClipFile, clips_) || !disc.load(kLogoFile, logoFont_) || !disc.load(kMessageFile, messages_) || !disc.load(kRingFile, ringFont_))
         return false;
@@ -181,13 +149,6 @@ bool Menus::load(Disc& disc) {
     courseTable_ = disc.table(kCourseTable);
     if (!cells_ || !sprites_ || !courseTable_ || !disc.table(kTaWords) || !disc.load(kCourseFile, coursePictures_)) return false;
     words_ = &disc;
-    // The three lines take a new team's first colour, its second, then its first, each 30
-    // brighter.
-    teamColours_.clear();
-    for (int i : {0, 1, 0}) {
-        const uint8_t* c = team + 3 * i;
-        teamColours_.push_back(uint32_t(c[0] + 30) << 24 | uint32_t(c[1] + 30) << 16 | uint32_t(c[2] + 30) << 8 | 0x80);
-    }
     for (int i = 0; i < 4; ++i) guideWords_[i] = disc.text(kGuideWords[i]);
     distanceWord_ = disc.text(kDistanceWord);
     kmWord_ = disc.text(kKm);
@@ -573,9 +534,9 @@ void Menus::team(const Team& t) {
     const std::string distance = distanceWord_ + b + kmWord_;
     // It is placed by the steps of a font other than its own.
     text(5, float(620 - width(4, distance)), 54, distance, colour(251));
-    line(190, 50, 553, 50, teamColours_[2], 0);
-    line(141, 46, 513, 46, teamColours_[1], 0);
-    line(164, 42, 533, 42, teamColours_[0], 0);
+    line(190, 50, 553, 50, t.stripes[2], 0);
+    line(141, 46, 513, 46, t.stripes[1], 0);
+    line(164, 42, 533, 42, t.stripes[0], 0);
     std::snprintf(b, sizeof b, "no.%02d", t.number);
     text(1, float(int(nameX) - 108), 21, b, colour(251));
     logo(t.name, 366, 36, scale);
@@ -648,7 +609,23 @@ std::vector<uint16_t> Menus::expand(const uint8_t* table, size_t size, int messa
 void Menus::info(int message, int which, int page) {
     size_t from = 0, size = 0;
     if (!part(messages_, uint32_t(which), from, size) || size < 4) return;
-    const uint8_t* table = &messages_[from];
+    typed(&messages_[from], size, message, which, page);
+}
+
+// The race's own: which `part` they are is told apart as -1.
+void Menus::raceInfo(int message) {
+    if (raceMessages_.size() >= 8) typed(raceMessages_.data(), raceMessages_.size(), message, -1, 0);
+}
+
+bool Menus::loadRaceMessages(Disc& disc, int mode) {
+    if (raceMessagesOf_ == mode) return true;
+    raceMessagesOf_ = -1;
+    if (!disc.load(kRaceMessageFile + mode, raceMessages_)) { raceMessages_.clear(); return false; }
+    raceMessagesOf_ = mode;
+    return true;
+}
+
+void Menus::typed(const uint8_t* table, size_t size, int message, int which, int page) {
     if (message >= int(u16(table))) message = 0;
     if (message != infoMessage_ || which != infoPart_ || page != infoPage_ || infoAgain_) {
         infoMessage_ = message;
@@ -708,6 +685,11 @@ void Menus::buttons(int kind, uint32_t c, uint32_t lines) {
         sprite(75, x + 15, 420, c);
         sprite(first, x, 420, c);
     };
+    auto all = [&](float x) {
+        text(15, x + 110, 421, guideWords_[0], c);
+        static const int kWays[7] = {73, 75, 74, 75, 71, 75, 72};
+        for (int i = 7; i-- > 0;) sprite(kWays[i], x + float(15 * i), 420, c);
+    };
     if (kind == 1 || kind == 2) {
         cancel(350);
         bar(340);
@@ -715,6 +697,24 @@ void Menus::buttons(int kind, uint32_t c, uint32_t lines) {
         bar(206);
         if (kind == 1) select(86, 71, 72);
         else select(86, 73, 74);
+    } else if (kind == 7 || kind == 8) {
+        ok(216);
+        bar(206);
+        if (kind == 7) select(86, 71, 72);
+        else select(86, 73, 74);
+    } else if (kind == 10 || kind == 16) {
+        // Its third: all four ways, ": Select".
+        if (kind == 10) { cancel(410); bar(400); }
+        ok(276);
+        bar(266);
+        all(86);
+    } else if (kind == 13 || kind == 15) {
+        cancel(216);
+        bar(206);
+        if (kind == 13) select(86, 71, 72);
+        else select(86, 73, 74);
+    } else if (kind == 14) {
+        cancel(86);
     } else if (kind == 11) {
         ok(86);
     } else if (kind == 12) {
@@ -822,32 +822,6 @@ std::string Menus::courseName(int course) const {
 // 2 (a lap) or 4 seconds (the race) behind the one before. In each of the first two classes
 // four courses' first are a rival's, the four names after the first five. The player's own
 // go in their place.
-void Menus::ranking(const Courses& c, int course, Rank* lap, Rank* total) const {
-    static const int kRivals[2][4] = {{3, 0, 2, 1}, {4, 1, 5, 0}};
-    auto name = [&](int i) {
-        std::string w;
-        for (const uint8_t* p = words_->table(kRecordNames + uint32_t(9 * i)); *p && w.size() < 8; ++p) w += char(*p);
-        return w;
-    };
-    const uint32_t at = uint32_t(c.recordClass * 56 + course * 4);
-    for (int i = 0; i < 5; ++i) {
-        lap[i] = {name(i), int(u32(words_->table(kLapRecords + at))) + 2000 * i};
-        total[i] = {name(i), int(u32(words_->table(kTotalRecords + at))) + 4000 * i};
-    }
-    for (int j = 0; c.recordClass < 2 && j < 4; ++j)
-        if (kRivals[c.recordClass][j] == course) lap[0].name = total[0].name = name(5 + j);
-    auto place = [&](Rank* r, int ms) {
-        if (ms < 0) return;
-        int i = 0;
-        while (i < 5 && r[i].ms <= ms) ++i;
-        if (i == 5) return;
-        for (int k = 4; k > i; --k) r[k] = r[k - 1];
-        r[i] = {c.player, ms};
-    };
-    place(lap, c.lap);
-    place(total, c.total);
-}
-
 // F_277cd8: the arrows of the information's pages, then the four pages, each fading in or
 // out with its own count while it is the page or was.
 void Menus::courseInfo(const Courses& c, int course) {
@@ -861,7 +835,7 @@ void Menus::courseInfo(const Courses& c, int course) {
         return;
     }
     Rank lap[5], total[5];
-    ranking(c, course, lap, total);
+    for (int i = 0; i < 5; ++i) lap[i] = c.laps[i], total[i] = c.totals[i];
     bool rival = false;
     for (int j = 0; c.recordClass < 2 && j < 4; ++j) rival |= kRivals[c.recordClass][j] == course;
     for (int i = 0; i < 2; ++i) {
@@ -925,11 +899,13 @@ void Menus::pill(int body, int cap, int half, float y, float left, uint32_t colo
 // choice moves the rows slide a row's height, a name narrowing into a dot at one end and a
 // dot widening into a name at the other.
 void Menus::courseRow(const Courses& c, int row, int course, float left) {
-    const int n = int(c.list.size()), t = c.count;
-    const std::string name = courseName(course % 7);
+    listRow(row, courseName(course % 7), c.at, c.was, int(c.list.size()), c.count, left, course % 14 >= 7);
+}
+
+void Menus::listRow(int row, const std::string& name, int at, int was, int n, int t, float left, bool backwards) {
     const int half = width(6, name) / 2;
     const float x = left + float(112 - half);
-    const bool down = c.at - 1 == c.was || c.at + n - 1 == c.was, up = c.at + 1 == c.was || c.at - (n - 1) == c.was;
+    const bool down = at - 1 == was || at + n - 1 == was, up = at + 1 == was || at - (n - 1) == was;
     const int s = down ? 28 - int(ease(t, 18, 28)) : int(ease(t, 18, 28)) - 28;
     const uint32_t white = colour(251);
     switch (row) {
@@ -958,7 +934,7 @@ void Menus::courseRow(const Courses& c, int row, int course, float left) {
         pill(82, 86, int(ease(t, 18, float(half))), float(s + 172), left, less(white, int(127.f - ease(t, 18, 127))));
         pill(82, 86, half - int(ease(t, 18, float(half))), float((up ? 200 : 144) + s), left, less(white, int(ease(t, 18, 127))));
         text(6, x, float(s + 176), name, colour(248));
-        if (course % 14 >= 7) sprite(93, left + 112, float(s + 176), colour(250));
+        if (backwards) sprite(93, left + 112, float(s + 176), colour(250));
         break;
     case 3:
         text(6, x, float(s + 204), name, white);
@@ -1090,6 +1066,17 @@ void Menus::coursePictures(const Courses& c) {
 // F_279800's black first, then the information (F_277cd8), then the rest (F_277890). The list
 // and the words above it keep their distance from the left side of a wider screen; the rest
 // stays in the middle, and what is behind reaches out to the sides.
+void Menus::listBand(float left) {
+    // F_2772a8: a band of black down the list, fading out and back in.
+    newCall();
+    const float band[12] = {left, 84, left + 190, 84, left, 182, left + 190, 182, left, 490, left + 190, 490};
+    const uint32_t shade[6] = {0x50, 0x50, 0, 0, 0xa0, 0xa0};
+    triangle(band, shade);
+    triangle(band + 2, shade + 1);
+    triangle(band + 4, shade + 2);
+    triangle(band + 6, shade + 3);
+}
+
 void Menus::courses(const Courses& c) {
     if (!ready() || c.list.empty()) return;
     side(Centre);
@@ -1108,14 +1095,7 @@ void Menus::courses(const Courses& c) {
     if (at >= 7) sprite(94, 500, 139, less(colour(250), int(127.f - ease(c.count, 18, 127))));
     if (was >= 7) sprite(94, 500, 139, less(colour(250), int(ease(c.count, 18, 127))));
     text(0, left + 10, 70, word(kSelectCourse), white);
-    // F_2772a8: a band of black down the list, fading out and back in.
-    newCall();
-    const float band[12] = {left, 84, left + 190, 84, left, 182, left + 190, 182, left, 490, left + 190, 490};
-    const uint32_t shade[6] = {0x50, 0x50, 0, 0, 0xa0, 0xa0};
-    triangle(band, shade);
-    triangle(band + 2, shade + 1);
-    triangle(band + 4, shade + 2);
-    triangle(band + 6, shade + 3);
+    listBand(left);
     for (int row = 0; row < 7; ++row) courseRow(c, row, c.list[size_t((row + c.at + n - 2) % n)], left);
     coursePictures(c);
     release();
@@ -2163,7 +2143,7 @@ void Menus::statusReport(int c, int frame, int fade, const Team& t, int message,
     two(7, 230, 227, b);
     // The team's colours (F_274638), three rows of four, then their shadow.
     const int in = f2i(ease(c - 160, 60, 127));
-    for (int k = 0; k < 3; ++k) rect(327, float(169 + 4 * k), 60, 4, tint(teamColours_[size_t(k)], in));
+    for (int k = 0; k < 3; ++k) rect(327, float(169 + 4 * k), 60, 4, tint(t.stripes[k], in));
     rect(329, 171, 60, 12, uint32_t(in));
     // The WELCOME's letters, faint, from frame 100.
     const int faint = f2i(ease(c - 100, 60, 16));
@@ -2201,7 +2181,7 @@ void Menus::entry(const Entry& e) {
     const float left = screenLeft(), right = screenRight();
     hold();
     if (e.fade > 0) rect(left, 0, right - left, 448, uint32_t(e.fade));
-    newEntryHeading();
+    if (!e.design) newEntryHeading();
     auto centred = [&](int font, float y, const std::string& t, int c) { text(font, float(320 - width(font, t) / 2), y, t, colour(c)); };
     if (e.state <= 2) {
         // F_283ac8: the grid's lines, its arrows, its four rows of letters (each row one
@@ -2268,12 +2248,22 @@ void Menus::entry(const Entry& e) {
         rect(215, 174, 212, 132, colour(133));
         okNo(e.yes);
     }
-    newEntryBand(e.frame);
+    if (e.design) {
+        // F_28ed28: the dark above and below, then F_28fab0 as WELCOME has it.
+        for (float y : {0.f, 320.f}) rect(left, y, right - left, y > 0 ? 128 : 108, less(colour(246), 30));
+        for (int y = 0; y < 448; y += 4) line(left, float(y), right, float(y), colour(128), colour(128));
+        rect(left, 0, right - left, 448, colour(129));
+        const int k = 116 + (e.frame / 2) % 4;
+        for (int x = int(std::floor(left / 64)); x * 64 < right; ++x)
+            for (int r = 0; r < 8; ++r) sprite(k, float(x * 64), float(r * 64), kGrey);
+    } else {
+        newEntryBand(e.frame);
+    }
     release();
     const MenuArt::Sprite& panel = art_.sprite(27);
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
-    guide(e.state <= 2 ? 16 : e.state == 3 ? 1 : 7);
-    info(e.info);
+    guide(e.state <= 2 ? (e.design ? 10 : 16) : e.state == 3 ? 1 : 7);
+    info(e.info, e.design ? kDesignMessages : 0);
 }
 
 // ---- SELECT SAVE FILE / SELECT LOAD FILE ----

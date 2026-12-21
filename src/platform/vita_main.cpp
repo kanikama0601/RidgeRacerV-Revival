@@ -117,6 +117,11 @@ Input readInput(unsigned& held, bool manual) {
     in.right = down & SCE_CTRL_RIGHT;
     in.up = down & SCE_CTRL_UP;
     in.down = down & SCE_CTRL_DOWN;
+    // DESIGN's sliders and GARAGE's view: the PS2's L1 and R1 bring it nearer and take it
+    // farther, its left stick (past 96 and 160 of 255) tilts it.
+    in.heldLeft = now & SCE_CTRL_LEFT, in.heldRight = now & SCE_CTRL_RIGHT;
+    in.nearer = now & SCE_CTRL_LTRIGGER, in.farther = now & SCE_CTRL_RTRIGGER;
+    in.raise = p.ly < 96, in.lower = p.ly > 160;
     return in;
 }
 

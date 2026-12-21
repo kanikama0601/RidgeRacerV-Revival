@@ -57,9 +57,15 @@ int main(int argc, char** argv) {
         // disc beside it (one file for both).
         if (std::getenv("RRV_MENU")) g.skipBoot();
         else g.stopLoading();
-        if (!g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
+        if (argc > 8) g.setPattern(std::atoi(argv[8]));
+        if (!g.select(std::atoi(argv[3]), std::atoi(argv[4]))) { std::puts(g.error().c_str()); return 1; }
         if (std::getenv("RRV_INTRO")) g.startIntro();
         else if (std::getenv("RRV_ENDING")) g.startEnding();
+        else if (const char* a = std::getenv("RRV_AWARD")) {  // "mode,which,place": a race so ended
+            int v[3] = {0, 0, 1};
+            std::sscanf(a, "%d,%d,%d", v, v + 1, v + 2);
+            g.startAward(v[0], v[1], v[2]);
+        }
         else if (std::getenv("RRV_MENU")) g.skipBoot();
         else g.skipMenus();
     }
@@ -107,7 +113,14 @@ int main(int argc, char** argv) {
         // Keys at given frames: RRV_KEYS="600s,640d,700a"
         for (const char* k = std::getenv("RRV_KEYS"); k && *k;) {
             char* end;
-            const bool now = std::strtol(k, &end, 10) == f;
+            const long at = std::strtol(k, &end, 10);
+            const bool now = at == f, held = at <= f && f < at + 60;  // capitals hold a key for a second
+            if (held && *end == 'L') in.heldLeft = true;
+            if (held && *end == 'R') in.heldRight = true;
+            if (held && *end == 'N') in.nearer = true;
+            if (held && *end == 'F') in.farther = true;
+            if (held && *end == 'U') in.raise = true;
+            if (held && *end == 'D') in.lower = true;
             switch (now ? *end : 0) {
                 case 's': in.start = true; break;
                 case 'a': in.accept = true; break;

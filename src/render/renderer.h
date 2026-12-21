@@ -50,6 +50,7 @@ public:
     // Each car seen in a race has its own slot; slot 0 is the player's.
     void setCar(const Car& c, int slot = 0);
     void clearCars(int from);  // frees the slots from `from` on
+    void repaintCar(int slot, const Page& body, const Page& frame);  // both the size they were
     void moveCar(int from, int to);  // what was in `to` is freed, `from` left empty
     void setAmbience(const Ambience& a);  // the course's
     void setShowroom(const ShowroomArt& s);
@@ -62,7 +63,8 @@ public:
                    Vec3 hazeColor = {}, float fogNear = 0, float fogFar = 0);
     void drawCourse(const std::vector<uint16_t>& blocks);
     void drawCar(const CarPose& pose, int slot = 0);
-    void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot);
+    // `env`: what it mirrors, 1 the engines' map, 2 the trophies' and medals'.
+    void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env = 1);
     void drawSpotlight(Vec3 centre, float halfSize);
     void drawArch(float zMetres, float fadeAlpha01);
 
@@ -183,7 +185,7 @@ private:
     std::vector<CarGpu> cars_;
     struct EngineGpu { CarPart part; unsigned tex = 0; };
     std::vector<EngineGpu> engines_;
-    unsigned showroom_ = 0, showroomEnv_[2] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
+    unsigned showroom_ = 0, showroomEnv_[3] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
     const CourseIntroData* intro_ = nullptr;
     CourseIntroView introView_;

@@ -36,6 +36,8 @@ struct Input {
     Controls drive;
     // Pressed this frame:
     bool accept = false, back = false, start = false, camera = false, next = false, gearbox = false, left = false, right = false, up = false, down = false;
+    // Held: for DESIGN's sliders, and GARAGE's view, nearer or farther and higher or lower.
+    bool heldLeft = false, heldRight = false, nearer = false, farther = false, raise = false, lower = false;
 };
 
 class Game {
@@ -45,7 +47,8 @@ public:
     bool open(const std::string& discPath, const std::string& savePath = {});
     const std::string& error() const { return error_; }
 
-    bool select(int course, int car, int variant = 0, int time = -1);  // loads and puts the car on the grid
+    bool select(int course, int car, int time = -1);  // loads and puts the car on the grid
+    void setPattern(int p) { saved_.design.pattern = saved_.design.wheel = (p % 3 + 3) % 3; }
     // Straight to choosing the course and car of a time attack, past the menus before.
     void skipMenus();
     void skipBoot();
@@ -62,6 +65,7 @@ public:
     bool loading() const { return state_ == Menu && screen_ == kLoading; }
     void stopLoading() { loader_.finish(); }  // the read open() began behind the logo
     void startEnding();
+    void startAward(int mode, int which, int place);
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
     void update(const Input& in, float seconds);
     void draw();
@@ -87,7 +91,9 @@ private:
     // the car (and the course, when it was not chosen before).
     enum Screen { kNamcoLogo, kOpening, kTitle,
                   kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
-                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading, kFmTime, kReport };
+                  kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading, kFmTime, kReport,
+                  // The factory's (factory.cpp), and what is won after a race.
+                  kGarageList, kGarageView, kRecordView, kDesignList, kPaintShop, kNumberEntry, kAward };
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
@@ -125,6 +131,49 @@ private:
     int introDefaultSpline() const;
     int introLogoIndex() const;
     void raceCourse(int& course, int& time) const;  // the course and time the car is chosen for
+    // ---- The factory's DESIGN, GARAGE and RECORD (factory.cpp) ----
+    void toGarage(int at = 0);
+    void garageFrame();
+    void toGarageView(Menus::Show show, int cls = 0);  // what it shows is read first
+    void garageViewFrame();
+    void leaveView();
+    void readStage();
+    void readModel(int file, bool award, int slot);
+    static int awardFile(bool trophy, int id);
+    void toRecord();
+    void recordFrame();
+    void toDesign(int at = 0);
+    void designFrame();
+    void toNames();              // the team's and the driver's, on NEW ENTRY's letters
+    void toPaintShop();          // CAR DESIGN: its car is read first
+    void readPaintCar(std::function<void()> then);
+    void paintShopCars();
+    void paintShopFrame();
+    void colourStep(const Input& in, bool there);
+    void dressCar();             // the car shown, in the design as it stands
+    void toNumber();
+    void numberFrame();
+    void toFactory(int at);      // SELECT GAME MODE, at one of its choices
+    // Black in and out by 4 of 0x80 a frame (F_25a2d0, F_25a210) round a screen's own state.
+    struct Fader {
+        int state = 0, in = 0x80, out = 0, fade = 0x80;  // 0 coming in, 1 there, then going
+        bool coming() {
+            fade = 0;
+            if (state) return false;
+            fade = in -= 4;
+            if (in <= 0) { in = 0x80; state = 1; }
+            return true;
+        }
+        bool gone() { fade = out += 4; if (out < 0x80) return false; out = 0; return true; }
+    };
+    // What a race leaves in the team's books (factory.cpp), and the screens of what is won.
+    void keepResult(bool finished);
+    void pushPast(int kind, int sub, int result, int ms, int best);
+    void toAward(Screen next);   // the award, if any, the question, then `next`
+    void toAwardAsk();
+    void awardFrame();
+    Camera stageCamera() const;
+    void drawStage(const Camera& view);
     // ---- RIDGE CITY FM (fm.cpp): OPTIONS' screen 11 (F_291ef8), the rivals' own run (race
     // type 8, F_218fb0) and the DJ over it (F_2a5378) ----
     void toFmTime();          // SELECT TIME OF DAY, from its start
@@ -162,8 +211,25 @@ private:
         Page smoke, art;
         bool artRead = false;
     };
+    // How a car of the player's is dressed (F_273d70): the team's design on the cars of the
+    // first two classes, their own colours on the rest.
+    struct Look {
+        int model = -1, livery = 0, rims = 0, number = 99;
+        std::array<uint8_t, 12> colours{};
+        bool operator==(const Look& o) const {
+            return model == o.model && livery == o.livery && rims == o.rims && number == o.number && colours == o.colours;
+        }
+        bool operator!=(const Look& o) const { return !(*this == o); }
+    };
+    Look lookOf(int car) const;
+    static bool rivalsCourse(int cls, int course);  // its first record a rival's, in the first two classes
+    std::string driverName() const;
+    // Into the five best, if it is better than one of them: its place, 0 to 4; 5: none.
+    int placeRank(SaveData::Rank (&r)[SaveData::kTop], int ms) const;
+    void fillTeam();  // what a team starts with, where its save has none (F_27a354, F_279f20)
     struct CarRead {
-        int car = -1, model = -1, variant = 0, paint = -1;
+        int car = -1;
+        Look look;
         bool body = false, data = false;  // read: the car's body, its numbers, sound and meter
         Car c;
         std::vector<uint8_t> spec;
@@ -193,7 +259,7 @@ private:
     };
     bool readCourse(CourseRead& c, int course, int time);
     void useCourse(CourseRead& c, bool pagesLater = false);  // later: by Renderer::addCoursePages
-    bool readCar(CarRead& k, int car, int variant);
+    bool readCar(CarRead& k, int car, const Look& look);
     bool useCar(CarRead& k);
     bool readRivals(RivalsRead& r);  // the table; then each of r.looks by readRivalCar
     bool readRivalCar(RivalsRead& r, size_t k);
@@ -421,7 +487,7 @@ private:
     struct ShowroomItem { int carId[2] = {}; int engines = 1; };
     // Each car of the screen, read before it comes in and again when the paint changes; in the
     // renderer from kShowroomSlot (after the rivals'), its engines from 0, two to a car.
-    struct ShowroomCar { Car car; int model = -1, variant = -1, paint = -1; float wheelY = 0, midZ = 0; };
+    struct ShowroomCar { Car car; Look look; float wheelY = 0, midZ = 0; };
     enum CsFade { kCsIntro, kCsLive, kCsFadeConfirm, kCsConfirmIn, kCsConfirmLive, kCsFadeTrans, kCsTransIn, kCsFadeRace, kCsFadeBack };
     static constexpr int kShowroomSlot = 16;
     ShowroomArt showroom_;
@@ -480,6 +546,39 @@ private:
     bool sfLoad_ = false, sfOk_ = false;
     Screen sfBack_ = kTop, sfDone_ = kTop;
     Menus::SaveFiles::File slots_[kSaveSlots];
+    // The factory's lists, RECORD, DESIGN.
+    Fader fa_;
+    Menus::FactoryList list_;
+    std::vector<int> recordPages_;
+    Menus::Record rec_;
+    Menus::Design ds_;
+    TeamDesign designWas_, designStep_;     // as it was on coming in, and on opening a panel
+    int dsPaintWas_ = 0, dsPaint_ = 0;
+    Menus::Number num_;
+    // CAR DESIGN's car in its three patterns, and what repaints them.
+    struct PaintCar { Car car; Car::Repaint body, frame; float midZ = 0; };
+    std::shared_ptr<PaintCar> paintCars_[3];
+    int paintCar_ = 0;              // its place in ds_.cars
+    int dressed_ = -1;              // the livery and wheels the renderer has, 3 to a livery
+    std::array<uint8_t, 12> dressedIn_{};
+    Page painted_[2];
+    // What was won, as it comes.
+    int awCount_ = 0, awFrom_ = 150, awTurn_ = 0;
+    float awY_ = 0, awScale_ = 0, awBack_ = -77.6f;
+    bool awModel_ = false, awTrophy_ = false;
+    int awFile_ = -1;               // its model's file, -1: nothing won
+    int gpRanks_[4] = {};           // of the series' races, from 0; 14 the time ran out
+    std::string awSubtitle_;
+    std::shared_ptr<const Bank> awardBank_;  // sound 705's
+    Voice awardVoice_;
+    Screen awNext_ = kModes;
+    Menus::Award aw_;
+    // GARAGE's views: what stands in the row, the one looked at and the one before.
+    Menus::Show show_ = Menus::kShowCar;
+    std::vector<int> showing_, showSlot_;  // and which of the renderer's engines each is
+    int showAt_ = 0, showWas_ = 0, showCount_ = 0;
+    float showX_ = 0, showZoom_ = 0, showTilt_ = 0;
+    bool ccGarage_ = false, loadPlain_ = false;
     Input nkKeys_;  // pressed since the last frame, for the three screens above
     SaveData saved_;
     bool savedRead_ = false;
@@ -527,6 +626,7 @@ private:
     Road road_;
     Ambience ambience_;
     Car car_;
+    Look look_;  // as car_ was read
     std::vector<uint8_t> line_;  // the course's line bundle
     float lamps_[kLamps] = {}, popup_ = 0;
     int frame_ = 0;
@@ -534,7 +634,7 @@ private:
     Vehicle v_;
     std::string error_;
     State state_ = Menu, resume_ = Race;
-    int courseId_ = -1, courseTime_ = -1, carId_ = -1, model_ = -1, paint_ = -1, variant_ = 0, lap_ = 0, cam_ = 0, shift_ = 0;
+    int courseId_ = -1, courseTime_ = -1, carId_ = -1, model_ = -1, lap_ = 0, cam_ = 0, shift_ = 0;
     bool manual_ = false, go_ = false;
     float acc_ = 0, time_ = 0, last_ = 0, best_ = 0, total_ = 0, countdown_ = 0, orbit_ = 0, fps_ = 60;
     Vec3 view_;       // the following camera's pitch and yaw, on the disc's axes

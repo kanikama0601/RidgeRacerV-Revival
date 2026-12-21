@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "data/menuart.h"
+#include "game/save.h"
 #include "render/renderer.h"
 
 namespace rrv {
@@ -35,13 +36,14 @@ public:
         int info = 0;              // the information's message
         int out = 0;               // black over all of it while it goes, 0x80 = all
     };
-    struct Team { std::string name; int number = 0; uint32_t metres = 0; };
+    struct Team { std::string name; int number = 0; uint32_t metres = 0; uint32_t stripes[3] = {}; };
     void modes(const Modes& m, const Team& t);
     // The information and the buttons under it begin again, as when the menus are entered.
     void resetPanel();
 
     // Time Attack's SELECT COURSE, as the original draws it (F_277cd8, F_277890); Free Run
     // shows only the lap length (F_2791b8).
+    struct Rank { std::string name; int ms = 0; };
     struct Courses {
         std::vector<int> list;   // the courses to choose from, the original's numbers; 7 on: backwards
         int at = 0, was = 0;     // in the list: the one chosen and the one before
@@ -50,10 +52,9 @@ public:
         int frame = 0;                      // of the menus, for the tiles behind
         int fade = 0;                       // black over it all, 0x80 = all
         bool freeRun = false;               // F_2791b8: lap length only, no records or pages
-        // The records of the course chosen, in its class: the player's own where they are better
-        // than the disc's (-1: none), under the player's name; the sectors of the fastest lap.
-        int recordClass = 0, lap = -1, total = -1, sectors[3] = {};
-        std::string player;
+        // The records of the course chosen, in its class; the sectors of the fastest lap.
+        Rank laps[5], totals[5];
+        int recordClass = 0, sectors[3] = {};
     };
     void courses(const Courses& c);
 
@@ -194,6 +195,7 @@ public:
         int paint = 0;            // taken (0x1e2ba2a)
         bool yes = true;
         int frame = 0, fade = 0, info = 9;
+        bool design = false;      // DESIGN's: on WELCOME's tiles, darkened above and below, part 12's words
     };
     void entry(const Entry& e);
     // The WELCOME after NEW ENTRY (F_24dd80 over F_28fab0): its letters come in a piece at a time
@@ -253,6 +255,70 @@ public:
     };
     void saveFiles(const SaveFiles& s);
 
+    // ---- The factory's DESIGN, GARAGE and RECORD, and what is won after a race
+    // (menus_factory.cpp) ----
+    // SELECT GARAGE and SELECT DESIGN (F_27c1e0, F_28b330): their choices, each with a note.
+    struct FactoryList {
+        int which = 0;      // 0 GARAGE, 1 DESIGN
+        int at = 0;         // GARAGE: CAR, ENGINE, TROPHY, MEDAL, EXIT; DESIGN: TEAM NAME, CAR DESIGN, CAR NUMBER, EXIT
+        bool number = true; // DESIGN's CAR NUMBER there
+        int count = 0;      // frames since the choice moved
+        int frame = 0, fade = 0, info = 1;
+    };
+    void factoryList(const FactoryList& f);
+    // GARAGE's views' words, over what the game draws: VIEW ENGINE, CAR, TROPHY or MEDAL.
+    enum Show { kShowEngine, kShowCar, kShowTrophy, kShowMedal };
+    void garageView(Show show, bool one, int fade, int info);
+    // SELECT RECORD (F_28ac98). `pages`: those there are, of LATEST REPORT, HISTORY, GRAND PRIX,
+    // DUEL, TA:STANDARD, TA:EXTRA, TA:DUEL, 99 TRIAL, PAC-MAN, EXIT, with how many sheets.
+    struct Record {
+        struct Page { int page = 0, sheets = 1; };
+        std::vector<Page> pages;
+        int at = 0, was = 0, sheet = 0;
+        int count = 18, sheetCount = 18, lapCount = 18;  // frames since each changed
+        bool laps = false;    // a class's best laps in place of its best races
+        int frame = 0, fade = 0;
+        int cars = 0, engines = 0;
+    };
+    void record(const Record& r, const SaveData& s, const std::string& team);
+    static constexpr int kRecordPages = 10;
+    // DESIGN's CAR DESIGN (F_28c758 its bar, F_28cac0 its panel) over the car the game draws.
+    struct Design {
+        enum Panel { kMain, kPattern, kColour, kUserSet, kSamples, kCar, kWheel };
+        Panel panel = kMain;
+        int at = 0, count = 0;    // the choice, frames since it moved
+        int car = 0;              // its name
+        std::vector<int> cars;    // CHANGE CAR's
+        TeamDesign design;
+        // SELECT COLOR's steps: 0 EDIT or PALLETE, 1 and 2 which of the four for each, 3 the
+        // sliders, 4 the palette.
+        int step = 0, colour = 0, open = 0;  // `open`: 0 to 18 as it opens
+        int slider = 0, column = 0, row = 0;
+        int flash = 0, count2 = 0;  // of the colour chosen; of the car's turning
+        int frame = 0, fade = 0, info = 0, guide = 2;
+        int loading = -1;         // NOW LOADING's count
+    };
+    void design(const Design& d);
+    // Its names (F_284bb0 with F_283e10 over WELCOME's tiles) are NEW ENTRY's, and so are the
+    // four paints; `Entry::design` puts them on those tiles.
+    // SELECT NUMBER (F_2c0868): two drums of figures. `roll`: frames each has still to turn, up
+    // above 0 and down below.
+    struct Number { int value = 99, column = 0, count = 0, lit[2] = {}, roll[2] = {}, frame = 0, fade = 0, info = 27; };
+    void number(const Number& n);
+    // What is won: the race's name (F_26a8a0), "YOU'VE WON..." coming and going (`words`, its
+    // alpha), over what the game draws; then, `ask`, SAVE GAME DATA? (F_26ad30).
+    struct Award {
+        std::string subtitle;
+        int words = 0, wordsY = 190;
+        bool ask = false, yes = true;
+        std::vector<std::string> items;  // the menu after it, if any: the one chosen, since when
+        int at = 0, count = 0;
+        int fade = 0, info = 0, part = 0;  // `part`: of the race's messages (file 528 + its mode)
+        bool guide = true;
+    };
+    void award(const Award& a);
+    bool loadRaceMessages(Disc& disc, int mode);  // those
+
     struct Item { std::string name, value; bool enabled = true; };
     void list(const std::string& label, const std::vector<Item>& items, int chosen, const std::string& note);
     void message(const std::string& label, const std::string& text);
@@ -294,7 +360,9 @@ private:
     // `part`: of the bundle of messages, as the screen has chosen it (F_250c48); SELECT GRAND
     // PRIX has its own.
     void info(int message, int part = 0, int page = 0);
+    void raceInfo(int message);  // of the race's own messages
     void guide(int kind);
+    void typed(const uint8_t* table, size_t size, int message, int which, int page);
     void buttons(int kind, uint32_t colour, uint32_t lines);
 
     // While a screen is drawn in the original's order its calls are held, then given out last
@@ -306,12 +374,21 @@ private:
     uint32_t less(uint32_t colour, int by) const;  // F_2582e0: the alpha `by` lower
     std::string word(uint32_t address) const;      // as the executable has it, with its codes
     // SELECT COURSE's parts.
-    struct Rank { std::string name; int ms = 0; };
-    void ranking(const Courses& c, int course, Rank* lap, Rank* total) const;
     void courseInfo(const Courses& c, int course);
     void courseRow(const Courses& c, int row, int course, float left);
+    // F_2765e8 and F_285c08: one of a list's seven rows, `at` of its `n` chosen `t` frames ago.
+    void listRow(int row, const std::string& name, int at, int was, int n, int t, float left, bool backwards);
+    void listBand(float left);
     void pill(int body, int cap, int half, float y, float left, uint32_t colour);  // F_24c818 and its cap
     void coursePictures(const Courses& c);
+    // Of the factory's screens.
+    void both(int font, float x, float y, const std::string& s, uint32_t face, uint32_t shade);  // F_250b20
+    void band(int y, int w, int count);                    // F_27bd38
+    void recordBackground(int course, int frame, int count);  // F_277390
+    void moreSheets(uint32_t c251, uint32_t c243);
+    void panel();                                          // the information's box
+    void colourList(const Design& d);                      // F_28b948
+    void lines(int c, int from = 0, int to = 448);         // every 4 rows
     void vignette(int rx, int ry, int cx, int cy);
     bool slotted(int course);  // its pictures in the page; loaded if they were not
     bool slottedTime(int time);  // time-of-day backdrop photo in coursePage_
@@ -361,7 +438,6 @@ private:
     const uint8_t* glyphSteps_ = nullptr;   // the information's letters'
     const uint8_t* logoSteps_ = nullptr;    // the team's name's
     std::vector<uint8_t> colours_, clips_, logoFont_, messages_, ringFont_;
-    std::vector<uint32_t> teamColours_;     // the three lines under the team's name
     std::string guideWords_[4];             // ": Select", "Button : OK.", "Button : Cancel.", ": Next"
     std::string nameFormat_, numberFormat_, distanceWord_, kmWord_;
     Page picture_;
@@ -372,6 +448,9 @@ private:
     int infoMessage_ = -1, infoPart_ = 0, infoPage_ = 0, infoShown_ = 0, infoSpeed_ = 11;
     bool infoAgain_ = false, infoMore_ = false;
     InfoData infoData_;
+    std::vector<uint8_t> raceMessages_;     // a mode's own, one part
+    int raceMessagesOf_ = -1;
+    bool infoOfRace_ = false;
     std::vector<uint16_t> expand(const uint8_t* table, size_t size, int message, int page);
     int guideWanted_ = 0, guideShown_ = 0, guideStep_ = 9;
     struct LoadGlyph { int16_t u0, v0, uw, vh, px, py, delay; uint16_t x0, y0; };

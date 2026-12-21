@@ -484,6 +484,15 @@ void Renderer::clearCars(int from) {
     if (size_t(std::max(from, 0)) < cars_.size()) cars_.resize(size_t(std::max(from, 0)));
 }
 
+void Renderer::repaintCar(int slot, const Page& body, const Page& frame) {
+    if (slot < 0 || size_t(slot) >= cars_.size() || !cars_[size_t(slot)].tex[0]) return;
+    for (int i : {0, 3}) {
+        const Page& p = i ? frame : body;
+        glBindTexture(GL_TEXTURE_2D, cars_[size_t(slot)].tex[i]);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, p.w, p.h, GL_RGBA, GL_UNSIGNED_BYTE, p.px.data());
+    }
+}
+
 void Renderer::moveCar(int from, int to) {
     if (from < 0 || to < 0 || from == to || size_t(from) >= cars_.size()) return;
     if (size_t(to) >= cars_.size()) cars_.resize(size_t(to) + 1);
@@ -745,11 +754,12 @@ void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, cons
 }
 
 void Renderer::setShowroom(const ShowroomArt& s) {
-    if (showroomEnv_[0]) glDeleteTextures(2, showroomEnv_);
+    if (showroomEnv_[0]) glDeleteTextures(3, showroomEnv_);
     if (spotlightTex_) glDeleteTextures(1, &spotlightTex_);
     if (archVbo_) glDeleteBuffers(1, &archVbo_);
     showroomEnv_[0] = makeTexture(s.carEnv, false);
     showroomEnv_[1] = makeTexture(s.engineEnv, false);
+    showroomEnv_[2] = makeTexture(s.awardEnv, false);
     spotlightTex_ = makeTexture(s.spotlight, false);
     glGenBuffers(1, &archVbo_);
     glBindBuffer(GL_ARRAY_BUFFER, archVbo_);
@@ -797,13 +807,13 @@ void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrengt
     glActiveTexture(GL_TEXTURE0);
 }
 
-void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot) {
+void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env) {
     if (slot < 0 || size_t(slot) >= engines_.size() || !engines_[size_t(slot)].tex || !engines_[size_t(slot)].part.count) return;
     const EngineGpu& e = engines_[size_t(slot)];
-    bindShowroom(light, 1, mirrorStrength);
+    bindShowroom(light, env, mirrorStrength);
     glUniform3f(car_.tint, 1, 1, 1);
     glUniform1f(car_.mirrorByAlpha, 0);
-    glUniform2f(car_.cut, 0.1f, 1);
+    glUniform2f(car_.cut, env == 2 ? 1 / 255.f : 0.1f, 1);  // the 99 Trial's shield is all but clear glass
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_CULL_FACE);
