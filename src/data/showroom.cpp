@@ -10,7 +10,7 @@
 namespace rrv {
 namespace {
 
-constexpr int kPaletteFile = 510, kCarEnvFile = 744, kEngineEnvFile = 745, kSpotlightFile = 756, kArchFile = 763;
+constexpr int kPaletteFile = 510, kCarEnvFile = 744, kEngineEnvFile = 745, kAwardEnvFile = 748, kSpotlightFile = 756, kArchFile = 763;
 constexpr uint64_t kEnvTex0 = 0x2003d00621311a80ULL;       // 256x256 PSMT8, cbp=0x1e80
 constexpr uint64_t kSpotlightTex0 = 0x2003da0621411a80ULL; // 64x64 PSMT4 inside 256x256, cbp=0x1ed0
 
@@ -33,6 +33,7 @@ bool ShowroomArt::load(Disc& disc) {
     arches.clear();
     if (!loadPage(disc, kCarEnvFile, kEnvTex0, 256, 256, carEnv)) return false;
     if (!loadPage(disc, kEngineEnvFile, kEnvTex0, 256, 256, engineEnv)) return false;
+    if (!loadPage(disc, kAwardEnvFile, kEnvTex0, 256, 256, awardEnv)) return false;
     if (!loadPage(disc, kSpotlightFile, kSpotlightTex0, 64, 64, spotlight)) return false;
 
     std::vector<uint8_t> pal, arch;

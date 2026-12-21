@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <thread>
 #include <cstdlib>
 
 #include "game/game.h"
@@ -52,12 +53,23 @@ int main(int argc, char** argv) {
     } else if (std::getenv("RRV_TITLE")) {
         g.startTitle();
     } else {
-        if (!g.select(std::atoi(argv[3]), std::atoi(argv[4]), argc > 8 ? std::atoi(argv[8]) : 0)) { std::puts(g.error().c_str()); return 1; }
+        // The opening is read behind the logo from open(): stopped first, or select() reads the
+        // disc beside it (one file for both).
+        if (std::getenv("RRV_MENU")) g.skipBoot();
+        else g.stopLoading();
+        if (argc > 8) g.setPattern(std::atoi(argv[8]));
+        if (!g.select(std::atoi(argv[3]), std::atoi(argv[4]))) { std::puts(g.error().c_str()); return 1; }
         if (std::getenv("RRV_INTRO")) g.startIntro();
         else if (std::getenv("RRV_ENDING")) g.startEnding();
+        else if (const char* a = std::getenv("RRV_AWARD")) {  // "mode,which,place": a race so ended
+            int v[3] = {0, 0, 1};
+            std::sscanf(a, "%d,%d,%d", v, v + 1, v + 2);
+            g.startAward(v[0], v[1], v[2]);
+        }
         else if (std::getenv("RRV_MENU")) g.skipBoot();
         else g.skipMenus();
     }
+    if (const char* fm = std::getenv("RRV_FM")) g.startRadio(std::atoi(fm));  // RIDGE CITY FM at that time of day
     const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
     const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
 
@@ -87,7 +99,12 @@ int main(int argc, char** argv) {
     float pitch[3] = {}, height[3] = {}, pitchMax = 0, heightMax = 0;
     double pitchSum = 0, heightSum = 0;
     int shakeFrames = 0;
+    const bool waitLoad = std::getenv("RRV_WAIT_LOAD");  // the frames counted from when NOW LOADING is done
     for (int f = 0; f < int(seconds * 60); ++f) {
+        while (waitLoad && g.loading()) {
+            g.update({}, Game::kStep);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         Input in;
         in.accept = f == 60 && !bootMode && !std::getenv("RRV_MENU");
         in.camera = f > 0 && f <= cam;
@@ -96,7 +113,14 @@ int main(int argc, char** argv) {
         // Keys at given frames: RRV_KEYS="600s,640d,700a"
         for (const char* k = std::getenv("RRV_KEYS"); k && *k;) {
             char* end;
-            const bool now = std::strtol(k, &end, 10) == f;
+            const long at = std::strtol(k, &end, 10);
+            const bool now = at == f, held = at <= f && f < at + 60;  // capitals hold a key for a second
+            if (held && *end == 'L') in.heldLeft = true;
+            if (held && *end == 'R') in.heldRight = true;
+            if (held && *end == 'N') in.nearer = true;
+            if (held && *end == 'F') in.farther = true;
+            if (held && *end == 'U') in.raise = true;
+            if (held && *end == 'D') in.lower = true;
             switch (now ? *end : 0) {
                 case 's': in.start = true; break;
                 case 'a': in.accept = true; break;
@@ -136,8 +160,15 @@ int main(int argc, char** argv) {
         scrapes += g.vehicle().wallHit;
         drifts += g.vehicle().drifting;
         topSpeed = std::max(topSpeed, g.vehicle().speed);
-        if (f / 60.f >= next) {
-            next += every;
+        // Pictures at given frames too: RRV_SHOTS="900,1000"
+        bool asked = false;
+        for (const char* k = std::getenv("RRV_SHOTS"); k && *k && !asked;) {
+            char* end;
+            asked = std::strtol(k, &end, 10) == f;
+            k = *end ? end + 1 : end;
+        }
+        if (asked || f / 60.f >= next) {
+            if (!asked) next += every;
             glFinish();
             glPixelStorei(GL_PACK_ALIGNMENT, 1);
             glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());

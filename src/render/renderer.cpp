@@ -376,20 +376,24 @@ void Renderer::clearCourse() {
     course_ = nullptr;
 }
 
+void Renderer::courseBuffers(const Course& c, unsigned& vbo, unsigned& mirrorVbo, unsigned& mirrorTex, unsigned& skyVbo) {
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.vertices.size() * sizeof(Vertex)), c.vertices.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &mirrorVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, mirrorVbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.mirrors.size() * sizeof(Course::Mirror)), c.mirrors.data(), GL_STATIC_DRAW);
+    mirrorTex = makeTexture(c.mirrorTex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenBuffers(1, &skyVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, skyVbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.sky.size() * sizeof(Vertex)), c.sky.data(), GL_STATIC_DRAW);
+}
+
 void Renderer::setCourse(const Course& c, bool pages) {
     clearCourse();
     course_ = &c;
-    glGenBuffers(1, &courseVbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, courseVbo_);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.vertices.size() * sizeof(Vertex)), c.vertices.data(), GL_STATIC_DRAW);
-    glGenBuffers(1, &mirrorVbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, mirrorVbo_);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.mirrors.size() * sizeof(Course::Mirror)), c.mirrors.data(), GL_STATIC_DRAW);
-    mirrorTex_ = makeTexture(c.mirrorTex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glGenBuffers(1, &skyVbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, skyVbo_);
-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(c.sky.size() * sizeof(Vertex)), c.sky.data(), GL_STATIC_DRAW);
+    courseBuffers(c, courseVbo_, mirrorVbo_, mirrorTex_, skyVbo_);
     if (pages) addCoursePages(int(c.textures.pages.size()));
 }
 
@@ -398,6 +402,42 @@ bool Renderer::addCoursePages(int n) {
     const std::vector<Page>& pages = course_->textures.pages;
     for (; n > 0 && pageTex_.size() < pages.size(); --n) pageTex_.push_back(makeTexture(pages[pageTex_.size()]));
     return pageTex_.size() >= pages.size();
+}
+
+bool Renderer::stageCourse(const Course& c, int n) {
+    StagedCourse& s = staged_;
+    if (s.course != &c) {
+        clearStagedCourse();
+        s.course = &c;
+        courseBuffers(c, s.vbo, s.mirrorVbo, s.mirrorTex, s.skyVbo);
+        --n;
+    }
+    const std::vector<Page>& pages = c.textures.pages;
+    for (; n > 0 && s.pages.size() < pages.size(); --n) s.pages.push_back(makeTexture(pages[s.pages.size()]));
+    return s.pages.size() >= pages.size();
+}
+
+void Renderer::useStagedCourse() {
+    if (!staged_.course) return;
+    stageCourse(*staged_.course, int(staged_.course->textures.pages.size()));
+    clearCourse();
+    course_ = staged_.course;
+    courseVbo_ = staged_.vbo;
+    mirrorVbo_ = staged_.mirrorVbo;
+    mirrorTex_ = staged_.mirrorTex;
+    skyVbo_ = staged_.skyVbo;
+    pageTex_ = std::move(staged_.pages);
+    staged_ = {};
+}
+
+void Renderer::clearStagedCourse() {
+    StagedCourse& s = staged_;
+    if (s.vbo) glDeleteBuffers(1, &s.vbo);
+    if (s.skyVbo) glDeleteBuffers(1, &s.skyVbo);
+    if (s.mirrorVbo) glDeleteBuffers(1, &s.mirrorVbo);
+    if (s.mirrorTex) glDeleteTextures(1, &s.mirrorTex);
+    if (!s.pages.empty()) glDeleteTextures(GLsizei(s.pages.size()), s.pages.data());
+    s = {};
 }
 
 void Renderer::setAmbience(const Ambience& a) {
@@ -442,6 +482,15 @@ void Renderer::freeCar(CarGpu& g) {
 void Renderer::clearCars(int from) {
     for (size_t i = size_t(std::max(from, 0)); i < cars_.size(); ++i) freeCar(cars_[i]);
     if (size_t(std::max(from, 0)) < cars_.size()) cars_.resize(size_t(std::max(from, 0)));
+}
+
+void Renderer::repaintCar(int slot, const Page& body, const Page& frame) {
+    if (slot < 0 || size_t(slot) >= cars_.size() || !cars_[size_t(slot)].tex[0]) return;
+    for (int i : {0, 3}) {
+        const Page& p = i ? frame : body;
+        glBindTexture(GL_TEXTURE_2D, cars_[size_t(slot)].tex[i]);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, p.w, p.h, GL_RGBA, GL_UNSIGNED_BYTE, p.px.data());
+    }
 }
 
 void Renderer::moveCar(int from, int to) {
@@ -705,11 +754,12 @@ void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, cons
 }
 
 void Renderer::setShowroom(const ShowroomArt& s) {
-    if (showroomEnv_[0]) glDeleteTextures(2, showroomEnv_);
+    if (showroomEnv_[0]) glDeleteTextures(3, showroomEnv_);
     if (spotlightTex_) glDeleteTextures(1, &spotlightTex_);
     if (archVbo_) glDeleteBuffers(1, &archVbo_);
     showroomEnv_[0] = makeTexture(s.carEnv, false);
     showroomEnv_[1] = makeTexture(s.engineEnv, false);
+    showroomEnv_[2] = makeTexture(s.awardEnv, false);
     spotlightTex_ = makeTexture(s.spotlight, false);
     glGenBuffers(1, &archVbo_);
     glBindBuffer(GL_ARRAY_BUFFER, archVbo_);
@@ -757,13 +807,13 @@ void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrengt
     glActiveTexture(GL_TEXTURE0);
 }
 
-void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot) {
+void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env) {
     if (slot < 0 || size_t(slot) >= engines_.size() || !engines_[size_t(slot)].tex || !engines_[size_t(slot)].part.count) return;
     const EngineGpu& e = engines_[size_t(slot)];
-    bindShowroom(light, 1, mirrorStrength);
+    bindShowroom(light, env, mirrorStrength);
     glUniform3f(car_.tint, 1, 1, 1);
     glUniform1f(car_.mirrorByAlpha, 0);
-    glUniform2f(car_.cut, 0.1f, 1);
+    glUniform2f(car_.cut, env == 2 ? 1 / 255.f : 0.1f, 1);  // the 99 Trial's shield is all but clear glass
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_CULL_FACE);

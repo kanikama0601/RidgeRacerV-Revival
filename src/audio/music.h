@@ -15,11 +15,18 @@ class Music {
 public:
     bool open(const std::string& discPath) { return disc_.open(discPath); }
 
-    // The game's thread. `file` is an entry of R5.ALL, or -1 for silence.
-    void play(int file, float level, bool loop = true, int pair = 0);
+    // The game's thread. `file` is an entry of R5.ALL, or -1 for silence. held: read ahead
+    // but not heard until start() (F_2a0838 with its second argument 1).
+    void play(int file, float level, bool loop = true, int pair = 0, bool held = false);
+    // F_2a0a80: what was put in held is heard from its start; nothing else changes.
+    void start();
+    bool held() const;
     void setPair(int pair);
     void setFade(float f);  // on top of its level
     int file() const { return file_; }
+    // How far the sound thread has got into what plays, in seconds; negative once there is
+    // nothing more to hear (or nothing plays).
+    double heard() const;
 
     // The reading thread: fetches the next piece if there is room. False: nothing to do now.
     bool pump();
@@ -37,10 +44,10 @@ private:
     std::vector<uint8_t> packed_;
     std::vector<int16_t> fresh_;
 
-    std::mutex lock_;       // for all below
+    mutable std::mutex lock_;  // for all below
     uint32_t request_ = 0;
     int wanted_ = -1, pair_ = 0;
-    bool loop_ = true, ended_ = false;
+    bool loop_ = true, ended_ = false, held_ = false;
     float level_ = 0, fade_ = 1;
     std::vector<int16_t> ring_;
     size_t read_ = 0, written_ = 0;  // frames, ever rising

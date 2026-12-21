@@ -147,7 +147,9 @@ void Mixer::silence() {
 void Mixer::commit() {
     for (int i = 0; i < kVoices; ++i) {
         Slot& s = slots_[i];
-        if (!s.serial || over_[i].load(std::memory_order_relaxed) == s.serial) continue;
+        if (!s.serial) continue;
+        // A sound that is over lets go of its bank, which may be all that kept it.
+        if (over_[i].load(std::memory_order_relaxed) == s.serial) { s.bank.reset(); continue; }
         const Wave& w = s.bank->waves[size_t(s.wave)];
         Plan& p = plans_[i];
         float left, right;
@@ -166,6 +168,7 @@ void Mixer::commit() {
         Slot& h = handed_[i];
         const Slot& s = slots_[i];
         if (h.serial != s.serial) { h = s; continue; }
+        if (!s.bank) h.bank.reset();
         h.released = s.released;
         h.step = s.step;
         h.left = s.left;
@@ -271,9 +274,13 @@ void Mixer::mix(float* out, int frames) {
         p.at = double(at) + double(part);
         p.left = p.s.left;
         p.right = p.s.right;
-        if (p.env.stage == Envelope::Over) over_[i].store(p.s.serial, std::memory_order_relaxed);
+        if (p.env.stage == Envelope::Over) {
+            over_[i].store(p.s.serial, std::memory_order_relaxed);
+            p.s.bank.reset();
+        }
     }
     mixLevel_ = level;
+    mixed_.fetch_add(uint64_t(frames), std::memory_order_relaxed);
     for (int c = 0; c < 2; ++c) {
         const float depth = mixDepth_[c];
         for (int f = 0; f < frames; ++f) {

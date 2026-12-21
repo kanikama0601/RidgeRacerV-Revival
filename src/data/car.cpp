@@ -256,12 +256,11 @@ const MovingPart kMoving[] = {
     {16, 0, Car::Moving::Steering, 14, -1, {0, -6.7504f, 11.7776f}, 1.2217f, 0},
     {17, 0, Car::Moving::Steering, 14, 15, {0, -9.1392f, 18.0656f}, 0.2443f, 0},
 };
-constexpr int kNumber = 99;       // on the doors; a new player's in the original
 constexpr uint32_t kInside = 14;  // of the models that have one
 
 }  // namespace
 
-bool Car::load(Disc& files, int model, int variant, int rims, int colours, const std::vector<uint8_t>& line) {
+bool Car::load(Disc& files, int model, int variant, int rims, int colours, const std::vector<uint8_t>& line, const uint8_t* own, int number) {
     if (model < 0 || model >= kModels || variant < 0 || variant >= kVariants || rims < 0 || rims >= kVariants || colours < 0 || colours >= 6) return false;
     const int base = 269 + model * 10;
     std::vector<uint8_t> geo, skin, paint, rimTex;
@@ -299,7 +298,7 @@ bool Car::load(Disc& files, int model, int variant, int rims, int colours, const
         if (m.glass >= 0) partStrips(geo, bodySec, uint32_t(m.glass), sMovingGlass[m.slot]);
     }
 
-    if (const uint8_t* row = paintRow(line, model, variant, colours)) mixPaint(paint, row);
+    if (const uint8_t* row = own ? own : paintRow(line, model, variant, colours)) mixPaint(paint, row);
     // The body is painted first and then covered with decals and baked shading; windows
     // are left out of both. The glass has a frame, drawn with the body, and its panes.
     TexturePool painted, decals, frame, panes, detail, wheels;
@@ -310,7 +309,7 @@ bool Car::load(Disc& files, int model, int variant, int rims, int colours, const
     };
     const std::initializer_list<const Strips*> bodyUsers{&sBody, &sMoving[0], &sMoving[1]}, glassUsers{&sGlass, &sMovingGlass[0], &sMovingGlass[1]};
     bool ok = true;
-    const uint8_t* const plate[2] = {files.digit(kNumber % 10), files.digit(kNumber / 10)};
+    const uint8_t* const plate[2] = {files.digit(number % 10), files.digit(number / 10 % 10)};
     { GsMem gs; uploadSection(gs, skin, 0); uploadPaint(gs, paint, 0, plate); ok &= build(painted, bodyUsers, gs); }
     {
         GsMem gs;
@@ -351,26 +350,59 @@ bool Car::load(Disc& files, int model, int variant, int rims, int colours, const
     return !body.indices.empty();
 }
 
-bool Car::loadEngine(Disc& files, int engine, Part& part, Page& tex) {
-    part = {};
-    tex = {};
-    if (engine < 0 || engine >= kEngines) return false;
-    std::vector<uint8_t> f;
-    if (!files.load(542 + engine, f) || f.size() < 12) return false;
-    const uint32_t nsec = u32(f.data()), sec0 = u32(&f[4]), sec1 = u32(&f[8]);
-    if (nsec < 2 || sec0 + 4 > f.size() || sec1 >= f.size()) return false;
-    const uint32_t nparts = u32(&f[sec0]);
-    if (sec0 + 4 + size_t(nparts) * 8 > f.size()) return false;
+bool Car::loadRepaints(Disc& files, int model, int livery, int rims, int number, Repaint& outBody, Repaint& outFrame) {
+    // The gradients are sums of the four colours, so painting the car in black, then in three
+    // of them as pure red, green and blue, then in the fourth, tells each texel's shares.
+    static const uint8_t kRows[3][12] = {{}, {255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0}};
+    static const std::vector<uint8_t> none;
+    Car worn[3];
+    for (int i = 0; i < 3; ++i)
+        if (!worn[i].load(files, model, livery, i ? 0 : rims, 0, none, kRows[i], number)) return false;
+    for (int part = 0; part < 2; ++part) {
+        Page* pages[3];
+        for (int i = 0; i < 3; ++i) pages[i] = part ? &worn[i].frameTex : &worn[i].bodyTex;
+        Repaint& out = part ? outFrame : outBody;
+        out.at.clear();
+        out.share.clear();
+        for (size_t t = 0; t < pages[0]->px.size(); ++t) {
+            const uint32_t base = pages[0]->px[t], three = pages[1]->px[t], last = pages[2]->px[t];
+            uint32_t share = 0;
+            for (int k = 0; k < 3; ++k) share |= ((three >> 8 * k & 255) - (base >> 8 * k & 255)) << 8 * k;
+            share |= ((last & 255) - (base & 255)) << 24;
+            if (!share) continue;
+            out.at.push_back(uint32_t(t));
+            out.share.push_back(share);
+        }
+        out.base = std::move(*pages[0]);
+    }
+    *this = std::move(worn[0]);
+    return true;
+}
 
+void Car::Repaint::paint(const uint8_t* c, Page& out) const {
+    if (out.px.size() != base.px.size()) out = base;
+    for (size_t i = 0; i < at.size(); ++i) {
+        const uint32_t s = share[i], b = base.px[at[i]], w[4] = {s & 255, s >> 8 & 255, s >> 16 & 255, s >> 24};
+        uint32_t p = b & 0xff000000;
+        for (int k = 0; k < 3; ++k)
+            p |= std::min(255u, (b >> 8 * k & 255) + ((w[0] * c[k] + w[1] * c[3 + k] + w[2] * c[6 + k] + w[3] * c[9 + k]) * 257 + 32768 >> 16)) << 8 * k;
+        out.px[at[i]] = p;
+    }
+}
+
+// A model of its own, as the showroom's engines are: `parts`, where its table of parts begins
+// in `f`; `gs`, with what it wears already sent there.
+static bool loadModel(const std::vector<uint8_t>& f, size_t parts, const GsMem& gs, Car::Part& part, Page& tex) {
+    if (parts + 4 > f.size()) return false;
+    const uint32_t nparts = u32(&f[parts]);
+    if (parts + 4 + size_t(nparts) * 8 > f.size()) return false;
     Strips all, none;
     for (uint32_t i = 0; i < nparts; ++i) {
-        if (u32(&f[sec0 + 4 + size_t(i) * 8]) < 4 + nparts * 8) continue;
-        partStrips(f, sec0, i, all);
+        if (u32(&f[parts + 4 + size_t(i) * 8]) < 4 + nparts * 8) continue;
+        partStrips(f, parts, i, all);
     }
     if (all.empty()) return false;
 
-    GsMem gs;
-    uploadSection(gs, f, 1);
     TexturePool pool;
     collectTextures(pool, all);
     pool.build(gs);
@@ -380,6 +412,28 @@ bool Car::loadEngine(Disc& files, int engine, Part& part, Page& tex) {
     premultiply(pool.pages[0]);
     tex = std::move(pool.pages[0]);
     return !part.indices.empty();
+}
+
+bool Car::loadEngine(Disc& files, int engine, Part& part, Page& tex) {
+    part = {};
+    tex = {};
+    if (engine < 0 || engine >= kEngines) return false;
+    std::vector<uint8_t> f;
+    if (!files.load(542 + engine, f) || f.size() < 12) return false;
+    if (u32(f.data()) < 2 || u32(&f[8]) >= f.size()) return false;
+    GsMem gs;
+    uploadSection(gs, f, 1);
+    return loadModel(f, u32(&f[4]), gs, part, tex);
+}
+
+bool Car::loadAward(Disc& files, int file, Part& part, Page& tex) {
+    part = {};
+    tex = {};
+    std::vector<uint8_t> f, pictures;
+    if (!files.load(file, f) || !files.load(file + 1, pictures) || pictures.empty()) return false;
+    GsMem gs;
+    gs.upload(pictures.data(), pictures.size());
+    return loadModel(f, 0, gs, part, tex);
 }
 
 }  // namespace rrv

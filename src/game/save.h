@@ -7,6 +7,17 @@
 
 namespace rrv {
 
+// How the team's cars look (0x1e2ba23 to 0x1e2ba5f): what NEW ENTRY and DESIGN choose.
+struct TeamDesign {
+    uint8_t colours[3][4][3] = {};  // USER SET A to C, four colours of red, green, blue each
+    int32_t set = 0;                // the one the cars wear
+    int32_t pattern = 0;            // the livery: LINE, TWO-TONE, TRICOLOR
+    int32_t wheel = 0;              // TYPE-S, G, R
+    // On the doors: 99 for a new team, lower with what it wins, and once it is 1 the player's
+    // own to choose (`numberOpen`).
+    int32_t number = 99, numberOpen = 0;
+};
+
 struct SaveData {
     static constexpr int kClasses = 3, kCourses = 7, kSectors = 3;
     // Milliseconds; negative: none set yet, and the disc's own record stands.
@@ -22,6 +33,45 @@ struct SaveData {
     // driver's (8), empty when none was entered, and its paint, TYPE A to D as 0 to 3.
     char team[17] = {}, driver[9] = {};
     int32_t paint = 0;
+    // Version 4 on. How far the team has driven, in metres (the original's 0x1e2b9c0), and
+    // whether 999 km has been passed (0x1e2b9e5).
+    int32_t metres = 0, passed999 = 0;
+    // The original's event history (0x1e2dc44, count 0x1e2dcb8): what has happened since the
+    // last STATUS REPORT, each as three numbers and the message that tells it (F_251660).
+    static constexpr int kEvents = 29;
+    struct Event { uint8_t a = 0, b = 0, c = 0, type = 0; };
+    Event events[kEvents];
+    int32_t eventCount = 0;
+    void addEvent(int type, int a, int b, int c);
+    void clearEvents();  // F_251a30
+    // Version 5 on. The team's design; the trophies (BASIS, EXTRA's four, MAXIMUM's, 99 TRIAL,
+    // PAC-MAN: 0x1e2db68) and medals (0x1e2db70: 3 to 7 the five duels', the first three never
+    // given) won.
+    static constexpr int kGps = 6, kDuels = 5, kAwards = 8, kHistory = 30, kTop = 5;
+    TeamDesign design;
+    int32_t trophy[kAwards] = {}, medal[kAwards] = {};
+    int32_t gpWins[kGps] = {}, gpPerfect[kGps] = {};  // 0x1e2b9c6, 0x1e2b9ce
+    int32_t duelWins[kDuels] = {}, pacWins = 0;       // 0x1e2b9d6, 0x1e2b9df
+    // In milliseconds (0x1e2d8bc, 0x1e2db60).
+    int32_t duelLap[kDuels] = {}, duelTotal[kDuels] = {}, pacLap = 0, pacTotal = 0;
+    // Time Attack's five best of each class and course (0x1e2bc50 a lap's, 0x1e2c0b0 a race's)
+    // and the 99 Trial's (0x1e2dae8, 0x1e2db38). `ranked`: these, the records above and the design
+    // have been given their first values from the disc.
+    struct Rank { int32_t ms = 0; char name[9] = {}; };
+    struct TrialRank { int32_t laps = 0, ms = 0, metres = 0; char name[9] = {}; };
+    int32_t ranked = 0;
+    int32_t taFirst[kClasses][kCourses] = {};  // the first place of a race's once beaten (0x1e2d890)
+    Rank lapRank[kClasses][kCourses][kTop], totalRank[kClasses][kCourses][kTop];
+    TrialRank trialRank[kTop];
+    // Every race since the team was made (0x1e2b9c4), and the last thirty (0x1e2ba54), the
+    // newest first: its kind (0 GRAND PRIX, 1 DUEL, 2 TIME ATTACK, 3 FREE RUN, 4 99 TRIAL, 5
+    // PAC-MAN), which of that kind, the car, the course, how it went, its time and its best
+    // lap (a Grand Prix's: the round; a free run's: the metres; a trial's: the laps).
+    struct Past { uint8_t kind = 0, sub = 0, car = 0, course = 0, result = 0; int32_t ms = 0, best = 0; };
+    int32_t raced = 0;
+    Past past[kHistory];
+    void addPast(const Past& p);  // F_28b1e8
+    void lowerNumber(int by);     // F_273ad8: the car's number, with its event
     SaveData();
 };
 

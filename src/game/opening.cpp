@@ -247,10 +247,26 @@ void readVisibility(const Disc& disc, uint32_t va, uint16_t hidden[44]) {
 
 }  // namespace
 
-bool OpeningSequence::start(Disc& disc, Renderer& r, Music& music,
-                            std::shared_ptr<OpeningData> preloaded) {
-    stop(r, music);
-    data_ = preloaded ? std::move(preloaded) : std::make_shared<OpeningData>();
+OpeningSequence::~OpeningSequence() { prefetch_.finish(); }
+
+// The chunk the script loads before its first cut.
+int OpeningSequence::firstChunk() const {
+    for (const auto& op : data_->script) {
+        if (op.op == 2) return int(op.arg);
+        if (op.op == 5 || op.op == 6) break;
+    }
+    return -1;
+}
+
+// Once a chunk's pictures are on the GPU only its shape is needed here.
+void OpeningSequence::dropPixels(Course& c) {
+    for (Page& p : c.textures.pages) std::vector<uint32_t>().swap(p.px);
+    std::vector<uint32_t>().swap(c.mirrorTex.px);
+}
+
+bool OpeningSequence::prepare(Disc& disc, std::shared_ptr<OpeningData> data) {
+    prepared_ = false;
+    data_ = data ? std::move(data) : std::make_shared<OpeningData>();
     if (!data_->loaded && !data_->load(disc)) return false;
 
     std::vector<uint8_t> line;
@@ -262,27 +278,67 @@ bool OpeningSequence::start(Disc& disc, Renderer& r, Music& music,
     }
     car1_.load(disc, 8, 0, line);
     car2_.load(disc, 15, 1, line);
-    r.setCar(car1_, 0);
-    r.setCar(car2_, 1);
-    r.setAmbience(ambience_);
-    r.setDynamicTextures(data_->dynPages);
-
-    r.setHudPage(Renderer::kSeq0, data_->fmPage);
-    r.setHudPage(Renderer::kSeqOverlay, data_->sparkPage);
-    disc_ = &disc;
 
     // Pack the 5 flare 64x64 pages into one 512x64 HUD sheet on kSeq1.
-    Page flareAtlas{512, 64, false, std::vector<uint32_t>(512 * 64, 0)};
+    flareAtlas_ = Page{512, 64, false, std::vector<uint32_t>(512 * 64, 0)};
     for (int f = 0; f < 5; ++f) {
         const Page& src = data_->flarePages[f];
         if (src.w != 64 || src.h != 64 || src.px.size() < 4096) continue;
         for (int y = 0; y < 64; ++y) {
-            std::memcpy(&flareAtlas.px[size_t(y) * 512 + size_t(f) * 64], &src.px[size_t(y) * 64], 64 * 4);
+            std::memcpy(&flareAtlas_.px[size_t(y) * 512 + size_t(f) * 64], &src.px[size_t(y) * 64], 64 * 4);
         }
     }
-    r.setHudPage(Renderer::kSeq1, flareAtlas);
 
+    // The first chunk of the city, so that the script finds it there.
+    course_ = std::make_unique<Course>();
     activeChunk_ = -1;
+    const int chunk = firstChunk();
+    if (chunk >= 0 && data_->loadChunk(chunk, *course_)) activeChunk_ = chunk;
+    disc_ = &disc;
+    uploadStep_ = 0;
+    prepared_ = true;
+    return true;
+}
+
+bool OpeningSequence::upload(Renderer& r, bool logoGone) {
+    if (!prepared_) return false;
+    constexpr int kPagesACall = 2;
+    for (;;) {
+        switch (uploadStep_) {
+        case 0: r.setCar(car1_, 0); break;
+        case 1: r.setCar(car2_, 1); break;
+        case 2: r.setAmbience(ambience_); break;
+        case 3: r.setHudPage(Renderer::kSeq1, flareAtlas_); flareAtlas_ = Page{}; break;
+        case 4:
+            if (activeChunk_ < 0) { uploadStep_ = 6; continue; }
+            r.setCourse(*course_, false);
+            allBlocks_.resize(course_->blocks.size());
+            for (size_t i = 0; i < course_->blocks.size(); ++i) allBlocks_[i] = uint16_t(i);
+            break;
+        case 5:
+            uploaded_ = true;
+            if (!r.addCoursePages(kPagesACall)) return false;
+            dropPixels(*course_);
+            break;
+        case 6:
+            // The logo's chrome is among these until it stops spinning.
+            if (!logoGone) return false;
+            r.setDynamicTextures(data_->dynPages);
+            break;
+        default: return true;
+        }
+        uploaded_ = true;
+        ++uploadStep_;
+        return uploadStep_ > 6;
+    }
+}
+
+bool OpeningSequence::begin(Renderer& r, Music& music) {
+    if (!prepared_) return false;
+    while (!upload(r, true)) {}
+    r.setHudPage(Renderer::kSeq0, data_->fmPage);
+    r.setHudPage(Renderer::kSeqOverlay, data_->sparkPage);
+
     scriptCursor_ = 0;
     currentCut_ = 0;
     cutFrame_ = 0;
@@ -302,21 +358,64 @@ bool OpeningSequence::start(Disc& disc, Renderer& r, Music& music,
     return true;
 }
 
+bool OpeningSequence::start(Disc& disc, Renderer& r, Music& music,
+                            std::shared_ptr<OpeningData> preloaded) {
+    stop(r, music);
+    if (!prepare(disc, std::move(preloaded))) return false;
+    return begin(r, music);
+}
+
 void OpeningSequence::stop(Renderer& r, Music& music) {
-    if (!active_) return;
-    r.clearCourse();
-    r.clearCars(0);
-    r.clearDynamicTextures();
-    r.clearHudPage(Renderer::kSeq0);
-    r.clearHudPage(Renderer::kSeq1);
-    r.clearHudPage(Renderer::kSeq2);
-    r.clearHudPage(Renderer::kSeqOverlay);
+    prefetch_.finish();
+    next_.reset();
+    nextChunk_ = -1;
+    nextRead_ = nextStaged_ = false;
+    if (uploaded_) {
+        r.clearCourse();
+        r.clearStagedCourse();
+        r.clearCars(0);
+        r.clearDynamicTextures();
+        r.clearHudPage(Renderer::kSeq0);
+        r.clearHudPage(Renderer::kSeq1);
+        r.clearHudPage(Renderer::kSeq2);
+        r.clearHudPage(Renderer::kSeqOverlay);
+        uploaded_ = false;
+    }
+    uploadStep_ = 0;
+    prepared_ = false;
     disc_ = nullptr;
-    course_ = Course{};
+    course_ = std::make_unique<Course>();
     allBlocks_.clear();
     activeChunk_ = -1;
-    music.play(-1, 0.f);
+    if (active_) music.play(-1, 0.f);
     active_ = false;
+}
+
+// The chunk the script loads next is decoded on a thread of its own, then sent to the GPU a
+// picture a frame, while the one before is still shown.
+void OpeningSequence::prefetchChunk(Renderer& r) {
+    prefetch_.poll();
+    if (nextChunk_ < 0) {
+        for (size_t i = scriptCursor_; i < data_->script.size(); ++i) {
+            const auto& op = data_->script[i];
+            if (op.op == 6) break;
+            if (op.op != 2 || int(op.arg) == activeChunk_) continue;
+            nextChunk_ = int(op.arg);
+            nextRead_ = nextStaged_ = false;
+            next_ = std::make_unique<Course>();
+            std::shared_ptr<OpeningData> data = data_;
+            Course* c = next_.get();
+            const int chunk = nextChunk_;
+            prefetch_.add({[data, c, chunk] { return data->loadChunk(chunk, *c); }, [this] { nextRead_ = true; return true; }});
+            prefetch_.poll();
+            break;
+        }
+        return;
+    }
+    if (nextRead_ && !nextStaged_ && r.stageCourse(*next_, 1)) {
+        nextStaged_ = true;
+        dropPixels(*next_);
+    }
 }
 
 bool OpeningSequence::advanceScript(Renderer& r) {
@@ -329,12 +428,32 @@ bool OpeningSequence::advanceScript(Renderer& r) {
         }
         if (op.op == 2) {
             const int chunk = int(op.arg);
-            if (chunk != activeChunk_ && data_->loadChunk(chunk, course_)) {
-                activeChunk_ = chunk;
-                allBlocks_.resize(course_.blocks.size());
-                for (size_t i = 0; i < course_.blocks.size(); ++i) allBlocks_[i] = uint16_t(i);
-                r.setCourse(course_);
+            if (chunk == activeChunk_) continue;
+            if (chunk == nextChunk_ && next_) {
+                // Normally long since there; otherwise waited for here.
+                if (!nextRead_) prefetch_.drain();
+                if (nextRead_) {
+                    r.stageCourse(*next_, int(next_->textures.pages.size()) + 1);  // what is not there yet
+                    r.useStagedCourse();
+                    dropPixels(*next_);
+                    course_ = std::move(next_);
+                    activeChunk_ = chunk;
+                }
+                next_.reset();
+                nextChunk_ = -1;
+                nextRead_ = nextStaged_ = false;
             }
+            if (chunk != activeChunk_) {
+                auto c = std::make_unique<Course>();
+                if (data_->loadChunk(chunk, *c)) {
+                    r.clearStagedCourse();
+                    r.setCourse(*c);
+                    course_ = std::move(c);
+                    activeChunk_ = chunk;
+                }
+            }
+            allBlocks_.resize(course_->blocks.size());
+            for (size_t i = 0; i < course_->blocks.size(); ++i) allBlocks_[i] = uint16_t(i);
         } else if (op.op == 4) {
             currentCut_ = int(op.arg);
         } else if (op.op == 5) {
@@ -434,6 +553,7 @@ void OpeningSequence::step(bool skipPressed, Renderer& r) {
 
     ++totalFrame_;
     ++cutFrame_;
+    prefetchChunk(r);
 
     // Mid-cut visibility switches from F_235bf0
     if (currentCut_ == 2 && cutFrame_ == 55) readVisibility(*disc_, 0x2f7410, aiHidden_);
@@ -489,7 +609,7 @@ void OpeningSequence::drawScene3d(Renderer& r) const {
     r.beginView(lookAt(eye, at, up), perspective(fovY, aspect, nearPlane, 4000.f), eye,
                 totalFrame_, true, {}, 0.f, 0.f);
 
-    if (!allBlocks_.empty()) r.drawCourse(allBlocks_);
+    if (!allBlocks_.empty() && activeChunk_ >= 0) r.drawCourse(allBlocks_);
 
     auto drawCar = [&](int slot, int animIndex, const std::vector<Mat4>& skins) {
         if (animIndex < 0 || skins.empty()) return;

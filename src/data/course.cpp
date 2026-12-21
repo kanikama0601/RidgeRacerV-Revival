@@ -390,31 +390,42 @@ bool Course::loadParts(const uint8_t* g, size_t gsize, const uint8_t* s, size_t 
 
     // Order the vertices by page and layer, then block, so that each draw call
     // touches a small part of the buffer. Those that mirror go first: they have more data.
-    std::vector<Vertex> sorted;
-    sorted.reserve(vertices.size());
+    // Each vertex's new place is worked out first and the vertices are then moved in place:
+    // a sorted copy beside them (some 16 MB) is what runs the Vita's heap out.
     std::vector<uint32_t> moved(vertices.size(), ~0u);
     std::vector<size_t> order;
     for (int l = 0; l < kLayers; ++l)
         for (int p = 0; p < pages(); ++p) order.push_back(size_t(p) * kLayers + size_t(l));
-    uint32_t mirroring = 0;
+    uint32_t mirroring = 0, kept = 0;
     for (size_t r : order) {
         for (Block& bl : blocks) {
             if (r >= bl.ranges.size()) continue;
             Range& range = bl.ranges[r];
-            range.vertex = uint32_t(sorted.size());
+            range.vertex = kept;
             for (uint32_t i = range.first; i < range.first + range.count; ++i) {
                 uint32_t& to = moved[indices[i]];  // a vertex belongs to one strip, so to one range
-                if (to == ~0u) { to = uint32_t(sorted.size()); sorted.push_back(vertices[indices[i]]); }
+                if (to == ~0u) to = kept++;
                 indices[i] = to;
             }
-            range.vertexEnd = uint32_t(sorted.size());
+            range.vertexEnd = kept;
         }
-        if (r % kLayers == kMirror) mirroring = uint32_t(sorted.size());
+        if (r % kLayers == kMirror) mirroring = kept;
     }
     mirrors.assign(mirroring, {});
     for (const auto& m : seen)
         if (moved[m.first] < mirroring) mirrors[moved[m.first]] = m.second;
-    vertices.swap(sorted);
+    // Vertices no strip uses go after the rest, and are dropped.
+    const uint32_t used = kept;
+    for (uint32_t& to : moved)
+        if (to == ~0u) to = kept++;
+    for (uint32_t i = 0; i < uint32_t(moved.size()); ++i)
+        while (moved[i] != i) {
+            const uint32_t to = moved[i];
+            std::swap(vertices[i], vertices[to]);
+            std::swap(moved[i], moved[to]);
+        }
+    std::vector<uint32_t>().swap(moved);
+    vertices.resize(used);
     if (std::any_of(blocks.begin(), blocks.end(), [](const Block& b) { return !b.glares.empty(); })) {
         solid_.reserve(vertices.size());
         for (const Vertex& v : vertices) solid_.push_back({v.x, v.y, v.z});

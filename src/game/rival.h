@@ -20,6 +20,8 @@ struct Neighbours {
 };
 
 struct Rival {
+    // Which modes' rule for waiting for the player (F_205e90 acts in modes 1 and 5 alone).
+    enum WaitRule { kNoWait, kDuelWait, kPacManWait };
     // From the disc's table of rivals: the car's performance, and the push it gets from
     // the start.
     struct Entry {
@@ -31,10 +33,18 @@ struct Rival {
         // The table is the original's own: one more than the player's car data, with what
         // it adds to the weight and the torque.
         bool load(const uint8_t* p, size_t size);
+        // Duel and Pac-Man only (F_219bb0): the metres ahead of the player at which it waits
+        // for the player, and behind at which it stops waiting. From file 212 + the
+        // difficulty, 8 bytes a row of the rivals' table.
+        int wait = kNoWait, waitAhead = 0, waitBehind = 0;
     };
 
     Vehicle car;
     int model = 0, index = 0;
+    int wait = kNoWait, waitAhead = 0, waitBehind = 0;
+    // Set by the race before each step: the lap it is on (from 1 at the start line), the
+    // lines passed on it (0 to 2), and the race's laps.
+    int lap = 0, sections = 0, laps = 0;
     float boostTime = 0, boostPower = 0, boostFull = 0;
 
     // `grid`: from the front, 0 to 13.
@@ -60,6 +70,10 @@ struct Rival {
         float swerveTime = 0, swerveFor = 0, swerveBy = 0, swerveNow = 0;
         int hurry = 0;               // frames: braking to let the player by (> 0) or not again (< 0)
         float rev = 0;               // on the grid: the revs it lets the engine reach
+        // Duel and Pac-Man (F_205e90): 1, far enough ahead, it waits for the player at no
+        // more than 50 km/h; 2, a duel's model 13 a little ahead, it eases off.
+        int waiting = 0;
+        int waitSide = 0;            // waiting: 0 to the left of the road, 1 to the right, by the bends
     } mind;
 
 private:
@@ -68,6 +82,8 @@ private:
     void closing(const Neighbours& near);
     bool gap(const Road& road, float& share) const;
     void blockPlayer(const Road& road, const Neighbours& near, const Vehicle& player);
+    void waitFor(const Vehicle& player);
+    void waitAside(const Road& road);
     void setMode(const Road& road, int mode);
     void moveAcross();
     void lookAhead(const Road& road);

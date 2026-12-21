@@ -16,6 +16,7 @@ struct Wave {
     int length = 0, loop = -1;  // where it starts again, or -1
     int note = 60 << 8;         // which plays it at 48 kHz: semitones, and 128ths to add
     int volume = 127, core = 0, jitter = 0;
+    int hold = 0;               // frames a narration may wait to be said (its list's first halfword)
     bool reverb = false;
     uint16_t adsr[2] = {};
 };
@@ -23,8 +24,11 @@ struct Wave {
 struct Bank {
     std::vector<Wave> waves;
     std::vector<uint8_t> extra;  // an engine's layers
+    int first = 0;               // the id the game plays its first recording by (F_294bb0)
     // File `id` holds the recordings, the next one what the game knows about them.
     bool load(Disc& disc, int id);
+    // One recording more, as streamed: blocks with nothing before them, played at `note`.
+    void addStream(const uint8_t* p, size_t bytes, int note);
 };
 
 }  // namespace rrv

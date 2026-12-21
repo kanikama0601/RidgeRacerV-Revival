@@ -94,12 +94,13 @@ bool NamcoLogo::start(Disc& disc, Renderer& r) {
     haveFeedback_ = false;
     r.feedbackClear();
     active_ = true;
+    ownsDynamic_ = true;
     return true;
 }
 
 void NamcoLogo::stop(Renderer& r) {
     if (!active_) return;
-    r.clearDynamicTextures();
+    if (ownsDynamic_) r.clearDynamicTextures();
     r.feedbackClear();
     r.clearHudPage(Renderer::kSeq0);
     r.clearHudPage(Renderer::kSeqOverlay);

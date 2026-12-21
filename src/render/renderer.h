@@ -40,9 +40,17 @@ public:
     // With setCourse(c, false), the course's pictures are sent later, `n` at a time; true once
     // all are there. Until then the course is not drawn.
     bool addCoursePages(int n);
+    // Another course sent to the GPU beside the one drawn, `n` of its pictures a call (its
+    // buffers with the first); true once all are there. `c` must outlive its use here.
+    bool stageCourse(const Course& c, int n);
+    // The staged course becomes the one drawn (any pictures not yet sent go now); the one
+    // drawn before is freed.
+    void useStagedCourse();
+    void clearStagedCourse();
     // Each car seen in a race has its own slot; slot 0 is the player's.
     void setCar(const Car& c, int slot = 0);
     void clearCars(int from);  // frees the slots from `from` on
+    void repaintCar(int slot, const Page& body, const Page& frame);  // both the size they were
     void moveCar(int from, int to);  // what was in `to` is freed, `from` left empty
     void setAmbience(const Ambience& a);  // the course's
     void setShowroom(const ShowroomArt& s);
@@ -55,7 +63,8 @@ public:
                    Vec3 hazeColor = {}, float fogNear = 0, float fogFar = 0);
     void drawCourse(const std::vector<uint16_t>& blocks);
     void drawCar(const CarPose& pose, int slot = 0);
-    void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot);
+    // `env`: what it mirrors, 1 the engines' map, 2 the trophies' and medals'.
+    void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env = 1);
     void drawSpotlight(Vec3 centre, float halfSize);
     void drawArch(float zMetres, float fadeAlpha01);
 
@@ -80,7 +89,7 @@ public:
     void drawCourseIntro(int splineIndex, bool reverse);
     void finishCourseIntro(int nextSplineIndex, bool reverse);
 
-    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo,
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kMenuLoading,
                    kSeq0, kSeq1, kSeq2, kSeqOverlay, kSeqFont, kHudPages };
     enum HudBlend { kBlendAlpha, kBlendAdd, kBlendMul };
     // `in`: what of the page may show, so that the picture next to it does not.
@@ -157,6 +166,12 @@ private:
     unsigned courseVbo_ = 0, mirrorVbo_ = 0, mirrorTex_ = 0, skyVbo_ = 0;
     std::vector<unsigned> pageTex_;
     const Course* course_ = nullptr;
+    struct StagedCourse {
+        unsigned vbo = 0, mirrorVbo = 0, mirrorTex = 0, skyVbo = 0;
+        std::vector<unsigned> pages;
+        const Course* course = nullptr;
+    } staged_;
+    void courseBuffers(const Course& c, unsigned& vbo, unsigned& mirrorVbo, unsigned& mirrorTex, unsigned& skyVbo);
     enum CarTexture { kBody, kDetail, kWheels, kFrame, kPanes, kCarTextures };
     struct CarGpu {
         CarPart body, inside, glass, hub[4], wheel[4];
@@ -170,7 +185,7 @@ private:
     std::vector<CarGpu> cars_;
     struct EngineGpu { CarPart part; unsigned tex = 0; };
     std::vector<EngineGpu> engines_;
-    unsigned showroom_ = 0, showroomEnv_[2] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
+    unsigned showroom_ = 0, showroomEnv_[3] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
     const CourseIntroData* intro_ = nullptr;
     CourseIntroView introView_;

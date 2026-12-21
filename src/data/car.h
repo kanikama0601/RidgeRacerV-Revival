@@ -47,11 +47,26 @@ struct Car {
     bool load(Disc& disc, int model, int variant, const std::vector<uint8_t>& line) { return load(disc, model, variant, variant, variant, line); }
     // As the original picks a rival's: the livery's skin and paint files, the rims' file,
     // and the row of colours among the livery's.
-    bool load(Disc& disc, int model, int livery, int rims, int colours, const std::vector<uint8_t>& line);
+    // `own`: instead of that row, the four colours of the player's own car (12 bytes); `number`:
+    // on its doors.
+    bool load(Disc& disc, int model, int livery, int rims, int colours, const std::vector<uint8_t>& line, const uint8_t* own = nullptr, int number = 99);
+
+    // A painted page whose colours may be changed again and again (DESIGN's, F_22bec0): each
+    // texel's own colour, and how much of each of the car's four it takes besides.
+    struct Repaint {
+        Page base;
+        std::vector<uint32_t> at, share;  // the texels that take any, and their four shares, a byte each
+        void paint(const uint8_t* colours, Page& out) const;  // 12 bytes, as `own`
+    };
+    // The car in black, and what repaints its body and its glass's frame.
+    bool loadRepaints(Disc& disc, int model, int livery, int rims, int number, Repaint& body, Repaint& frame);
 
     static constexpr int kEngines = 24;
     // The showroom's 3D engine model (files 542..565), as one textured Car::Part.
     static bool loadEngine(Disc& disc, int engine, Part& part, Page& tex);
+    // GARAGE's trophies and medals, made as the engines are: the model in file `file`, what it
+    // wears in the next.
+    static bool loadAward(Disc& disc, int file, Part& part, Page& tex);
 };
 
 }  // namespace rrv

@@ -24,9 +24,13 @@
 #include "platform/autopilot.h"
 #endif
 
-// Loading decodes a course in ordinary memory before handing it to the GPU.
+// Loading decodes a course in ordinary memory before handing it to the GPU: pieces of up to
+// 17 MB at once, between what stays. With 128 MB, after a few races in and out of the menus
+// the free room was enough but in pieces too small, and the game stopped (std::bad_alloc).
+// Of the 365 MB an application has, vitaGL takes what this leaves (some 165 MB, besides the
+// 112 MB of CDRAM and the 26 MB of phycont), which in Vita3K was plenty for 40 races in a row.
 extern "C" {
-unsigned int _newlib_heap_size_user = 128 * 1024 * 1024;
+unsigned int _newlib_heap_size_user = 192 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 1024 * 1024;
 }
 
@@ -113,6 +117,11 @@ Input readInput(unsigned& held, bool manual) {
     in.right = down & SCE_CTRL_RIGHT;
     in.up = down & SCE_CTRL_UP;
     in.down = down & SCE_CTRL_DOWN;
+    // DESIGN's sliders and GARAGE's view: the PS2's L1 and R1 bring it nearer and take it
+    // farther, its left stick (past 96 and 160 of 255) tilts it.
+    in.heldLeft = now & SCE_CTRL_LEFT, in.heldRight = now & SCE_CTRL_RIGHT;
+    in.nearer = now & SCE_CTRL_LTRIGGER, in.farther = now & SCE_CTRL_RTRIGGER;
+    in.raise = p.ly < 96, in.lower = p.ly > 160;
     return in;
 }
 

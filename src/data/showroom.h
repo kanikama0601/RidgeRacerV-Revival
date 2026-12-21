@@ -1,5 +1,5 @@
 // The showroom's 3D backdrop behind SELECT YOUR CAR: environment reflection maps for the
-// car and engine (files 744, 745), the floor spotlight (file 756), and the curved glowing
+// car, the engine and GARAGE's trophies and medals (files 744, 745, 748), the floor spotlight (file 756), and the curved glowing
 // arches and their floor reflections (file 763 parts 0 and 1, coloured from file 510).
 #pragma once
 #include <cstdint>
@@ -18,7 +18,7 @@ struct ArchVertex {
 static_assert(sizeof(ArchVertex) == 16, "vertex layout is shared with the GPU");
 
 struct ShowroomArt {
-    Page carEnv, engineEnv;
+    Page carEnv, engineEnv, awardEnv;
     Page spotlight;
     std::vector<ArchVertex> arches;  // triangle list in metres (disc / 16, negated Y and Z)
 
