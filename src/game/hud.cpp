@@ -959,7 +959,7 @@ void Hud::gpOver(int c, bool grows) {
     side(Centre);
 }
 
-void Hud::replay(int frame, int lap, int laps, const char* camera) {
+void Hud::replay(int frame, int lap, int laps, const char* camera, const std::string& note) {
     if (!ready()) return;
     side(Left);
     const float w = float(r_.width()) / scaleX_, high = float(std::min(frame * 2, 48));
@@ -971,6 +971,7 @@ void Hud::replay(int frame, int lap, int laps, const char* camera) {
     if (frame >= 24) {
         const std::string words = "PRESS START BUTTON : EXIT";
         text(17, 16, 32, words.substr(0, size_t(std::max(0, (frame - 24) / 2))), white);
+        if (!note.empty()) text(17, 300, 418, note.substr(0, size_t(std::max(0, (frame - 24) / 2))), white);  // this game's own: saving it
         text(18, 18, 416, "[", white);
         text(18, 27, 417, "CAMERA : ", white);
         text(18, 186 - std::floor(text(18, 0, 0, camera, 0, false) / 2), 417, camera, white);

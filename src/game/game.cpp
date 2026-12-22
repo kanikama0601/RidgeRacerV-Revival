@@ -517,6 +517,7 @@ bool Game::restore() {
 // F_273d70. The team's four colours are 0x1e2ba30 on; the cars from 18 on have theirs in the
 // executable, a row to a model, the four ghosts (one model) one each.
 Game::Look Game::lookOf(int car) const {
+    if (watching_) return watchLook_;
     const TeamDesign& d = saved_.design;
     Look l;
     l.model = modelOf(car);
@@ -731,7 +732,7 @@ void Game::resetRace() {
         for (Rival& r : rivals_) r.car.step(road_, {}, Vehicle::Grid);
     }
     place_ = racing ? int(rivals_.size()) + 1 : 0;
-    gridFrame_ = 0;
+    gridFrame_ = gridSteps_ = 0;
     gates_.clear();
     nextGate_.assign(rivals_.size() + 1, 0);
     gapMs_ = leadMs_ = 0;
@@ -989,7 +990,12 @@ void Game::hear() {
 }
 
 void Game::startReplay(bool again) {
-    if (!again) result_ = total_;
+    if (!again) {
+        result_ = total_;
+        tapeEnd();
+    }
+    tapeFull_ = -1;
+    tapeFailed_ = false;
     const int view = replayView_;
     const GpResult result = gpResult_;
     const int place = finishPlace_;
@@ -1066,6 +1072,30 @@ void Game::lamps() {
         lampsOf(rivals_[i].car, rivalCars_[size_t(rivalCar_[i])].moving[0].kind == Car::Moving::Popup, carGrade(), rivalLamps_[i].data(), rivalPopup_[i]);
 }
 
+// As the original's frame: each car's neighbours from where all were, then the player,
+// then the rivals, then the cars that touch, then the places.
+void Game::drive(const Controls& c, Vehicle::Phase phase) {
+    if (radio_) {
+        // The radio's run: the rivals alone; the camera and the ear follow the first.
+        std::vector<const Vehicle*> cars;
+        for (const Rival& r : rivals_) cars.push_back(&r.car);
+        listNeighbours(cars, -1, road_.lengthCm, near_);
+        near_.insert(near_.begin(), Neighbours{});
+        stepRivals(phase);
+        if (!rivals_.empty()) v_ = rivals_[0].car;
+        return;
+    }
+    if (!rivals_.empty()) {
+        std::vector<const Vehicle*> cars{&v_};
+        for (const Rival& r : rivals_) cars.push_back(&r.car);
+        listNeighbours(cars, 0, road_.lengthCm, near_);
+        v_.draft[0] = near_[0].ahead[0].car;
+        v_.draft[1] = near_[0].ahead[1].car;
+    }
+    v_.step(road_, c, phase);
+    stepRivals(phase);
+}
+
 void Game::step(const Controls& given) {
     orbit_ += kStep * 0.4f;
     lamps();
@@ -1083,38 +1113,16 @@ void Game::step(const Controls& given) {
         if (state_ == Countdown && !replayAt_) {
             record_.clear();
             replayGrid_ = {v_, rivals_, gridFrame_};
+            tapeStart();
         }
         if (state_ == Finished) c = v_.coast(road_);
         record_.push_back(c);
         ++replayAt_;
     }
-    // As the original's frame: each car's neighbours from where all were, then the player,
-    // then the rivals, then the cars that touch, then the places.
-    auto drive = [&](Vehicle::Phase phase) {
-        if (radio_) {
-            // The radio's run: the rivals alone; the camera and the ear follow the first.
-            std::vector<const Vehicle*> cars;
-            for (const Rival& r : rivals_) cars.push_back(&r.car);
-            listNeighbours(cars, -1, road_.lengthCm, near_);
-            near_.insert(near_.begin(), Neighbours{});
-            stepRivals(phase);
-            if (!rivals_.empty()) v_ = rivals_[0].car;
-            return;
-        }
-        if (!rivals_.empty()) {
-            std::vector<const Vehicle*> cars{&v_};
-            for (const Rival& r : rivals_) cars.push_back(&r.car);
-            listNeighbours(cars, 0, road_.lengthCm, near_);
-            v_.draft[0] = near_[0].ahead[0].car;
-            v_.draft[1] = near_[0].ahead[1].car;
-        }
-        v_.step(road_, c, phase);
-        stepRivals(phase);
-    };
     if (state_ == Countdown) {
         if (replay_) ++replayFrame_;
         ++countdownFrame_;
-        drive(Vehicle::Grid);
+        drive(c, Vehicle::Grid);
         countdown_ -= kStep;
         if (countdown_ <= 0) {
             state_ = Race;
@@ -1136,7 +1144,8 @@ void Game::step(const Controls& given) {
         ++preRaceFrame_;
         cameras_.stepIntro();
         c = {};
-        drive(Vehicle::Grid);
+        drive(c, Vehicle::Grid);
+        ++gridSteps_;
         if (!preRaceSkipping_ && cameras_.introEndFrame() > 0 && preRaceFrame_ > cameras_.introEndFrame() - 120) {
             preRaceSkipping_ = true;
             preRaceWhite_ = 1;
@@ -1157,7 +1166,7 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); showroomFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); reportFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); garageFrame(); garageViewFrame(); recordFrame(); designFrame(); paintShopFrame(); numberFrame(); awardFrame(); resultFrame(); presentFrame(); }
+    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); showroomFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); reportFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); garageFrame(); garageViewFrame(); recordFrame(); designFrame(); paintShopFrame(); numberFrame(); awardFrame(); resultFrame(); presentFrame(); replaysFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (radio_) fmFrame();
     if (state_ != Race && state_ != Finished) return;  // left the radio
@@ -1167,7 +1176,7 @@ void Game::step(const Controls& given) {
     if (state_ == Race && countdownFrame_ > 0 && countdownFrame_ < Hud::kCountdownFrames) ++countdownFrame_;
     if (wrongFrame_ >= 0 && ++wrongFrame_ >= Hud::kWrongWayFrames) wrongFrame_ = -1;
     if (wrongFrame_ < 0 && state_ == Race && v_.alongRoad && v_.speed > 5) wrongFrame_ = 0;
-    drive(go_ ? Vehicle::Go : Vehicle::Racing);
+    drive(c, go_ ? Vehicle::Go : Vehicle::Racing);
     go_ = false;
     follow();
     const CarLight l = ambience_.light(road_, v_.point, v_.place);
@@ -1524,6 +1533,7 @@ void Game::stepPause() {
 }
 
 void Game::afterRace() {
+    if (watching_) { stopWatching(); return; }
     if (menus_.ready() && screen_ != kSetup) { toResult(); return; }
     // Without the original's menus: on to the next race of a Grand Prix, or back.
     if (mode_ == kGrandPrix && !entries_.empty() && gpResult_ == kGpNext) {
@@ -1568,7 +1578,7 @@ void Game::toEnding() {
     auto seq = std::make_unique<EndingSequence>();
     if (!seq->start(disc_, r_)) {
         toMenu();
-        toGp();
+        toReport();
         return;
     }
     ending_ = std::move(seq);
@@ -2768,10 +2778,10 @@ void Game::menu(const Input& in) {
         }
         break;
     case kEnding:
-        if (in.start) {
+        if (in.start) {  // cut short, it goes where its end does: the STATUS REPORT
             leaveSequence();
             audio_.music.play(kMenuTune.file, float(kMenuTune.level) / 65536 * kMusicLevel);
-            toGp();
+            toReport();
         }
         break;
     case kModes:
@@ -2834,6 +2844,7 @@ void Game::menu(const Input& in) {
             else toScreen(kTop);
             keep();
         } else if (ok && optionChoice_ == kRadio) { beep(kChoose); toFmTime(); }
+        else if (ok && optionChoice_ == kReplayFiles) { beep(kChoose); if (savePath_.empty()) se(kRefused); else toReplays(); }
         else if (by && optionChoice_ == kGearbox) { v_.engine.manual = manual_ = !manual_; beep(kMove); }
         else if (by && optionChoice_ == kMusic) { song_ = (song_ + by + kSongCount + 2) % (kSongCount + 2); beep(kMove); }
         else if (by && optionChoice_ == kView) { cam_ ^= 1; beep(kMove); }
@@ -2865,6 +2876,7 @@ void Game::menu(const Input& in) {
     case kNumberEntry:
     case kAward:
     case kResult:
+    case kReplays:
     case kPresent:
         // Taken by its frame.
         for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_, &nkKeys_, &fmKeys_}) {
@@ -2963,6 +2975,10 @@ void Game::menuHud() {
         aw_.fade = fa_.fade;
         menus_.award(aw_);
         break;
+    case kReplays:
+        rv_.fade = fa_.fade;
+        menus_.replays(rv_);
+        break;
     case kResult:
         resultHud();
         break;
@@ -3007,7 +3023,7 @@ void Game::menuHud() {
     }
     case kOptions: {
         // The original's option screen was not followed; these are this game's own.
-        const std::vector<Menus::Item> items = {{"TRANSMISSION", manual_ ? "MT" : "AT"}, {"MUSIC", songName()}, {"VIEW", cam_ ? "DRIVER" : "BEHIND"}, {"RIDGE CITY FM", ""}, {disc_.text(kExitWord), ""}};
+        const std::vector<Menus::Item> items = {{"TRANSMISSION", manual_ ? "MT" : "AT"}, {"MUSIC", songName()}, {"VIEW", cam_ ? "DRIVER" : "BEHIND"}, {"RIDGE CITY FM", ""}, {"REPLAY", ""}, {disc_.text(kExitWord), ""}};
         menus_.list(disc_.text(kOptionWord), items, optionChoice_, optionChoice_ == kOptionExit ? disc_.text(kBackNote) : std::string());
         break;
     }
@@ -3229,6 +3245,7 @@ void Game::update(const Input& in, float seconds) {
         k.up |= in.up, k.down |= in.down, k.left |= in.left, k.right |= in.right;
     } else if (replay_ && state_ != Paused) {
         if (in.start && !replayOut_) replayOut_ = 1;
+        if (in.next && !replayOut_) saveReplay();
     } else if (state_ == PreRace) {
         if ((in.start || in.accept) && !preRaceSkipping_ && preRaceFrame_ >= 30) {
             preRaceSkipping_ = true;
@@ -3527,7 +3544,7 @@ void Game::raceHud() {
     if (radio_) { fmHud(); return; }
     if (replay_) {
         static const char* const kViews[] = {"Normal", "Race Analysis", "Car View"};
-        display_.replay(replayFrame_, std::max(1, lap_), laps(), kViews[replayView_]);
+        display_.replay(replayFrame_, std::max(1, lap_), laps(), kViews[replayView_], replayNote());
         if (replayIn_) display_.cover((replayFromBlack_ ? 0u : 0xffffff00u) | uint32_t(replayIn_ * 127 / 120));
         if (replayOut_) display_.cover(uint32_t(std::min(replayOut_, 120) * 127 / 120));
         return;
@@ -3769,7 +3786,7 @@ void Game::loadRaceThen(int course, int car, int time, bool rivals, std::functio
             toMenu(false);
         }
         then();
-        if (!radio_) startDrive();  // the radio's run begins in `then`
+        if (!radio_ && !watching_) startDrive();  // the radio's run and a replay begin in `then`
     });
 }
 
@@ -3809,6 +3826,7 @@ void Game::loadingFrame() {
         entries_.clear();
         rivals_.clear();
         stopShowroom();
+        if (watching_) { stopWatching(true); return; }
         toMenu();
         notice(kDataError, kSetup);
         return;

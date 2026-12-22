@@ -59,7 +59,7 @@ public:
     void cover(uint32_t colour);                      // the whole screen (F_21e9b0)
     void countdown(int frame);                        // 1 to kCountdownFrames - 1 (original's F_256f68)
     void pause(const Pause& p);  // all of the original's pause: menu, retire, the card, the end
-    void replay(int frame, int lap, int laps, const char* camera);
+    void replay(int frame, int lap, int laps, const char* camera, const std::string& note);
     void title(const std::string& s, float y, float scale, uint32_t colour);  // in the large letters
     static constexpr int kSectorFrames = 360, kWrongWayFrames = 120, kCountdownFrames = 283;
 

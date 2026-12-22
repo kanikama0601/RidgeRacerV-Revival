@@ -126,6 +126,7 @@ int main(int argc, char** argv) {
                 case 'a': in.accept = true; break;
                 case 'b': in.back = true; break;
                 case 'c': in.camera = true; break;
+                case 'q': in.next = true; break;
                 case 'u': in.up = true; break;
                 case 'd': in.down = true; break;
                 case 'l': in.left = true; break;

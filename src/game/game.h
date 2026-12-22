@@ -23,6 +23,7 @@
 #include "game/opening.h"
 #include "game/pause.h"
 #include "game/replay.h"
+#include "game/replayfile.h"
 #include "game/rival.h"
 #include "game/save.h"
 #include "game/sequence.h"
@@ -94,13 +95,14 @@ private:
                   kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading, kFmTime, kReport,
                   // The factory's (factory.cpp), and what is won after a race.
                   kGarageList, kGarageView, kRecordView, kDesignList, kPaintShop, kNumberEntry, kAward,
+                  kReplays,    // the replays kept (replays.cpp)
                   kResult,     // how the race went (result.cpp)
                   kPresent };  // the new car's and engine's presentation (present.cpp)
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
     enum Mode { kGrandPrix, kDuel, kTimeAttack, kPylon, kFreeRun, kTrial, kPacMan, kModeExit, kModes_ };
-    enum Option { kGearbox, kMusic, kView, kRadio, kOptionExit, kOptions_ };
+    enum Option { kGearbox, kMusic, kView, kRadio, kReplayFiles, kOptionExit, kOptions_ };
     void menu(const Input& in);
     void menuHud();
     void toScreen(Screen s);
@@ -310,6 +312,7 @@ private:
     bool showsGaps() const { return mode_ == kGrandPrix || mode_ == kTrial; }
     static constexpr int kRaceLaps = 3;
     void step(const Controls& c);
+    void drive(const Controls& c, Vehicle::Phase phase);  // all the cars, a frame
     void resetRace();
     void startReplay(bool again = false);  // `again`: from the result, out of black
     void startDrive();
@@ -744,6 +747,37 @@ private:
     struct Grid { Vehicle car; std::vector<Rival> rivals; int frame = 0; } replayGrid_;
     size_t replayAt_ = 0;
     bool replay_ = false;
+    // ---- Replays kept in files (replays.cpp) ----
+    static constexpr int kReplaySlots = Menus::Replays::kFiles;
+    ReplayFile replaySlot(int k) const;
+    void tapeStart();
+    void tapeEnd();
+    void saveReplay();
+    std::string replayNote() const;  // what the replay's lower band says of saving it
+    void toReplays(int at = 0);
+    void readReplays();
+    void replaysFrame();
+    void leaveReplays();
+    void watchReplay(int slot);
+    void watchGrid(std::shared_ptr<ReplayData> d);
+    void stopWatching(bool failed = false);
+    int gridSteps_ = 0;       // frames run on the grid since the race was set up, before its countdown
+    ReplayData tape_;         // the last race driven, but for its controls (record_)
+    int tapeSlot_ = -1;       // the file it was saved in
+    int tapeFull_ = -1;       // no file empty: the one to be replaced if asked for again
+    bool tapeFailed_ = false;
+    Menus::Replays rv_;
+    // Watching one: how its car is dressed, and what is put back after. `watched_`: the course
+    // and car read are a replay's, not the player's own (home_).
+    bool watching_ = false, watched_ = false;
+    Look watchLook_;
+    struct Home { int course = 0, time = 0, car = 0; } home_;
+    struct Was {
+        Mode mode = kTimeAttack;
+        int gp = 0, gpAt = 0, gpLaps = 3, duel = 0, taClass = 0, difficulty = 0, song = 0, finishPlace = 0;
+        bool taClassChosen = false, manual = false;
+        GpResult gpResult = kGpRacing;
+    } was_;
     int replayView_ = 0;                // 0, 1: the original's cameras, 2: behind the car
     float result_ = 0;                  // the race's time
     std::vector<uint16_t> blocks_;

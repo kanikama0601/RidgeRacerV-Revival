@@ -170,6 +170,9 @@ public:
     void courseIntro(const CourseIntro& c);
     void setIntroLogo(const Page& logo);
     // The line under a race's logo (the table at 0x304358), by the original's mode number.
+    // Of the table of GP names: the career's five (and MAXIMUM's) for each difficulty, as the
+    // original picks them, 5 * difficulty + GP (F_262508; 0x1e2b9bd, 0x1e2b98a).
+    std::string gpName(int k, int difficulty) const;
     std::string raceSubtitle(int mode, int gp, int duel, int taClass) const;
     static int bgmRowForTrack(const Disc& disc, int trackNo);
     std::string songLabel(int bgm) const;
@@ -255,6 +258,21 @@ public:
         File files[3];
     };
     void saveFiles(const SaveFiles& s);
+    // OPTIONS' REPLAY: the replays kept (menus_replays.cpp).
+    struct Replays {
+        static constexpr int kFiles = 10;
+        struct File {
+            bool used = false, good = false;  // there; and could be read
+            std::string title, race;          // the mode; which of its races, if it has more
+            int round = 0;                    // a Grand Prix's, from 1
+            int course = 0, car = 0, total = 0, best = 0, place = 0, cars = 1, laps = 0;
+        };
+        int at = 0, count = 18;  // the file chosen; frames since the choice moved
+        int fade = 0;
+        int ask = -1;            // to delete it: YES (0) or NO (1) chosen; -1 not asked
+        File files[kFiles];
+    };
+    void replays(const Replays& s);
 
     // ---- The factory's DESIGN, GARAGE and RECORD, and what is won after a race
     // (menus_factory.cpp) ----
@@ -461,9 +479,6 @@ private:
     void newEntryHeading();       // F_2836b8
     void newEntryBand(int frame); // F_284920
     void okNo(bool yes);          // OK and NO, the dot before the one chosen (F_285548, F_284588)
-    // Of the table of GP names: the career's five (and MAXIMUM's) for each difficulty, as the
-    // original picks them, 5 * difficulty + GP (F_262508; 0x1e2b9bd, 0x1e2b98a).
-    std::string gpName(int k, int difficulty) const;
 
     Renderer& r_;
     MenuArt art_;
