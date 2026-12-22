@@ -33,7 +33,6 @@ constexpr int kShowroomFrames = 984;
 // the 44.1 kHz they were made at, and F_296450 then sends the first to the left only and the
 // second to the right only. F_2b57c8 stops them as the logo ends.
 constexpr int kLogoBank = 931, kLogoPitch = 0x3b44;
-constexpr float kAfterFinish = 5;  // seconds to the replay
 // Time limits: ten minutes less a frame (0x8c9f); with a table, at most 5939 frames. 99 Trial
 // has three times a lap for 99 laps a class (file 245), Grand Prix 2 nine (three laps) a class
 // and course (file 244). The wait after the time runs out; the last minute.
@@ -757,7 +756,7 @@ void Game::resetRace() {
     effects_.clear();
     cameras_.reset();
     replay_ = false;
-    finished_ = 0;
+    finishFrame_ = replayIn_ = replayOut_ = 0;
     replayAt_ = 0;
     sound_.reset(audio_.voices);
     std::fill(lapMs_, lapMs_ + 3, -1);
@@ -922,6 +921,7 @@ void Game::startDrive() {
 
 void Game::startCountdown() {
     state_ = Countdown;
+    std::copy(fastest_[recordClass()][courseId_], fastest_[recordClass()][courseId_] + 3, rsRecord_);
     // The time limit (F_213d60 by mode): with a table the first time, the rest one at each line.
     if (mode_ != kFreeRun && mode_ != kPylon) {
         timeLeft_ = kTenMinutes;
@@ -962,13 +962,14 @@ void Game::hear() {
         else audio_.music.setFade(1.f);
         return;
     }
-    fade_ = state_ == Countdown ? std::min(1.f, (kCountdown - countdown_) * 4) : state_ == Finished && !replay_ ? clampf(1 - (finished_ * 60 - 180) / 50, 0, 1) : 1;
+    fade_ = state_ == Countdown ? std::min(1.f, (kCountdown - countdown_) * 4) : state_ == Finished && !replay_ ? clampf(1 - float(finishFrame_ - 180) / 50, 0, 1) : 1;
     if (radio_) {
         djLevels();  // the DJ's groups
     } else {
         stepRaceMusic();
         audio_.voices.setLevel(kEffects * fade_);
-        audio_.music.setFade(fade_ * raceMusic_.level);
+        // F_216628: the replay's music sinks over 110 frames of its end's 120.
+        audio_.music.setFade(fade_ * raceMusic_.level * (replayOut_ ? clampf(1 - float(replayOut_) / 110, 0, 1) : 1));
     }
     CarSound::Ear ear;
     const Camera c = camera();
@@ -987,8 +988,8 @@ void Game::hear() {
     sound_.step(audio_.voices, v_, road_, courseId_, radio_ && !rivals_.empty() ? rivals_[0].model : model_, ear);
 }
 
-void Game::startReplay() {
-    result_ = total_;
+void Game::startReplay(bool again) {
+    if (!again) result_ = total_;
     const int view = replayView_;
     const GpResult result = gpResult_;
     const int place = finishPlace_;
@@ -1013,12 +1014,14 @@ void Game::startReplay() {
         follow();
     }
     replay_ = true;
+    replayIn_ = 120;
+    replayFromBlack_ = again;
     hearView_ = -1;
     state_ = Countdown;
     // The replay of a GP's last race, won: the tune of its own (F_216628 starts track 20,
     // R5.ALL 19, when 0x1dbe884 is set and the player's place 0x1dbf234 is the first), the
     // one with the radio's words in it. Any other replay: the race's own.
-    if (lastGpRace() && finishPlace_ == 1) audio_.music.play(kWinReplayTune.file, float(kWinReplayTune.level) / 65536 * kMusicLevel);
+    if (!again && lastGpRace() && finishPlace_ == 1) audio_.music.play(kWinReplayTune.file, float(kWinReplayTune.level) / 65536 * kMusicLevel);
     else playSong();
 }
 
@@ -1070,6 +1073,11 @@ void Game::step(const Controls& given) {
     Controls c = given;
     if (driving && replay_) {
         if (replayAt_ >= record_.size()) { afterRace(); return; }
+        // F_216628: its end is START, the finish, or the last 120 frames of what was driven;
+        // the black comes over 120 more.
+        if (replayIn_) --replayIn_;
+        if (!replayOut_ && (state_ == Finished || replayAt_ + 121 > record_.size())) replayOut_ = 1;
+        else if (replayOut_ && ++replayOut_ > 120) { afterRace(); return; }
         c = record_[replayAt_++];
     } else if (driving && !radio_) {
         if (state_ == Countdown && !replayAt_) {
@@ -1149,7 +1157,7 @@ void Game::step(const Controls& given) {
         hear();
         return;
     }
-    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); showroomFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); reportFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); garageFrame(); garageViewFrame(); recordFrame(); designFrame(); paintShopFrame(); numberFrame(); awardFrame(); presentFrame(); }
+    if (state_ == Menu) { ++screenFrame_; sequenceFrame(); modesFrame(); narrationFrame(); coursesFrame(); gpFrame(); taClassFrame(); timeOfDayFrame(); carClassFrame(); duelFrame(); carSelectFrame(); courseIntroFrame(); loadingFrame(); showroomFrame(); difficultyFrame(); entryFrame(); welcomeFrame(); reportFrame(); saveAskFrame(); saveFilesFrame(); fmTimeFrame(); garageFrame(); garageViewFrame(); recordFrame(); designFrame(); paintShopFrame(); numberFrame(); awardFrame(); resultFrame(); presentFrame(); }
     if (state_ != Race && state_ != Finished) return;
     if (radio_) fmFrame();
     if (state_ != Race && state_ != Finished) return;  // left the radio
@@ -1178,8 +1186,8 @@ void Game::step(const Controls& given) {
             if (++timeUpFrame_ >= kTimeUpFrames) afterRace();
             return;
         }
-        finished_ += kStep;
-        if (finished_ >= kAfterFinish) startReplay();
+        // The same wait after the finish, but into white, and then the replay.
+        if (++finishFrame_ >= kTimeUpFrames) startReplay();
         return;
     }
     if (state_ != Race) return;
@@ -1198,6 +1206,7 @@ void Game::step(const Controls& given) {
             int* fastest = fastest_[recordClass()][courseId_];
             if (sectorAt_ == 2 && !replay_ && rivals_.empty() && mode_ != kFreeRun) {
                 sectorMs_[2] = ms - sectorFrom_;
+                if (lapLog_.size() == 1 || ms < *std::min_element(lapLog_.begin(), lapLog_.end() - 1)) std::copy(sectorMs_, sectorMs_ + 3, rsSplits_);
                 sector_ = {3, sectorMs_[2], fastest[2]};
                 sectorFrame_ = 0;
             }
@@ -1496,17 +1505,17 @@ void Game::stepPause() {
         saved_.addEvent(chances_ == -1 ? 10 : 9, gp_ == 5 ? 2 : gp_ != 0, 5 * difficulty_ + gp_, 0);
         [[fallthrough]];
     case Pause::kQuit:
-        // A free run ends only here (F_2705a8).
-        if (mode_ == kFreeRun && a == Pause::kQuit && !radio_) keepResult(true);
-        // A Grand Prix's end goes back to choosing one (menu 27, 17); the others to the modes.
+        // All but a Grand Prix go on to their own results (F_25ce70 leaves them the race given
+        // up; a free run ends only here, F_2705a8).
+        if (a == Pause::kQuit && mode_ != kGrandPrix && menus_.ready() && screen_ != kSetup) {
+            keepResult(mode_ == kFreeRun);
+            toResult();
+            break;
+        }
+        // A Grand Prix's end goes back to choosing one (menu 27, 17).
         entries_.clear();
         rivals_.clear();
         gpResult_ = kGpRacing;
-        if (mode_ == kFreeRun && menus_.ready() && screen_ != kSetup) {
-            toMenu(false);
-            toAward(kReport);
-            break;
-        }
         toMenu();
         if (a == Pause::kGameOver) toGp();
         else if (menus_.ready() && screen_ != kSetup) toModes(kModes);
@@ -1515,36 +1524,19 @@ void Game::stepPause() {
 }
 
 void Game::afterRace() {
-    if (mode_ == kGrandPrix && !entries_.empty()) {
-        const GpResult r = gpResult_;
-        if (r == kGpNext) {
-            ++gpAt_;
-            introThenRace(gpRound(gp_, gpAt_).course, carId_, gpRound(gp_, gpAt_).time, true, [] {});
-            return;
-        }
-        entries_.clear();
-        rivals_.clear();
-        if (r == kGpWon) {
-            toMenu(false);
-            // F_26bf20: the ending (0x1e2f090) once the GPs won in turn come to five (the
-            // fifth is the oval's, GP 4), after any but BASIS GP; else the menus come back by
-            // the STATUS REPORT.
-            const bool ending = saved_.gpProgress >= 5 && gp_ != 0;
-            if (menus_.ready()) toAward(ending ? kEnding : kReport);
-            else if (ending) toEnding();
-            else toGp();
-            return;
-        }
-        toMenu();
-        toGp();
+    if (menus_.ready() && screen_ != kSetup) { toResult(); return; }
+    // Without the original's menus: on to the next race of a Grand Prix, or back.
+    if (mode_ == kGrandPrix && !entries_.empty() && gpResult_ == kGpNext) {
+        ++gpAt_;
+        introThenRace(gpRound(gp_, gpAt_).course, carId_, gpRound(gp_, gpAt_).time, true, [] {});
         return;
     }
+    const bool gp = mode_ == kGrandPrix && !entries_.empty(), ending = gp && gpResult_ == kGpWon && saved_.gpProgress >= 5 && gp_ != 0;
     entries_.clear();
     rivals_.clear();
-    toMenu(!menus_.ready() || screen_ == kSetup);
-    // Each result's end (F_26f480 and the others: 0x1e2f0b0 at 0, or 2 to save first) goes to
-    // menu 20, the STATUS REPORT, by way of a new car's presentation if there is one.
-    if (menus_.ready() && screen_ != kSetup) toAward(kReport);
+    toMenu(!ending);
+    if (ending) toEnding();
+    else if (gp) toGp();
 }
 
 // ---- The menus ----
@@ -2872,6 +2864,7 @@ void Game::menu(const Input& in) {
     case kPaintShop:
     case kNumberEntry:
     case kAward:
+    case kResult:
     case kPresent:
         // Taken by its frame.
         for (Input* k : {&pickKeys_, &gpKeys_, &taKeys_, &todKeys_, &ccKeys_, &dsKeys_, &csKeys_, &ciKeys_, &nkKeys_, &fmKeys_}) {
@@ -2880,6 +2873,7 @@ void Game::menu(const Input& in) {
             k->next |= in.next;
         }
         nkKeys_.heldLeft = in.heldLeft, nkKeys_.heldRight = in.heldRight;
+        nkKeys_.heldUp = in.heldUp, nkKeys_.heldDown = in.heldDown;
         nkKeys_.nearer = in.nearer, nkKeys_.farther = in.farther, nkKeys_.raise = in.raise, nkKeys_.lower = in.lower;
         break;
     case kLoading:
@@ -2968,6 +2962,9 @@ void Game::menuHud() {
         aw_.subtitle = awSubtitle_;
         aw_.fade = fa_.fade;
         menus_.award(aw_);
+        break;
+    case kResult:
+        resultHud();
         break;
     case kNumberEntry:
         num_.frame = menuFrame_;
@@ -3231,7 +3228,7 @@ void Game::update(const Input& in, float seconds) {
         k.accept |= in.accept, k.start |= in.start, k.back |= in.back;
         k.up |= in.up, k.down |= in.down, k.left |= in.left, k.right |= in.right;
     } else if (replay_ && state_ != Paused) {
-        if (in.accept || in.start) afterRace();
+        if (in.start && !replayOut_) replayOut_ = 1;
     } else if (state_ == PreRace) {
         if ((in.start || in.accept) && !preRaceSkipping_ && preRaceFrame_ >= 30) {
             preRaceSkipping_ = true;
@@ -3245,7 +3242,7 @@ void Game::update(const Input& in, float seconds) {
         Input& k = pauseKeys_;
         k.accept |= in.accept, k.start |= in.start, k.up |= in.up, k.down |= in.down;
     } else if (state_ == Finished) {
-        if (timeUpFrame_ < 0 && (in.accept || in.start)) startReplay();
+        // Nothing is taken until the wait after the finish is over (F_2126a8).
     } else if (in.start) {
         resume_ = state_;
         openPause();
@@ -3491,7 +3488,7 @@ void Game::draw() {
     }
     // The menus before the course and car stand on their own, on black.
     if (state_ == Menu && screen_ == kCourseIntro) {
-        if (ciFrame_ >= 461) r_.drawCourseIntro(ciSpline_, ciReverse_);
+        if (ciFrame_ >= 461) r_.drawCourseIntro();
         else r_.begin(view, frame_, true);
         r_.endEffects();
         r_.beginHud();
@@ -3531,6 +3528,8 @@ void Game::raceHud() {
     if (replay_) {
         static const char* const kViews[] = {"Normal", "Race Analysis", "Car View"};
         display_.replay(replayFrame_, std::max(1, lap_), laps(), kViews[replayView_]);
+        if (replayIn_) display_.cover((replayFromBlack_ ? 0u : 0xffffff00u) | uint32_t(replayIn_ * 127 / 120));
+        if (replayOut_) display_.cover(uint32_t(std::min(replayOut_, 120) * 127 / 120));
         return;
     }
     if (mode_ != kFreeRun) {
@@ -3575,15 +3574,10 @@ void Game::raceHud() {
     const State s = state_ == Paused ? resume_ : state_;
     if (s == Countdown || s == Race) display_.countdown(countdownFrame_);
     else if (s == Finished && timeUpFrame_ >= 0) display_.timeUp(timeUpFrame_);
-    else if (s == Finished && !rivals_.empty()) {
-        display_.title("FINISH", 200, 0.1f, 0xf0eeee80);
-        // This game's own words: whether the Grand Prix goes on.
-        static const char* const kResult[] = {"", "NEXT RACE", "GP OVER", "GP WON"};
-        display_.title(kResult[gpResult_], 280, 0.07f, gpResult_ == kGpOut ? 0x785a0080 : 0xf0eeee80);
-    } else if (s == Finished) display_.title("FINISH", 230, 0.1f, 0xf0eeee80);
     if (state_ == Paused) display_.pause(pause_);
-    // F_2126a8: the last 120 frames of the wait go black (white after a finish, not here yet).
-    if (timeUpFrame_ > kTimeUpFrames - 120) display_.cover(0x00000000u | uint32_t((timeUpFrame_ - (kTimeUpFrames - 120)) * 127 / 120));
+    // F_2126a8: the last 120 frames of the wait go white after a finish, black out of time.
+    const int wait = timeUpFrame_ >= 0 ? timeUpFrame_ : finishFrame_;
+    if (wait > kTimeUpFrames - 120) display_.cover((timeUpFrame_ >= 0 ? 0u : 0xffffff00u) | uint32_t((wait - (kTimeUpFrames - 120)) * 127 / 120));
 }
 
 void Game::hud() {

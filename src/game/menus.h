@@ -319,6 +319,45 @@ public:
         bool guide = true;
     };
     void award(const Award& a);
+    // How the race went, before what it won and SAVE GAME DATA? (result.cpp): each mode's own
+    // page over the course's plan.
+    struct Result {
+        enum Page {
+            kGp,        // F_26b2c0
+            kTimes, kNewTimes, kTimeRanks,     // F_26dea8: the race, a place to be named, the rankings
+            kDistance,  // F_270388
+            kLaps, kNewLaps, kLapRanks,        // F_2708c8
+            kPac,       // F_272210
+            kLost       // the picture of a duel or PAC-MAN lost (F_26d1b0, F_272210)
+        };
+        Page page = kGp;
+        std::string subtitle;
+        // The choices, each on its own of the four rows.
+        struct Item { int row = 0; std::string name; };
+        std::vector<Item> items;
+        int at = 0, count = 18;         // the one chosen, frames since it moved
+        int fade = 0, white = 0;
+        int info = 0;
+        int course = 0;
+        bool reverse = false;
+        int frame = 0;                  // for the tiles
+        // The race: its laps, those driven, all of them; its end reached; its place from 0.
+        int laps = 3, total = 0, place = 0, round = 0, metres = 0;
+        std::vector<int> lapMs;
+        bool finished = false, passed = false;
+        int dialog = 0;                 // QUIT GP? in, of 18
+        bool sectors = false;           // Time Attack's second page
+        int split[3] = {}, bestSplit[3] = {}, bestLap = 0;
+        // Where it stands in the rankings from 0, -1 not; the name for it and the letter changed.
+        int totalPlace = -1, lapPlace = -1;
+        std::string name;
+        int column = 0, glow = 0;
+        bool lapRanks = false;
+        const SaveData::Rank* totals = nullptr;
+        const SaveData::Rank* bests = nullptr;
+        const SaveData::TrialRank* trials = nullptr;
+    };
+    void result(const Result& r);
     // The new car's or engine's words over it (F_27e568, F_27ebe0): its maker and name, its
     // grade and sizes, "You've got a new car" (not in GARAGE's demo); the black of F_25a2d0
     // and F_25a210 over them.
@@ -389,6 +428,9 @@ private:
     void pill(int body, int cap, int half, float y, float left, uint32_t colour);  // F_24c818 and its cap
     void coursePictures(const Courses& c);
     // Of the factory's screens.
+    void choices(const std::vector<Result::Item>& items, int at, int count);  // F_26a9d0
+    void raceHeading(const std::string& subtitle);                            // F_26a8a0
+    void nameLetters(const Result& r);                                        // of F_26dea8 and F_2708c8
     void both(int font, float x, float y, const std::string& s, uint32_t face, uint32_t shade);  // F_250b20
     void band(int y, int w, int count);                    // F_27bd38
     void recordBackground(int course, int frame, int count);  // F_277390

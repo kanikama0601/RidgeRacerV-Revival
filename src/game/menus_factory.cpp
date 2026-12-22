@@ -614,31 +614,42 @@ void Menus::number(const Number& n) {
     info(n.info, kDesignMessages);
 }
 
+void Menus::raceHeading(const std::string& subtitle) {
+    if (subtitle.empty()) return;
+    newCall();
+    quad(Renderer::kMenuLogo, 120, 10, 396, 24, 0, 0, 396, 24, 396, 24, colour(251));
+    text(7, float(320 - width(7, subtitle) / 2), 38, subtitle, 0xe0e0e080u);
+    line(80, 35, 560, 35, colour(243), colour(243));
+}
+
+void Menus::choices(const std::vector<Result::Item>& items, int at, int count) {
+    if (at < 0 || at >= int(items.size())) return;
+    auto row = [](int k) { return k < 2 ? 102 + 28 * k : 200 + 28 * k; };
+    for (int k = 0; k < int(items.size()); ++k) text(7, 46, float(row(items[size_t(k)].row)), items[size_t(k)].name, colour(k == at ? 232 : 235));
+    const Result::Item& on = items[size_t(at)];
+    const int y = row(on.row), w = f2i(ease(count, 18, float(width(7, on.name))));
+    sprite(170, 12, float(y), colour(235));
+    const uint32_t c = less(colour(235), away(count));
+    sprite(166, 35, float(y - 4), c, float(w + 12));
+    sprite(168, float(w + 47), float(y - 4), c);
+}
+
 void Menus::award(const Award& a) {
     if (!ready()) return;
     side(Centre);
     const float left = screenLeft(), right = screenRight();
     hold();
     if (a.fade > 0) rect(left, 0, right - left, 448, uint32_t(a.fade));
-    if (!a.subtitle.empty()) {  // F_26a8a0
-        newCall();
-        quad(Renderer::kMenuLogo, 120, 10, 396, 24, 0, 0, 396, 24, 396, 24, colour(251));
-        text(7, float(320 - width(7, a.subtitle) / 2), 38, a.subtitle, 0xe0e0e080u);
-        line(80, 35, 560, 35, colour(243), colour(243));
-    }
+    raceHeading(a.subtitle);
     if (a.words > 0) {
         const MenuArt::Sprite& s = art_.sprite(MenuArt::kSecond + 268);
         newCall();
         quad(float(168 + s.x + 1), float(a.wordsY + s.y + 1), float(s.w), float(s.h), float(s.u), float(s.v), float(s.w), float(s.h), less(colour(251), 127 - a.words));
     }
-    if (!a.items.empty()) {  // F_26a9d0
-        auto row = [](int k) { return k < 2 ? 102 + 28 * k : 200 + 28 * k; };
-        for (int k = 0; k < int(a.items.size()); ++k) text(7, 46, float(row(k)), a.items[size_t(k)], colour(k == a.at ? 232 : 235));
-        const int y = row(a.at), w = f2i(ease(a.count, 18, float(width(7, a.items[size_t(a.at)]))));
-        sprite(170, 12, float(y), colour(235));
-        const uint32_t c = less(colour(235), away(a.count));
-        sprite(166, 35, float(y - 4), c, float(w + 12));
-        sprite(168, float(w + 47), float(y - 4), c);
+    if (!a.items.empty()) {
+        std::vector<Result::Item> items;
+        for (size_t k = 0; k < a.items.size(); ++k) items.push_back({int(k), a.items[k]});
+        choices(items, a.at, a.count);
     }
     if (a.ask) {  // F_26ad30
         text(6, 311, 137, word(kSaveGame), colour(251));

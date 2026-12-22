@@ -978,7 +978,7 @@ void Renderer::setCourseIntro(const CourseIntroData& intro) {
 
 // F_27d9b0 paints both pictures black before the flyover.
 void Renderer::resetCourseIntro() {
-    introReady_ = introPrepared_ = introPending_ = false;
+    introReady_ = introPending_ = false;
     introView_.start();
 }
 
@@ -1018,7 +1018,7 @@ void Renderer::ensureIntroFbo() {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, introTex_[i], 0);
         if (i == 0) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, introDepth_);
     }
-    introReady_ = introPrepared_ = false;
+    introReady_ = false;
 }
 
 // F_27daf8, in the order the GS carries it out. Its depth buffer decides much of the look:
@@ -1094,9 +1094,9 @@ void Renderer::blitIntro(int picture, float alpha) {
     glUseProgram(introMesh_);
 }
 
-// The screen, drawn before the pictures are drawn on in the frame (see finishCourseIntro): 0x15e
-// gets this frame's buildings only there, so the screen has them drawn on it here as well.
-void Renderer::drawCourseIntro(int splineIndex, bool reverse) {
+// The screen. The original draws on its two pictures (buffers 0x118 and 0x15e) first and then the
+// screen; here the frame before has left them ready (see finishCourseIntro), with the scene.
+void Renderer::drawCourseIntro() {
     stats = {};
     glViewport(0, 0, w_, h_);
     glDepthMask(GL_TRUE);
@@ -1105,19 +1105,12 @@ void Renderer::drawCourseIntro(int splineIndex, bool reverse) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     if (!intro_ || intro_->spline.empty() || !introMesh_ || !introReady_) return;
 
-    if (introPrepared_) introPrepared_ = false;
-    else introView_.frame(*intro_, splineIndex, reverse, introScene_);
     introPending_ = true;
-    uploadIntro();
     bindIntro();
-
-    // 0x15e as it is after this frame's buildings, then 0x118 at 32/128 over it: the same as
-    // 0x15e at 96/128 over 0x118.
     glDisable(GL_BLEND);
-    blitIntro(1, 1.f);
+    blitIntro(0, 1.f);
     glEnable(GL_BLEND);
-    drawIntro(kBuildings, kRoad, false);
-    blitIntro(0, 32 / 128.f);
+    blitIntro(1, 96 / 128.f);
     drawIntro(kRoad, kMarkers, false);
     drawIntro(kMarkers, kEnd, false);
 
@@ -1139,40 +1132,37 @@ void Renderer::startIntroPicture(int picture) {
     glFlush();
 }
 
-// The pictures, once the screen is done. Before the flyover, the first frame's: 0x15e colour 94
-// at 65/128 (F_27d9b0 paints both black first), and 0x118 colour 92 at 65/128, which leaves the
-// depth at 1, with the first frame's road on it, nearer over farther; 0x118 is never drawn on
-// again. Then each frame's buildings on 0x15e.
+// The pictures of the next frame, once the screen is done. Each frame paints 0x15e with colour 94
+// and 0x118 with colour 92, both at 65/128, so about half of what was there before stays: the
+// trails fade within a few frames. Then the buildings go on 0x15e, and the road on 0x118, nearer
+// over farther. The paint passes the depth test every frame, as the clear of the screen that
+// starts each one (F_21e160) puts the depth, which all the buffers share, back to 0. F_27d9b0
+// paints both black before the flyover.
 void Renderer::finishCourseIntro(int nextSplineIndex, bool reverse) {
     if (!intro_ || intro_->spline.empty() || !introMesh_) return;
     if (introReady_ && !introPending_) return;
     GLint prevFbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
     ensureIntroFbo();
-    if (!introReady_) {
-        introView_.frame(*intro_, nextSplineIndex, reverse, introScene_);
-        introPrepared_ = true;
-        uploadIntro();
-    }
+    introView_.frame(*intro_, nextSplineIndex, reverse, introScene_);
+    uploadIntro();
     bindIntro();
     startIntroPicture(1);
-    if (!introReady_) {
-        glClear(GL_COLOR_BUFFER_BIT);
-        drawIntro(kFillB, kFillA, false);
-        startIntroPicture(0);
-        glDepthMask(GL_TRUE);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        glEnable(GL_DEPTH_TEST);
-        glDepthFunc(GL_ALWAYS);
-        drawIntro(kFillA, kScreen, true);
-        glDepthFunc(GL_GEQUAL);
-        drawIntro(kRoad, kMarkers, true);
-        glDepthFunc(GL_LEQUAL);
-        glDisable(GL_DEPTH_TEST);
-        introReady_ = true;
-    } else {
-        drawIntro(kBuildings, kRoad, false);
-    }
+    if (!introReady_) glClear(GL_COLOR_BUFFER_BIT);
+    drawIntro(kFillB, kFillA, false);
+    drawIntro(kBuildings, kRoad, false);
+
+    startIntroPicture(0);
+    glDepthMask(GL_TRUE);
+    glClear(introReady_ ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_ALWAYS);
+    drawIntro(kFillA, kScreen, true);
+    glDepthFunc(GL_GEQUAL);
+    drawIntro(kRoad, kMarkers, true);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_DEPTH_TEST);
+    introReady_ = true;
     introPending_ = false;
 
     // Back on the screen, the same draw that changes nothing, so the next frame's screen is not

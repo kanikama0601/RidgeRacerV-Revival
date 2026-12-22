@@ -752,6 +752,7 @@ void Game::pushPast(int kind, int sub, int result, int ms, int best) {
 // what is won. `finished`: false when the time ran out.
 void Game::keepResult(bool finished) {
     if (radio_ || replay_) return;
+    keepTimes(finished);
     aw_ = {};
     awTrophy_ = false;
     awFile_ = -1;
@@ -852,6 +853,7 @@ void Game::keepResult(bool finished) {
             const bool first = total < ranks[0].ms;
             int place = 0;
             while (place < SaveData::kTop && total >= ranks[place].ms) ++place;
+            rs_.totalPlace = place < SaveData::kTop ? place : -1;
             pushPast(2, cls, place, total, best);
             if (first && rivalsCourse(cls, k) && !saved_.taFirst[cls][k]) {
                 saved_.addEvent(15, cls, k, int(std::find(kRival[cls], kRival[cls] + 4, k) - kRival[cls]));
@@ -860,6 +862,7 @@ void Game::keepResult(bool finished) {
             if (first) saved_.taFirst[cls][k] = 1;
             if (placeRank(ranks, total) < SaveData::kTop) saved_.addEvent(14, cls, k, place + 1);
             const int lap = placeRank(saved_.lapRank[cls][k], best);
+            rs_.lapPlace = lap < SaveData::kTop ? lap : -1;
             if (lap < SaveData::kTop) saved_.addEvent(13, cls, k, lap + 1);
         }
         saved_.addEvent(16, 0, 0, 0);
@@ -869,6 +872,7 @@ void Game::keepResult(bool finished) {
         int driven = 0, place = 0;
         for (int ms : lapLog_) driven += ms;
         while (place < SaveData::kTop && !(r[place].laps < laps || (r[place].laps == laps && driven < r[place].ms))) ++place;
+        rs_.totalPlace = place < SaveData::kTop ? place : -1;
         saved_.addEvent(laps >= 99 ? 23 : 22, laps >= 99 ? 0 : laps, 0, 0);
         pushPast(4, 0, place, best, laps);
         if (place < SaveData::kTop) {
@@ -908,23 +912,25 @@ void Game::keepResult(bool finished) {
 }
 
 // For looking at them: a race of `mode` (the port's) just ended in `place`, three laps driven.
-void Game::startAward(int mode, int which, int place) {
+void Game::startAward(int mode, int which, int place, int round) {
     mode_ = Mode(mode);
     gp_ = gpAt_ = 0;
     if (mode_ == kGrandPrix) {
         gp_ = which;
-        gpAt_ = gpRaces(gp_) - 1;
-        gpResult_ = place == 1 ? kGpWon : kGpOut;
+        gpAt_ = round >= 0 ? std::min(round, gpRaces(gp_) - 1) : gpRaces(gp_) - 1;
+        gpResult_ = place >= 1 && place <= gpRace_[gp_][gpAt_].qualify ? gpAt_ + 1 < gpRaces(gp_) ? kGpNext : kGpWon : kGpOut;
+        chances_ = 3;
     } else duel_ = which;
     std::fill(gpRanks_, gpRanks_ + 4, 0);
     finishPlace_ = place;
-    lapLog_.assign(mode_ == kTrial ? size_t(which) : 3, 60000);
-    total_ = float(lapLog_.size()) * 60;
+    lapLog_.assign(mode_ == kTrial ? size_t(which) : place > 0 ? 3 : 1, 60000);
+    for (size_t k = 0; k < lapLog_.size(); ++k) lapLog_[k] += int(k * 1234 % 5000);
+    total_ = 0;
+    for (int ms : lapLog_) total_ += float(ms) / 1000;
     Page logo;
     if (loadIntroLogo(disc_, introLogoIndex(), logo)) menus_.setIntroLogo(logo);
     keepResult(place > 0);
-    toMenu(false);
-    toAward(kReport);
+    toResult();
 }
 
 // After the race: what was won, if anything, behind a load; then whether to save; then `next`.
@@ -935,6 +941,7 @@ void Game::toAward(Screen next) {
     menus_.loadRaceMessages(disc_, originalMode());
     if (awFile_ < 0) { toAwardAsk(); return; }
     loader_.finish();
+    rivalsUnloaded_ = !entries_.empty();
     r_.clearCars(1);
     r_.clearEngines();
     readStage();
@@ -950,6 +957,7 @@ void Game::toAward(Screen next) {
         fa_ = {};
         aw_ = {};
         aw_.items = {disc_.text(mode_ == kTrial ? 0x332930 : 0x3328b0)};  // NEXT, OK
+        if (mode_ == kDuel && !record_.empty()) aw_.items.push_back(disc_.text(0x3328b8));  // REPLAY (F_26d1b0)
         aw_.info = mode_ == kGrandPrix ? 58 : mode_ == kDuel ? 23 : mode_ == kTrial ? 13 : 10;
         awModel_ = true;
         awCount_ = 0;
@@ -1003,6 +1011,7 @@ void Game::awardFrame() {
     // The black lifts over 90 frames (F_26af40); the words come 210 after, a duel's 300.
     fa_.fade = std::max(0, (90 - awCount_) * 127 / 90);
     aw_.words = int(inAndOut(awCount_ - (mode_ == kDuel ? 300 : 210), 60, 300, 360, 127));
+    if (fa_.state < 2 && aw_.items.size() > 1 && (in.up || in.down)) { aw_.at ^= 1; aw_.count = 0; beep(kMove); }
     if (fa_.state < 2 && (in.accept || in.start)) { beep(kChoose); fa_.state = 2; }
     if (fa_.state < 2 && mode_ == kGrandPrix && awCount_ >= 461) fa_.state = 2;
     if (fa_.state < 2 || !fa_.gone()) return;
@@ -1011,6 +1020,13 @@ void Game::awardFrame() {
     // F_26bf20's state 16: with the ending to come (0x1e2f090), no question (state 17).
     if (awNext_ == kEnding) {
         leaveTo(kEnding);
+        return;
+    }
+    if (aw_.at == 1) { resultReplay(); return; }
+    if (mode_ == kTrial && !record_.empty()) {  // F_271828: the ranking after it
+        audio_.music.play(-1, 0);
+        toScreen(kResult);
+        resultState(rs_.totalPlace >= 0 ? kRsName : kRsRanks);
         return;
     }
     toAwardAsk();

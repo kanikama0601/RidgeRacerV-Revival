@@ -55,6 +55,7 @@ public:
     // In the section display's place, under a minute left (F_254c68 kind 2): `ms` left, `frame`
     // 0 to 240.
     void gameOver(int ms, int frame);                           // from 0, as the time runs out (F_256900)
+    void gpOver(int count, bool grows = false);       // F_25c998; `grows`: its bars, over the result (F_26bf20)
     void cover(uint32_t colour);                      // the whole screen (F_21e9b0)
     void countdown(int frame);                        // 1 to kCountdownFrames - 1 (original's F_256f68)
     void pause(const Pause& p);  // all of the original's pause: menu, retire, the card, the end
@@ -89,7 +90,6 @@ private:
     void band();
     void lapList(const Pause& p, uint32_t white);
     void asking(const Pause& p);
-    void gpOver(int count);
     void shape(const HudArt::Shape& s, float x, float y, float sx, float sy, float angle, float pivotY, uint32_t colour, int shift = -1);
 
     Renderer& r_;

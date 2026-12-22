@@ -37,7 +37,7 @@ struct Input {
     // Pressed this frame:
     bool accept = false, back = false, start = false, camera = false, next = false, gearbox = false, left = false, right = false, up = false, down = false;
     // Held: for DESIGN's sliders, and GARAGE's view, nearer or farther and higher or lower.
-    bool heldLeft = false, heldRight = false, nearer = false, farther = false, raise = false, lower = false;
+    bool heldLeft = false, heldRight = false, heldUp = false, heldDown = false, nearer = false, farther = false, raise = false, lower = false;
 };
 
 class Game {
@@ -65,7 +65,7 @@ public:
     bool loading() const { return state_ == Menu && screen_ == kLoading; }
     void stopLoading() { loader_.finish(); }  // the read open() began behind the logo
     void startEnding();
-    void startAward(int mode, int which, int place);
+    void startAward(int mode, int which, int place, int round = -1);
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
     void update(const Input& in, float seconds);
     void draw();
@@ -94,6 +94,7 @@ private:
                   kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading, kFmTime, kReport,
                   // The factory's (factory.cpp), and what is won after a race.
                   kGarageList, kGarageView, kRecordView, kDesignList, kPaintShop, kNumberEntry, kAward,
+                  kResult,     // how the race went (result.cpp)
                   kPresent };  // the new car's and engine's presentation (present.cpp)
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
@@ -170,6 +171,31 @@ private:
     // What a race leaves in the team's books (factory.cpp), and the screens of what is won.
     void keepResult(bool finished);
     void pushPast(int kind, int sub, int result, int ms, int best);
+    // The race's own result (result.cpp): F_26bf20 a Grand Prix's, F_26d6c0 a duel's, F_26f480
+    // Time Attack's, F_2705a8 a free run's, F_271828 the 99 Trial's, F_272c78 PAC-MAN's.
+    void keepTimes(bool finished);  // what it shows, as the race ends
+    void toResult();
+    void resultFrame();
+    void resultState(int state);
+    void resultHud();
+    void resultReplay();            // REPLAY chosen
+    void raceAgain();               // RETRY chosen
+    void leaveResults();            // to what comes after, the race's cars let go
+    void toRaceModes();
+    void withRivals(std::function<void()> then);
+    int resultLetters(const Input& in);  // the ranking's name
+    void nameRanks();
+    Menus::Result rs_;
+    enum { kRsFirst, kRsRace, kRsQuit, kRsOver, kRsName, kRsRanks, kRsLost };
+    int rsState_ = 0, rsPhase_ = 0;  // which of its steps (0x1e2f044); 0 coming in, 1 there, 2 going (0x1e2f068)
+    int rsSplits_[3] = {}, rsRecord_[3] = {};  // the sectors of the race's best lap; the record's before it
+    int rsHeldFor_ = 0;
+    int rsAward_ = -1;               // the model of what was won, for each time it is shown
+    bool rivalsUnloaded_ = false;    // the award has taken their place in the renderer
+    // The finish's wait and the replay's two ends: the white over the last 120 of 240 frames
+    // (F_2126a8), what lifts over the replay's first 120 and the black over its last (F_216628).
+    int finishFrame_ = 0, replayIn_ = 0, replayOut_ = 0;
+    bool replayFromBlack_ = false;
     void toAward(Screen next);   // the award, if any, the question, then `next`
     void toAwardAsk();
     void awardFrame();
@@ -285,7 +311,7 @@ private:
     static constexpr int kRaceLaps = 3;
     void step(const Controls& c);
     void resetRace();
-    void startReplay();
+    void startReplay(bool again = false);  // `again`: from the result, out of black
     void startDrive();
     // music: switch to the menu tune. Loading a race keeps what plays (the car select's tune runs on into the course intro).
     void toMenu(bool music = true);
@@ -719,7 +745,7 @@ private:
     size_t replayAt_ = 0;
     bool replay_ = false;
     int replayView_ = 0;                // 0, 1: the original's cameras, 2: behind the car
-    float finished_ = 0, result_ = 0;   // seconds since the finish; the race's time
+    float result_ = 0;                  // the race's time
     std::vector<uint16_t> blocks_;
     std::vector<uint8_t> mark_;
     // RIDGE CITY FM. The original's names are kept by each.

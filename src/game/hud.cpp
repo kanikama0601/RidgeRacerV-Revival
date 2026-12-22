@@ -917,9 +917,20 @@ void Hud::asking(const Pause& p) {
 }
 
 // F_25c998: the end of a Grand Prix.
-void Hud::gpOver(int c) {
+void Hud::gpOver(int c, bool grows) {
+    if (!ready()) return;
     const uint32_t white = art_.colour(kWhite), pale = art_.colour(227);
-    band();
+    if (grows) {
+        side(Left);
+        const float wide = float(r_.width()) / scaleX_;
+        const uint32_t black = uint32_t(int(ease(c, 60, 128))), high = uint32_t(int(ease(c, 120, 164)));
+        box(0, 0, wide, 448, uint32_t(int(ease(c, 180, 32))) << 8 | uint32_t(int(ease(c, 180, 128))));
+        box(0, 448, wide, -float(high), black);
+        box(0, 0, wide, float(high), black);
+        side(Centre);
+    } else {
+        band();
+    }
     if (c >= 50) {
         // "Game Over", a letter more each 12 frames, each turning to face the front.
         const std::string words = std::string("Game Over").substr(0, size_t((c - 50) / 12));

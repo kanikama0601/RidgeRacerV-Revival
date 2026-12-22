@@ -92,9 +92,9 @@ public:
     void setCourseIntro(const CourseIntroData& intro);
     void resetCourseIntro();
     void clearCourseIntro();
-    // The flyover: the screen, in place of begin(); then, after the display, its pictures, with
-    // the next frame's spline index for the first.
-    void drawCourseIntro(int splineIndex, bool reverse);
+    // The flyover: the screen, in place of begin(); then, after the display, the next frame's
+    // pictures, with that frame's spline index.
+    void drawCourseIntro();
     void finishCourseIntro(int nextSplineIndex, bool reverse);
 
     enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kMenuLoading,
@@ -210,7 +210,7 @@ private:
     unsigned introFbo_[2] = {}, introTex_[2] = {}, introDepth_ = 0;
     int uIntroScale_ = -1, uIntroBlitAlpha_ = -1;
     int introW_ = 0, introH_ = 0;
-    bool introReady_ = false, introPrepared_ = false, introPending_ = false;
+    bool introReady_ = false, introPending_ = false;
     unsigned dynProg_ = 0, dynVbo_ = 0, fbProg_ = 0, fbVbo_ = 0;
     int uDynMvp_ = -1, uDynAlphaRef_ = -1, uFbOffset_ = -1, uFbTint_ = -1;
     std::vector<unsigned> dynTex_;
