@@ -32,10 +32,11 @@ struct CarPose {
     Reflection reflection;
     bool mirrored = false;  // floor reflection: flips world Y and culling, keeps normals upright
     int envMap = 0;         // 0: course ambience, 1: showroom car map, 2: showroom engine map
-    // The showroom map laid on the mirroring strips from a light of its own instead of by their
-    // facing: world to the map, which is read at its x and y + 0.5 (F_228318's second matrix).
-    bool projected = false;
-    Mat4 projection;
+    // The presentation's light (F_228318): all of the car is darkened by the shade map, but for
+    // the band it lets through. World to the map, which is read at its x and y + 0.5. The
+    // showroom map it mirrors then faces the camera (F_2229a8).
+    bool shaded = false;
+    Mat4 shade;
 };
 
 class Renderer {
@@ -71,7 +72,7 @@ public:
     void drawCar(const CarPose& pose, int slot = 0);
     // `env`: what it mirrors, 1 the engines' map, 2 the trophies' and medals'.
     void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env = 1,
-                    const Mat4* projection = nullptr);  // as CarPose::projection
+                    const Mat4* shade = nullptr);  // as CarPose::shade, and what it mirrors too
     void drawSpotlight(Vec3 centre, float halfSize);
     void drawArch(float zMetres, float fadeAlpha01);
 
@@ -192,6 +193,10 @@ private:
     };
     void freeCar(CarGpu& g);
     void drawShadow(const CarPose& pose, const CarGpu& g);
+    void mirrorUp();
+    void mirrorView(const Vec3* at);
+    void bindShade();
+    void shadePart(const CarPart& p, const Mat4& world, const Mat4& shade);
     std::vector<CarGpu> cars_;
     struct EngineGpu { CarPart part; unsigned tex = 0; };
     std::vector<EngineGpu> engines_;
@@ -223,8 +228,9 @@ private:
     void blitIntro(int picture, float alpha);
     void startIntroPicture(int picture);
     unsigned sky_ = 0, scenery_[3] = {};
-    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, proj, projOn; } car_{};
-    const Mat4* projecting_ = nullptr;  // CarPose::projection of what is drawn, if any
+    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, axes; } car_{};
+    unsigned shade_ = 0, shadeTex_ = 0;
+    int uShadeMvp_ = -1, uShadeMap_ = -1;
     Vec3 haze_;         // colour
     float hazeScale_ = 0, hazeStart_ = 0;  // share of it = depth * scale - start
     Mat4 view_, proj_, vp_;

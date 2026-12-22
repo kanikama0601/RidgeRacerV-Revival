@@ -513,7 +513,7 @@ private:
     struct Present {
         int car = 0, body = 0, engine = 0;
         bool engineOnly = false, carRead = false, engineRead = false;
-        float wheelY = 0, midZ = 0;
+        float midZ = 0;
         std::vector<Shot> carShots, engineShots;
         std::vector<Cue> cues;
         uint8_t lampStart[3] = {};

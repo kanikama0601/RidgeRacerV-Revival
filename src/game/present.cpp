@@ -2,12 +2,10 @@
 // 0-2 (read behind NOW LOADING before the STATUS REPORT) and 6-9 (after it), with F_27f318.
 // The car is seen through camera shots (file 838 + body) that cross-fade into one another,
 // its lamps lit on cue; the engine through its own (file 859 + engine), from black to black.
-// Each shot moves a light of its own over the mirroring strips (F_228318, shotLight), the full
-// beam flares as in a race (F_228de0) and pop-up lamps rise with its length. GARAGE plays one
+// Each shot moves a light of its own over them (F_228318, shotLight): a second pass lays file 747
+// over all that was drawn, dark but for the band it lets through. The full beam flares as in a race (F_228de0) and pop-up lamps rise with its length. GARAGE plays one
 // part of it on START (F_27ac28 states 20-27). Left out: state 8's reading again of the menus'
-// sounds; the car's words (state 6) are read with the rest, behind NOW LOADING. Not known: how
-// bright the original's light pass is (the GS colour of those strips is not decoded); the
-// model's own share of mirror is used, as for the engine, and the map is clamped at its edges.
+// sounds; the car's words (state 6) are read with the rest, behind NOW LOADING.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -92,7 +90,7 @@ Camera Game::shotCamera(const ShotAt& a) const {
 
 // The light the shot moves over the car (F_229818, F_22a118): turned about z, y and x as the
 // thing is (F_2c93d0) and placed, it takes the world in the menus' units over its size
-// (F_224728 scales the parts by 1/size); the mirroring strips read the showroom's map at the
+// (F_224728 scales the parts by 1/size); the shade map is read at the
 // x and y they come to, + 0.5 (VU0 micro 0x31ce18 at 42: ST = xy + 0.5, then over w).
 Mat4 Game::shotLight(const ShotAt& a) {
     const Mat3 m = turnX(turnY(turnZ({}, -a.lightTurn.z), -a.lightTurn.y), -a.lightTurn.x);
@@ -128,7 +126,6 @@ void Game::readPresent() {
                      [=] {
                          if (!*ok) return true;
                          r_.setCar(*c, kStageSlot);
-                         present_.wheelY = f32(&c->info[0x60]) - c->wheelPos[0].y;
                          present_.midZ = (f32(&c->info[0x28]) + f32(&c->info[0x48])) * 0.5f;
                          takeCarShots(*shots);
                          strip(*c);
@@ -389,7 +386,6 @@ void Game::toGarageDemo() {
         garageDemo_ = 20;
         p.carSlot = kShowroomSlot + at;
         if (size_t(at) < showroomCars_.size()) {
-            p.wheelY = showroomCars_[size_t(at)].wheelY;
             p.midZ = showroomCars_[size_t(at)].midZ;
             p.carRead = showroomCars_[size_t(at)].look.model >= 0;
         }
@@ -469,19 +465,18 @@ static CarLight presentLight() {
 }
 
 // One shot of the car: where it stands and how it is turned (F_201540, from the shot's third
-// and fourth), stood on its wheels about its middle as the showroom has it.
+// and fourth), about its centre as a race's (0x490: 0.3 m up, halfway along the axles), not
+// stood on the ground as the showroom has it.
 void Game::drawPresentCar(const ShotAt& a) {
     const Mat3 m = bodyToWorld(a.turn);
     const Vec3 x = toView(m.x), y = toView(m.y) * -1, z = toView(m.z) * -1;
     CarPose p;
-    p.world = basis(x, y, z, toView(a.at * (1 / 16.f)) + y * present_.wheelY + z * present_.midZ);
+    p.world = basis(x, y, z, toView(a.at * (1 / 16.f)) - y * 0.3f + z * present_.midZ);
     p.light = presentLight();
-    // F_228318 lays the map over every mirroring strip by the model's own share of it, as the
-    // engine's (drawEngine at 1); the showroom's {0, ...} mirrors nothing.
     p.reflection = {1, 1.f, 0, 0, 0, false};
     p.envMap = 1;
-    p.projected = true;
-    p.projection = shotLight(a);
+    p.shaded = true;
+    p.shade = shotLight(a);
     const PresentLamps& l = present_.lamps;
     // F_228d38: row 0 the full beam's light, row 4 the dipped.
     p.fullOwn = true;
