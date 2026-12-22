@@ -11,7 +11,7 @@ namespace {
 constexpr char kMagic[4] = {'R', 'R', 'V', 'S'};
 // 1: before the difficulty, read as EASY; 2: before the names; 3: before the distance and
 // events; 4: before the team's design, its trophies and what RECORD tells.
-constexpr uint32_t kVersion = 5;
+constexpr uint32_t kVersion = 7;
 
 // Little endian whatever the machine.
 void put(std::vector<uint8_t>& o, uint32_t v) {
@@ -95,11 +95,38 @@ void fields(SaveData& s, uint32_t version, F&& f) {
         f(p.ms);
         f(p.best);
     }
+    if (version < 6) return;
+    bytes(reinterpret_cast<uint8_t*>(s.carState), SaveData::kCars);
+    for (int32_t* v : {&s.patterns, &s.newCarFlag, &s.newCar}) f(*v);
+    if (version < 7) return;
+    f(s.gpProgress);
+    f(s.gpClasses);
 }
 
 }  // namespace
 
+// F_26bf20 on a Grand Prix won: the byte goes on (a signed byte there) only for the GP of its
+// number; the classes with it, when it comes to 1, or to 5 at difficulty 2.
+void SaveData::winGp(int gp) {
+    if (gp != gpProgress) return;
+    gpProgress = int8_t(uint8_t(gpProgress + 1));
+    if (gpProgress == 1 || (gpProgress == 5 && difficulty == 2)) ++gpClasses;
+}
+
+void SaveData::deriveProgress() {
+    gpProgress = gpClasses = 0;
+    while (gpProgress < kGps && gpWins[gpProgress] > 0) winGp(gpProgress);
+}
+
+void SaveData::openAll() {
+    for (int8_t& c : carState) c = 2;
+    patterns = 2;
+    newCarFlag = -1;
+    newCar = 0;
+}
+
 SaveData::SaveData() {
+    for (int k = 0; k < 18; k += 3) carState[k] = 1;  // F_279ed8: 0x1e2ba08 + 3k
     for (auto& c : lap) for (int32_t& v : c) v = -1;
     for (auto& c : sector) for (auto& k : c) for (int32_t& v : k) v = -1;
     for (auto& c : total) for (int32_t& v : c) v = -1;
@@ -213,6 +240,8 @@ bool SaveFile::load(SaveData& out) const {
     bool ok = true;
     fields(s, version, [&](int32_t& v) { uint32_t u = 0; ok = ok && get(d, at, u); v = int32_t(u); });
     if (!ok) return false;
+    if (version < 6) s.openAll();
+    if (version < 7) s.deriveProgress();
     out = s;
     return true;
 }

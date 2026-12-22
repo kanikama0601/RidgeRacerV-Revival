@@ -135,6 +135,7 @@ const char* kGlowFs = WORLD_FS("", "c = vec4(c.rgb * t.a, 1.0);");
 const char* kCarVs = GLSL R"(
 attribute vec3 aPos; attribute vec2 aUv; attribute vec4 aCol; attribute vec4 aNormal;
 uniform vec4 uMvp[4]; uniform vec3 uTurn[3]; uniform vec3 uTo[3]; uniform vec3 uLight[4]; uniform vec3 uTint;
+uniform vec4 uProj[4]; uniform float uProjOn;
 varying vec2 vUv; varying vec3 vCol; varying vec3 vMirror;
 void main() {
     gl_Position = uMvp[0] * aPos.x + uMvp[1] * aPos.y + uMvp[2] * aPos.z + uMvp[3];
@@ -146,6 +147,8 @@ void main() {
     // What faces down mirrors nothing: beyond the map's rim.
     float r = length(n.xz);
     vMirror = vec3(n.xz * (n.y < 0.0 ? (2.0 - r) / max(r, 0.01) : 1.0), max(aNormal.w, 0.0));
+    // A light of its own: where the point is from it (the map is read at half this + 0.5).
+    if (uProjOn > 0.5) vMirror.xy = (uProj[0] * aPos.x + uProj[1] * aPos.y + uProj[2] * aPos.z + uProj[3]).xy * 2.0;
 })";
 const char* kCarFs = GLSL R"(
 uniform sampler2D uTex; uniform sampler2D uSky; uniform sampler2D uScenery;
@@ -293,7 +296,9 @@ bool Renderer::init(int width, int height) {
     auto at = [&](const char* name) { return glGetUniformLocation(car_.id, name); };
     car_.mvp = at("uMvp"); car_.turn = at("uTurn"); car_.to = at("uTo"); car_.light = at("uLight"); car_.tint = at("uTint");
     car_.cut = at("uCut"); car_.strength = at("uStrength"); car_.mirrorByAlpha = at("uMirrorByAlpha"); car_.road = at("uRoad"); car_.band = at("uBand"); car_.glow = at("uGlow");
+    car_.proj = at("uProj"); car_.projOn = at("uProjOn");
     glUseProgram(car_.id);
+    glUniform1f(car_.projOn, 0);
     glUniform1i(at("uTex"), 0);
     glUniform1i(at("uSky"), 1);
     glUniform1i(at("uScenery"), 2);
@@ -562,7 +567,7 @@ void Renderer::useWorld(Look look, const Mat4& world, Vec3 right, bool fog) {
 
 void Renderer::begin(const Camera& cam, int frame, bool black) {
     const Mat4 view = lookAt(cam.eye, cam.at, cam.up);
-    const Mat4 proj = perspective(cam.fovY, float(w_) / float(h_), kNear, kFar);
+    const Mat4 proj = perspective(cam.fovY, float(w_) / float(h_), cam.near, kFar);
     beginView(view, proj, cam.eye, frame, black, haze_, -1, -1);
 }
 
@@ -723,6 +728,10 @@ void Renderer::placeCar(const Mat4& world, bool mirrored, const Mat4* turnMat) {
     if (mirrored) { mw.m[1] = -mw.m[1]; mw.m[5] = -mw.m[5]; mw.m[9] = -mw.m[9]; mw.m[13] = -mw.m[13]; }
     const Mat4 mvp = vp_ * mw;
     glUniform4fv(car_.mvp, 4, mvp.m);
+    if (projecting_) {
+        const Mat4 q = *projecting_ * mw;
+        glUniform4fv(car_.proj, 4, q.m);
+    }
     const Mat4& tm = turnMat ? *turnMat : world;
     const float turn[9] = {tm.m[0], tm.m[1], tm.m[2], tm.m[4], tm.m[5], tm.m[6], tm.m[8], tm.m[9], tm.m[10]};
     glUniform3fv(car_.turn, 3, turn);
@@ -746,8 +755,9 @@ void Renderer::drawPart(const CarPart& p, const Mat4& world, unsigned tex) {
 
 void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, const CarPose& pose) {
     for (int k = 0; k < kLamps; ++k) {
-        if (!p.lamps[k].count || pose.lamps[k] <= 0) continue;
-        const float on = pose.lamps[k] * 1.992f;
+        const float level = k == kFullLamp && !pose.fullOwn ? pose.lamps[kHeadLamp] : pose.lamps[k];
+        if (!p.lamps[k].count || level <= 0) continue;
+        const float on = level * 1.992f;
         glUniform3f(car_.tint, on, on, on);
         drawRange(p, p.lamps[k], world, tex, pose.mirrored);
     }
@@ -800,6 +810,8 @@ void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrengt
     glUniform4f(car_.band, 0, 0, 0, 1);
     glUniform1f(car_.glow, 1);
     glUniform1f(car_.strength, mirrorStrength);
+    glUniform1f(car_.projOn, 0);
+    projecting_ = nullptr;
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, showroomEnv_[envIndex]);
     glActiveTexture(GL_TEXTURE2);
@@ -807,10 +819,12 @@ void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrengt
     glActiveTexture(GL_TEXTURE0);
 }
 
-void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env) {
+void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env,
+                          const Mat4* projection) {
     if (slot < 0 || size_t(slot) >= engines_.size() || !engines_[size_t(slot)].tex || !engines_[size_t(slot)].part.count) return;
     const EngineGpu& e = engines_[size_t(slot)];
     bindShowroom(light, env, mirrorStrength);
+    if (projection) { glUniform1f(car_.projOn, 1); projecting_ = projection; }
     glUniform3f(car_.tint, 1, 1, 1);
     glUniform1f(car_.mirrorByAlpha, 0);
     glUniform2f(car_.cut, env == 2 ? 1 / 255.f : 0.1f, 1);  // the 99 Trial's shield is all but clear glass
@@ -824,6 +838,8 @@ void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& li
     glDrawElements(GL_TRIANGLES, GLsizei(e.part.count), GL_UNSIGNED_SHORT, nullptr);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     glDisable(GL_BLEND);
+    glUniform1f(car_.projOn, 0);
+    projecting_ = nullptr;
     ++stats.draws;
     stats.triangles += int(e.part.count / 3);
 }
@@ -1129,12 +1145,15 @@ void Renderer::drawCar(const CarPose& pose, int slot) {
         glUniform4f(car_.road, c, -s, s, c);
         glUniform4f(car_.band, 128 / width, m.scroll / width, m.across * 0.25f, m.scenery > 1 ? 1.f : 0.f);
         glUniform1f(car_.glow, m.glowing ? 1.f : 0.f);
+        glUniform1f(car_.projOn, 0);
+        projecting_ = nullptr;
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, sky_);
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, scenery_[band]);
         glActiveTexture(GL_TEXTURE0);
     }
+    if (pose.projected) { glUniform1f(car_.projOn, 1); projecting_ = &pose.projection; }
     const bool mir = pose.mirrored;
     if (mir) glFrontFace(GL_CCW);
 
@@ -1194,6 +1213,7 @@ void Renderer::drawCar(const CarPose& pose, int slot) {
     for (int i = 0; i < 2; ++i) drawRange(g.moving[i].glass, {0, uint32_t(g.moving[i].glass.count)}, moved[i], g.tex[kPanes], mir);
     glDisable(GL_CULL_FACE);
     if (mir) glFrontFace(GL_CW);
+    projecting_ = nullptr;  // the program says so until it is bound again
     if (!mir) drawShadow(pose, g);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
@@ -1654,6 +1674,11 @@ void Renderer::feedbackBlit(int src, float dxPx, float dyPx, float r, float g, f
     glDisable(GL_BLEND);
     ++stats.draws;
     stats.triangles += 2;
+}
+
+void Renderer::feedbackSettle(int src) {
+    if (fbTex_[src & 1]) feedbackBlit(src, 0, 0, 0, 0, 0, 0, kBlendAlpha);
+    glFlush();
 }
 
 void Renderer::feedbackEnd() {

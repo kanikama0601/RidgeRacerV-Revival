@@ -1336,7 +1336,7 @@ void Menus::gpRounds(const GrandPrix& g) {
         }
         sprite(30, float(at + 250), float(top + 96), col, -1, float(24 * (5 + k)));
     }
-    auto course = [&](int k) { return int(u32(words_->table(kGpCourses + uint32_t(16 * g.gp + 4 * k)))) % 7; };
+    auto course = [&](int k) { return int(u32(words_->table(kGpCourses + uint32_t(16 * g.row + 4 * k)))) % 7; };
     if (c >= 520) {
         const int b = f2i(127.f - ease(c - 520, 80, 127));
         std::string cls;
@@ -1391,7 +1391,7 @@ void Menus::grandPrix(const GrandPrix& g, const Team& t) {
     if (g.view == 4 && g.count >= 500)
         for (int k = 0; k < (g.gp == 4 ? 1 : 4); ++k) {
             const int p = roundPhase(g.count, k);
-            if (g.gp == 4 || p >= 1541 || p < 80) slotted(int(u32(words_->table(kGpCourses + uint32_t(16 * g.gp + 4 * k)))) % 7);
+            if (g.gp == 4 || p >= 1541 || p < 80) slotted(int(u32(words_->table(kGpCourses + uint32_t(16 * g.row + 4 * k)))) % 7);
         }
     hold();
     if (g.fade > 0) rect(left, 0, wide, 448, uint32_t(g.fade));

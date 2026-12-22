@@ -72,6 +72,24 @@ struct SaveData {
     Past past[kHistory];
     void addPast(const Past& p);  // F_28b1e8
     void lowerNumber(int by);     // F_273ad8: the car's number, with its event
+    // Version 6 on. Each car's (0x1e2ba08, by car id): 0 not had, 1 had for the Grand Prix
+    // only, 2 had everywhere (a Grand Prix won with it, or given). A new team has the six
+    // standard cars at 1 (F_279ed8). The DESIGN patterns open after the first (0x1e2ba26).
+    // A car won and not yet shown (0x1e2ba2b: 1; 0 one that may yet be won; -1 none), and which
+    // (0x1e2ba2c); the car select sets both, the Grand Prix and the duels' wins give it.
+    static constexpr int kCars = 27;
+    int8_t carState[kCars] = {};
+    int32_t patterns = 0;
+    int32_t newCarFlag = -1, newCar = 0;
+    bool has(int car) const { return car >= 0 && car < kCars && carState[car] >= 2; }
+    void openAll();  // files from before version 6: all was open then
+    // Version 7 on. The Grand Prix won in turn (0x1e2b9be): one more only for a win of the GP
+    // of that number (F_26bf20), so EXTRA's GP n opens with n of them, and from 5 a GP other
+    // than BASIS won ends in the ending. Classes after STANDARD (0x1e2b9bf): EXTRA with the
+    // first, MAXIMUM with the fifth at difficulty 2.
+    int32_t gpProgress = 0, gpClasses = 0;
+    void winGp(int gp);
+    void deriveProgress();  // files from before version 7: from the GPs won in their order
     SaveData();
 };
 

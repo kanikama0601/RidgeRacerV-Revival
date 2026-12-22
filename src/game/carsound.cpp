@@ -96,8 +96,8 @@ bool CarSound::loadCar(Disc& disc, int car) {
 
 void CarSound::reset(Mixer& m) {
     m.silence();
-    m.setEcho(0, 0);
-    m.setEcho(1, 0);
+    // The echoes are left as they are: the original sets them only at the title (F_299738), when
+    // a race is read (F_299ca0), at the awards (F_299800) and each frame of a race (F_29eac0).
     set_ = 0;
     for (int s = 0; s < 2; ++s) {
         counter_[s] = 0;

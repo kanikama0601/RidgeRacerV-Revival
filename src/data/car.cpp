@@ -24,7 +24,8 @@ Layout layoutOf(int type) {
 bool mirrors(int type) { return type >= 6 && type <= 9; }
 int lampOf(int type) {
     switch (type) {
-        case 10: case 14: return kHeadLamp;
+        case 10: return kFullLamp;
+        case 14: return kHeadLamp;
         case 11: return kTailLamp;
         case 12: return kBrakeLamp;
         case 13: return kNightLamp;

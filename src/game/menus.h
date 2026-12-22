@@ -73,6 +73,7 @@ public:
         int dir = 1;        // the way EXTRA's series last turned: 1 down, -1 up
         bool locked[4] = {};  // EXTRA's series that cannot be entered
         int gp = 0;         // the GP: BASIS, EXTRA's four, MAXIMUM's
+        int row = 0;        // its courses' row of the tables (6: EXTRA's first three's once five are won)
         int difficulty = 0; // the career's: 0 EASY, 1 NORMAL, 2 HARD; picks its five names
         int frame = 0;      // of the menus, for the tiles behind
         int fade = 0;       // black over it all but the panel and the team, 0x80 = all
@@ -289,6 +290,7 @@ public:
         int at = 0, count = 0;    // the choice, frames since it moved
         int car = 0;              // its name
         std::vector<int> cars;    // CHANGE CAR's
+        int patterns = 3;         // PATTERN's, as many as are open
         TeamDesign design;
         // SELECT COLOR's steps: 0 EDIT or PALLETE, 1 and 2 which of the four for each, 3 the
         // sliders, 4 the palette.
@@ -317,6 +319,11 @@ public:
         bool guide = true;
     };
     void award(const Award& a);
+    // The new car's or engine's words over it (F_27e568, F_27ebe0): its maker and name, its
+    // grade and sizes, "You've got a new car" (not in GARAGE's demo); the black of F_25a2d0
+    // and F_25a210 over them.
+    struct Present { bool engine = false, demo = false; int body = 0, engineId = 0, frame = 0, fade = 0; };
+    void presentation(const Present& p);
     bool loadRaceMessages(Disc& disc, int mode);  // those
 
     struct Item { std::string name, value; bool enabled = true; };
