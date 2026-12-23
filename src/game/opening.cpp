@@ -115,9 +115,11 @@ constexpr float kOpeningZoom = 0.46f * 360.f / 448.f;
 struct ScreenMap {
     float xOff, yOff, scaleX, scaleY;
     explicit ScreenMap(const Renderer& r) {
-        // Fit the filmed area, preserving the pixel aspect of 640x448 on a
-        // 4:3 display. The city meshes stop just outside the original frame.
-        scaleY = std::min(r.height() / 360.f, r.width() / 640.f * (480.f / 448.f));
+        // Fill the screen's width with the original frame's, preserving the pixel
+        // aspect of 640x448 on a 4:3 display. On a 16:9 screen this trims some 9 of
+        // the 360 filmed lines at the top and bottom. Showing more at the sides
+        // instead would uncover where the city meshes stop, just outside the frame.
+        scaleY = r.width() / 640.f * (480.f / 448.f);
         scaleX = scaleY * (448.f / 480.f);
         xOff = (r.width() - 640.f * scaleX) * 0.5f;
         yOff = (r.height() - 448.f * scaleY) * 0.5f;
@@ -182,12 +184,8 @@ void drawSparkTrails(Renderer& r, const ScreenMap& m, int frame) {
 void drawLetterbox(Renderer& r, const ScreenMap& m) {
     const float fw = float(r.width()), fh = float(r.height());
     const float yTop = m.sy(46.f), yBot = m.sy(402.f);
-    r.rect(0, 0, fw, yTop, 0x000000ffu);
-    r.rect(0, yBot, fw, fh - yBot, 0x000000ffu);
-    if (m.xOff > 0) {
-        r.rect(0, 0, m.xOff, fh, 0x000000ffu);
-        r.rect(fw - m.xOff, 0, m.xOff, fh, 0x000000ffu);
-    }
+    if (yTop > 0) r.rect(0, 0, fw, yTop, 0x000000ffu);
+    if (yBot < fh) r.rect(0, yBot, fw, fh - yBot, 0x000000ffu);
 }
 
 Mat4 carPoseWorld(const Mat4& ps2) {
