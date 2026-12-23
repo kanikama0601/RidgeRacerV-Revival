@@ -19,9 +19,6 @@ constexpr uint32_t kPrograms = 0x311298;
 // The songs' names (0x311480), 248 bytes each: +4 the program's number from 1, +8 "Artist / "Title"".
 constexpr uint32_t kSongNames = 0x311480;
 constexpr int kSongNameCount = 20;
-// 0x1e2dcbc, the programs open: 10 at a new entry (0x27a040); 13 and 14 open programs 14
-// to 17 (0x24d4ec). This port does not keep what opens them: the first fourteen only.
-constexpr int kProgramsOpen = 10;
 // F_29b4d8's levels of the tracks (0x1e34f58), by track - 1. F_2a0730 takes 39's and 41's
 // from the second, 40's from the fifth.
 constexpr uint16_t kTrackLevel[23] = {0xffff, 0xffff, 0xd8ef, 0xcb66, 0xc340, 0xb055, 0xd8ef, 0xd2ff, 0xffff, 0xcb58, 0xb4c4, 0xd03e,
@@ -41,9 +38,10 @@ constexpr int kTalkFile = 1131, kFirstTalk = 8015, kTalks = 70;
 constexpr int kMusicLevelOf = 0xb53b;        // the music group's own level, the port's 1
 
 // F_2a39d0 and F_2a3a08: the next and the one before, over those open.
-int programs() { return kProgramsOpen == 13 ? 17 : kProgramsOpen == 14 ? 18 : 14; }
-int nextProgram(int p) { return p + 1 >= programs() ? 0 : p + 1; }
-int programBefore(int p) { return p - 1 < 0 ? programs() - 1 : p - 1; }
+// (0x1e2dcbc: SaveData::songsOpen).
+int programs(int open) { return open == 13 ? 17 : open == 14 ? 18 : 14; }
+int nextProgram(int p, int open) { return p + 1 >= programs(open) ? 0 : p + 1; }
+int programBefore(int p, int open) { return p - 1 < 0 ? programs(open) - 1 : p - 1; }
 
 // F_2a3878: 0..n-1 in an order of chance.
 void shuffle(uint8_t* to, int n) {
@@ -58,7 +56,12 @@ void Game::toFmTime() {
     toScreen(kFmTime);
     fmState_ = 0;
     fmIn_ = fmFade_ = 0x80;
+    fmCount_ = 10;
+    fmPressed_ = -1;
     fmKeys_ = {};
+    if (opCount_ < 100) opCount_ = 130;  // not by the list
+    opState_ = 1;
+    optionChoice_ = kRadio;
 }
 
 void Game::fmTimeFrame() {
@@ -66,6 +69,8 @@ void Game::fmTimeFrame() {
     const Input in = fmKeys_;
     fmKeys_ = {};
     fmFade_ = 0;
+    ++fmCount_;
+    stepOptionCount(fmState_ == 3);
     if (fmState_ == 0) {
         fmIn_ -= 4;
         fmFade_ = fmIn_;
@@ -73,6 +78,8 @@ void Game::fmTimeFrame() {
     } else if (fmState_ == 1) {
         if (in.left || in.right) {
             fmTime_ = (fmTime_ + (in.right ? 1 : 2)) % 3;
+            fmPressed_ = in.right;
+            fmCount_ = 0;
             beep(kMove);
         }
         if (in.accept || in.start) {
@@ -89,7 +96,7 @@ void Game::fmTimeFrame() {
         fmFade_ = fmIn_;
         if (fmIn_ >= 0x80) {
             if (fmState_ == 2) startFm();
-            else toScreen(kOptions);
+            else fromOptionPage();
         }
     }
 }
@@ -107,8 +114,9 @@ void Game::startFm() {
     // The DJ's (F_2a35b8, read in the show's states 0 to 2): the opening's pair by the time
     // of day, 52-55, 56-59; and the 70 talks of file 1131, 8015 on (F_2a0170).
     auto banks = std::make_shared<std::array<std::shared_ptr<Bank>, 5>>();
+    auto engines = std::make_shared<std::vector<CarSound::Engine>>();
     const int time = fmTime_;
-    loader_.add({[this, banks, time] {
+    loader_.add({[this, banks, engines, time] {
                      const int files[4] = {time == 2 ? 995 : 991, time == 2 ? 997 : 993, 999, 1001};
                      for (int k = 0; k < 4; ++k) {
                          auto b = std::make_shared<Bank>();
@@ -124,18 +132,20 @@ void Game::startFm() {
                              else s->addStream(nullptr, 0, kStreamNote);
                          }
                      (*banks)[4] = s;
-                     // The car the camera follows is heard: its engine's sounds.
+                     // The car the camera follows is heard, and it may be any: all their engines.
                      std::vector<uint8_t> r;
-                     if (disc_.load(kFmRivalFile, r) && r.size() >= 4 + 276) {
-                         Rival::Entry e;
-                         if (e.load(&r[4], 276)) {
+                     if (disc_.load(kFmRivalFile, r) && r.size() >= 4)
+                         for (size_t k = 0, n = std::min<size_t>(u32(r.data()), kRivals + 1); k < n && r.size() >= 4 + 276 * (k + 1); ++k) {
+                             Rival::Entry e;
+                             engines->emplace_back();
+                             if (!e.load(&r[4 + 276 * k], 276)) continue;
                              const int m = e.model;
-                             sound_.loadCar(disc_, m < 12 ? m / 2 * 3 + m % 2 : m < 17 ? m + 6 : 23);
+                             CarSound::readEngine(disc_, m < 12 ? m / 2 * 3 + m % 2 : m < 17 ? m + 6 : 23, engines->back());
                          }
-                     }
                      return true;
                  },
-                 [this, banks] {
+                 [this, banks, engines] {
+                     fmEngines_ = std::move(*engines);
                      for (size_t k = 0; k < 5; ++k) djBanks_[k] = (*banks)[k];
                      return true;
                  }});
@@ -149,19 +159,30 @@ void Game::fmRun() {
     go_ = true;
     countdownFrame_ = 0;
     replayView_ = 0;
-    hearView_ = -1;
-    v_ = rivals_[0].car;
-    follow();
-    const int want = djWant_;
+    fmFollow(0);
+    const int want = djWant_ < programs(saved_.songsOpen) ? djWant_ : 0;  // another file may have fewer open
     dj_ = Dj{};
     djWant_ = want;
     for (int g = 0; g < 3; ++g) djGroups_[g] = {kGroupLevel[g], kGroupLevel[g], kGroupLevel[g], 0, 0};
     fmKeys_ = {};
 }
 
+// The car followed: its place, its engine and a new shot of the cameras.
+void Game::fmFollow(int car) {
+    const int n = int(rivals_.size());
+    fmCar_ = (car + n) % n;
+    v_ = rivals_[size_t(fmCar_)].car;
+    view_ = {v_.rot.x, v_.rot.y, 0};
+    follow();
+    cameras_.reset();
+    hearView_ = -1;
+    if (size_t(fmCar_) < fmEngines_.size()) sound_.useEngine(audio_.voices, fmEngines_[size_t(fmCar_)]);
+}
+
 void Game::fmFrame() {
     const Input in = fmKeys_;
     fmKeys_ = {};
+    if (dj_.state == 10 && dj_.out < 0 && (in.key == Settings::kL || in.key == Settings::kR)) fmFollow(fmCar_ + (in.key == Settings::kR ? 1 : -1));
     djFrame(in);
     for (DjGroup& g : djGroups_) {
         if (g.at >= g.frames) { g.level = g.to; continue; }
@@ -180,10 +201,11 @@ void Game::leaveFm() {
     mode_ = Mode(fmMode_);
     entries_.clear();
     rivals_.clear();
+    fmCar_ = 0;
+    fmEngines_.clear();
     if (carId_ >= 0) sound_.loadCar(disc_, carId_);  // the player's engine again
     toMenu();
-    optionChoice_ = kRadio;
-    toScreen(kOptions);
+    toOptions(kRadio);
 }
 
 // ---- The DJ ----
@@ -191,6 +213,7 @@ void Game::leaveFm() {
 // F_2a5378, each frame of the run.
 void Game::djFrame(const Input& in) {
     Dj& d = dj_;
+    ++d.frames;
     // F_2a4448: the words come in over 60 frames, then the panel over 15; and go back so.
     if (d.fadeBy > 0) {
         if (d.fade == 60) {
@@ -390,7 +413,7 @@ int Game::djProgram(int want) {
         if (d.count >= 180 && !djTalking()) next(20);
         break;
     case 20:
-        djPlay(nextProgram(d.prog));
+        djPlay(nextProgram(d.prog, saved_.songsOpen));
         break;
     case 99:
         // Repeated: the song again from its start, under the same words.
@@ -422,7 +445,7 @@ int Game::djSkip(int by) {
     d.show = 7;
     djStop();
     djFade(2, 0, 120);
-    djPlay(by < 0 ? programBefore(d.prog) : nextProgram(d.prog));
+    djPlay(by < 0 ? programBefore(d.prog, saved_.songsOpen) : nextProgram(d.prog, saved_.songsOpen));
     return d.prog;
 }
 
@@ -442,7 +465,7 @@ void Game::djSay(int id) {
     const int bank = id >= kFirstTalk ? 4 : id >= 56 ? 3 : id >= 52 ? 2 : id - 50;
     const std::shared_ptr<const Bank>& b = djBanks_[size_t(std::clamp(bank, 0, 4))];
     if (!b || id < b->first || id >= b->first + int(b->waves.size())) return;
-    djVoice_ = audio_.voices.play(b, id - b->first, Mixer::kPlain, kTalkVolume, 64, true);
+    djVoice_ = audio_.voices.play(b, id - b->first, Mixer::kPlain, kTalkVolume, 64, true, true);
 }
 
 // F_29fb80: two recordings, one a side (the first on the left), at 0x3b44.
@@ -452,7 +475,7 @@ void Game::djPair(int first) {
         const std::shared_ptr<const Bank>& b = first == 50 ? djBanks_[size_t(k)] : djBanks_[2];
         const int id = first + k;
         if (!b || id < b->first || id >= b->first + int(b->waves.size())) continue;
-        djPairVoice_[k] = audio_.voices.play(b, id - b->first, kPairPitch, kTalkVolume, k ? 0 : 127, true);
+        djPairVoice_[k] = audio_.voices.play(b, id - b->first, kPairPitch, kTalkVolume, k ? 0 : 127, true, true);
     }
 }
 
@@ -489,6 +512,10 @@ void Game::fmHud() {
     r.prog = d.prog;
     r.repeat = d.repeat;
     r.words = d.fadeWords ? float(d.fade) / 60 : 1;
+    r.logo = float(d.fade) / 60;
+    r.logoOut = d.fadeBy <= 0;
+    r.help = float(d.panel) / 15;
+    r.frame = d.frames;
     r.arrow[0] = d.arrow[0];
     r.arrow[1] = d.arrow[1];
     if (d.prog >= 0)

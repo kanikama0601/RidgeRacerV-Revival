@@ -133,6 +133,9 @@ int main(int argc, char** argv) {
                 case 'r': in.right = true; break;
                 default: break;
             }
+            if (now)  // CONTROLLER's buttons
+                for (int key = 0; key < Settings::kKeys; ++key)
+                    if (*end == "XOSTQEudVW"[key]) in.key = key;
             k = *end ? end + 1 : end;
             while (*k == ',') ++k;
         }

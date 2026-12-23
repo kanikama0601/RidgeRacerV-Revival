@@ -178,7 +178,7 @@ void Game::replaysFrame() {
 // Back to OPTIONS. Watching has read other courses and cars: the player's own are read again,
 // as what is kept (keep()) goes by them.
 void Game::leaveReplays() {
-    auto back = [this] { optionChoice_ = kReplayFiles; toScreen(kOptions); };
+    auto back = [this] { toOptions(kReplayFiles); };
     if (!watched_) { back(); return; }
     watched_ = false;
     loader_.finish();

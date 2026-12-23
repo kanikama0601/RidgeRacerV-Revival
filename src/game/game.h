@@ -39,6 +39,7 @@ struct Input {
     bool accept = false, back = false, start = false, camera = false, next = false, gearbox = false, left = false, right = false, up = false, down = false;
     // Held: for DESIGN's sliders, and GARAGE's view, nearer or farther and higher or lower.
     bool heldLeft = false, heldRight = false, heldUp = false, heldDown = false, nearer = false, farther = false, raise = false, lower = false;
+    int key = -1;  // a button pressed, of Settings::Key: for CONTROLLER
 };
 
 class Game {
@@ -70,6 +71,7 @@ public:
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
     void update(const Input& in, float seconds);
     void draw();
+    void drawFrame();  // all but BRIGHTNESS over it
 
     Camera camera() const;
     const Vehicle& vehicle() const { return v_; }
@@ -80,6 +82,8 @@ public:
     bool replaying() const { return replay_; }
     const Effects& effects() const { return effects_; }
     bool manual() const { return manual_; }
+    const Settings& settings() const { return saved_.settings; }
+    bool driving() const { return state_ != Menu && state_ != Paused && !radio_ && !replay_; }
     // For the platform's two sound threads: one reads, one plays.
     Audio& audio() { return audio_; }
     bool showStats = false;
@@ -102,7 +106,7 @@ private:
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
     enum Mode { kGrandPrix, kDuel, kTimeAttack, kPylon, kFreeRun, kTrial, kPacMan, kModeExit, kModes_ };
-    enum Option { kGearbox, kMusic, kView, kRadio, kReplayFiles, kOptionExit, kOptions_ };
+    enum Option { kPadSetup, kSoundSetup, kBrightness, kRadio, kReplayFiles, kOptionExit, kOptions_ };
     void menu(const Input& in);
     void menuHud();
     void toScreen(Screen s);
@@ -203,6 +207,23 @@ private:
     void awardFrame();
     Camera stageCamera() const;
     void drawStage(const Camera& view);
+    // ---- OPTION (options.cpp) ----
+    void toOptions(int choice);  // its list, from its start
+    void toOptionPage(int page);
+    void fromOptionPage();
+    void stepOptionCount(bool leaving);
+    void optionsFrame();
+    void drawOptions();
+    void useSettings();
+    void keepSettings();
+    void stepSong(int by);
+    int opPage_ = 0, opState_ = 0;  // of Menus::Options::Page; 0 coming in, 1 there, 2 and 3 leaving
+    int opCount_ = 0, opFade_ = 0, opRow_ = 0, opRowCount_ = 0;
+    bool opWaiting_ = false;
+    Settings opWas_;               // as the screen found them
+    int opSong_ = 0;
+    Voice opVoice_;
+    Input opKeys_;
     // ---- RIDGE CITY FM (fm.cpp): OPTIONS' screen 11 (F_291ef8), the rivals' own run (race
     // type 8, F_218fb0) and the DJ over it (F_2a5378) ----
     void toFmTime();          // SELECT TIME OF DAY, from its start
@@ -784,6 +805,7 @@ private:
     std::vector<uint8_t> mark_;
     // RIDGE CITY FM. The original's names are kept by each.
     struct Dj {
+        int frames = 0;       // 0x332d08
         int state = 0;        // 0x332d28: 0 begin, 10 on, 20 gone
         int show = 3;         // 0x332cb8: the show's state (F_2a4090's table 0x32ddc0)
         int prog = -1;        // 0x332cbc: the program on, -1 none
@@ -817,7 +839,10 @@ private:
     Voice djVoice_, djPairVoice_[2];
     bool radio_ = false;      // the run is the radio's
     int fmTime_ = 0, fmMode_ = 0;  // the time chosen (0x1e2f06c); the mode it was before
-    int fmState_ = 0, fmCount_ = 0, fmFade_ = 0, fmIn_ = 0;
+    int fmState_ = 0, fmCount_ = 0, fmFade_ = 0, fmIn_ = 0, fmPressed_ = -1;
+    int fmCar_ = 0;                          // the rival the camera and the ear follow (this port's own)
+    std::vector<CarSound::Engine> fmEngines_;  // the rivals'
+    void fmFollow(int car);
     Input fmKeys_;            // pressed since the last frame
     // The pause (F_25ce70) and the keys for its next frame; a Grand Prix's chances left
     // ([0x1e2b980]: 3 as one starts, one fewer for each retire), every lap's time so far.

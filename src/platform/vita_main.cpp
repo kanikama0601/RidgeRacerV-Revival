@@ -87,31 +87,34 @@ std::string findDisc() {
     return found;
 }
 
-// As the original reads its pad: nothing within 32 steps of the centre, then even.
-int stick(uint8_t v) {
-    const int x = int(v) - 128, a = std::min(std::abs(x), 127) - 32;
-    return a <= 0 ? 0 : (x < 0 ? -1 : 1) * a * 127 / 95;
-}
+// The buttons an action can be given, in Settings::Key's order; the right stick's two last.
+constexpr unsigned kStickUp = 1u << 30, kStickDown = 1u << 31;
+constexpr unsigned kKeyMask[Settings::kKeys] = {SCE_CTRL_CROSS, SCE_CTRL_CIRCLE, SCE_CTRL_SQUARE, SCE_CTRL_TRIANGLE, SCE_CTRL_LTRIGGER,
+                                                SCE_CTRL_RTRIGGER, SCE_CTRL_UP, SCE_CTRL_DOWN, kStickUp, kStickDown};
 
-Input readInput(unsigned& held, bool manual) {
+Input readInput(unsigned& held, bool manual, bool driving, const Settings& set) {
     SceCtrlData p;
     std::memset(&p, 0, sizeof p);
     sceCtrlPeekBufferPositive(0, &p, 1);
-    const unsigned now = p.buttons, down = now & ~held;
+    const unsigned now = p.buttons | (p.ry < 64 ? kStickUp : 0) | (p.ry > 192 ? kStickDown : 0), down = now & ~held;
     held = now;
     Input in;
-    in.drive.steer = stick(p.lx);
+    in.drive.steer = set.steer(int(p.lx) - 128);
     if (now & SCE_CTRL_LEFT) in.drive.steer = -127;
     if (now & SCE_CTRL_RIGHT) in.drive.steer = 127;
-    // With the manual gearbox the shoulder buttons shift instead.
-    in.drive.throttle = now & (manual ? SCE_CTRL_CROSS : SCE_CTRL_CROSS | SCE_CTRL_RTRIGGER) ? 7 : 0;
-    in.drive.brake = now & (manual ? SCE_CTRL_SQUARE : SCE_CTRL_SQUARE | SCE_CTRL_LTRIGGER) ? 7 : 0;
-    in.drive.shift = (down & SCE_CTRL_RTRIGGER ? 1 : 0) - (down & SCE_CTRL_LTRIGGER ? 1 : 0);
+    auto of = [&](int action) { return kKeyMask[set.key[action]]; };
+    // With the automatic gearbox the buttons that would shift drive and brake too.
+    const unsigned up = of(Settings::kShiftUp), lower = of(Settings::kShiftDown);
+    in.drive.throttle = now & (of(Settings::kThrottle) | (manual ? 0 : up)) ? 7 : 0;
+    in.drive.brake = now & (of(Settings::kBrake) | (manual ? 0 : lower)) ? 7 : 0;
+    in.drive.shift = (down & up ? 1 : 0) - (down & lower ? 1 : 0);
+    for (int k = 0; k < Settings::kKeys; ++k)
+        if (down & kKeyMask[k]) in.key = k;
     in.gearbox = down & SCE_CTRL_RTRIGGER;
     in.accept = down & SCE_CTRL_CROSS;
     in.back = down & SCE_CTRL_CIRCLE;
     in.start = down & SCE_CTRL_START;
-    in.camera = down & SCE_CTRL_TRIANGLE;
+    in.camera = down & (driving ? of(Settings::kView) : unsigned(SCE_CTRL_TRIANGLE));
     in.next = down & SCE_CTRL_SQUARE;
     in.left = down & SCE_CTRL_LEFT;
     in.right = down & SCE_CTRL_RIGHT;
@@ -227,7 +230,7 @@ int main() {
     unsigned held = ~0u;
     SceUInt64 last = sceKernelGetProcessTimeWide();
     for (;;) {
-        Input in = readInput(held, game.manual());
+        Input in = readInput(held, game.manual(), game.driving(), game.settings());
 #ifdef RRV_SELFTEST
         static int frame = 0;
         ++frame;  // twice through the courses, and through the cars, then race

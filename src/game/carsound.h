@@ -13,6 +13,10 @@ class CarSound {
 public:
     bool loadCourse(Disc& disc, int course);
     bool loadCar(Disc& disc, int car);
+    // A car's engine apart, to be changed to while the sounds go on.
+    struct Engine { std::shared_ptr<const Bank> bank; int level = 100, skid = 120; };
+    static bool readEngine(Disc& disc, int car, Engine& to);
+    void useEngine(Mixer& m, const Engine& e);
     void reset(Mixer& m);
 
     // Who listens. During a race that is the car itself, and only `inside` matters.

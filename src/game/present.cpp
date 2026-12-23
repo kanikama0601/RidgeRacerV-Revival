@@ -184,7 +184,7 @@ void Game::presentSay(int id) {
     const Present& p = present_;
     audio_.voices.release(voice_);
     if (!p.bank || id < p.bank->first || id >= p.bank->first + int(p.bank->waves.size())) return;
-    voice_ = audio_.voices.play(p.bank, id - p.bank->first, Mixer::kPlain, 65535, Mixer::kBothFull, true);  // F_2a0170
+    voice_ = audio_.voices.play(p.bank, id - p.bank->first, Mixer::kPlain, 65535, Mixer::kBothFull, true, true);  // F_2a0170
 }
 
 void Game::presentMusic() {

@@ -106,15 +106,38 @@ public:
         int info = 26;    // message index in part 4 of bundle 526
     };
     void timeOfDay(const TimeOfDay& tod, const Team& t);
-    // RIDGE CITY FM's: SELECT TIME OF DAY (F_291cf8, screens 10 and 11), and the words over
-    // the radio's run (F_2a50d8).
-    void fmTime(int at, int fade);
+    // OPTION: its list and its screens (menus_options.cpp).
+    static constexpr int kOptionItems = 6;
+    static const char* const kOptionNames[kOptionItems];
+    struct Options {
+        enum Page { kList, kPad, kSound, kBright, kTime };  // kTime: RIDGE CITY FM's (F_291cf8)
+        struct Row { std::string name, value; };
+        int page = kList, at = 0;
+        int count = 0;            // 0 to 60 the lines come in; 100 to 130 the choice goes up
+        int fade = 0, info = 0, guide = 0, frame = 0;
+        bool leaving = false;     // or coming in
+        bool off[kOptionItems] = {};
+        int row = 0, rowCount = 0;  // of a screen's own; frames since it changed
+        std::vector<Row> rows;    // the pad's
+        bool waiting = false;     // for a button
+        int volume[3] = {};
+        bool mono = false;
+        std::string song;
+        int brightness = 0;
+        int time = 0, pressed = -1;  // DAY, EVENING, NIGHT; the arrow last used
+    };
+    void options(const Options& o);
+    // RIDGE CITY FM's words over the radio's run (F_2a50d8).
     struct Radio {
         bool shown = true;      // 0x332cc0: the line, the program, the arrows
         int prog = -1;          // the program on, -1 none
         std::string artist, title;
         bool repeat = false;
-        float words = 1;        // their alpha
+        float words = 1;        // how far these are in
+        float logo = 0;         // and the station's mark with its green
+        bool logoOut = false;   // on its way out
+        float help = 0;         // and what the buttons do
+        int frame = 0;          // for the noise
         int arrow[2] = {};      // the arrows' swell
     };
     void radio(const Radio& r);
@@ -452,6 +475,12 @@ private:
     void both(int font, float x, float y, const std::string& s, uint32_t face, uint32_t shade);  // F_250b20
     void band(int y, int w, int count);                    // F_27bd38
     void recordBackground(int course, int frame, int count);  // F_277390
+    void optionList(const Options& o);
+    void optionPad(const Options& o);
+    void optionSound(const Options& o);
+    void optionBright(const Options& o);
+    void optionTime(const Options& o);
+    void blocks(int n, float x, float y, uint32_t c);
     void moreSheets(uint32_t c251, uint32_t c243);
     void panel();                                          // the information's box
     void colourList(const Design& d);                      // F_28b948

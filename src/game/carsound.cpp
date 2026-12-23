@@ -86,12 +86,27 @@ bool CarSound::loadCar(Disc& disc, int car) {
         common_ = b;
     }
     engineBank_ = nullptr;
+    Engine e;
+    if (!readEngine(disc, car, e)) return false;
+    engineBank_ = e.bank, level_ = e.level, secondSkid_ = e.skid;
+    return true;
+}
+
+bool CarSound::readEngine(Disc& disc, int car, Engine& to) {
     auto b = std::make_shared<Bank>();
     if (!b->load(disc, kEngines[car].file) || b->extra.size() < 8 + 2 * kSetBytes) return false;
-    engineBank_ = b;
-    level_ = kEngines[car].level;
-    secondSkid_ = kSecondSkid[car < 18 ? car / 3 : car - 12];
+    to = {b, kEngines[car].level, kSecondSkid[car < 18 ? car / 3 : car - 12]};
     return true;
+}
+
+void CarSound::useEngine(Mixer& m, const Engine& e) {
+    if (!e.bank) return;
+    for (int s = 0; s < 2; ++s) {
+        counter_[s] = 0;
+        for (size_t i = 0; i < kLayers; ++i) { m.release(layer_[s][i]); layer_[s][i] = {}; begun_[s][i] = 0; }
+    }
+    for (Voice* v : {&skid_[0], &skid_[1], &spinning_, &scrape_, &scratch_}) { m.release(*v); *v = {}; }
+    engineBank_ = e.bank, level_ = e.level, secondSkid_ = e.skid;
 }
 
 void CarSound::reset(Mixer& m) {

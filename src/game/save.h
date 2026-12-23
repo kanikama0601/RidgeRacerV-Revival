@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <string>
 
+#include "game/settings.h"
+
 namespace rrv {
 
 // How the team's cars look (0x1e2ba23 to 0x1e2ba5f): what NEW ENTRY and DESIGN choose.
@@ -90,6 +92,11 @@ struct SaveData {
     int32_t gpProgress = 0, gpClasses = 0;
     void winGp(int gp);
     void deriveProgress();  // files from before version 7: from the GPs won in their order
+    // Version 8 on. The songs open (0x1e2dcbc): 10 at a new entry, 13 past 765 km, 14 past
+    // 3,000 km with two Grand Prix won in turn (F_24d458).
+    int32_t songsOpen = 10;
+    void drive(uint32_t metres);  // F_24d458: so far more, and what that brings
+    Settings settings;
     SaveData();
 };
 

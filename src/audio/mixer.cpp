@@ -140,7 +140,7 @@ float Mixer::stepOf(const Plan& p, const Wave& w) const {
     return std::min(std::exp2(semitones / 12), 0x3fff / 4096.f);
 }
 
-Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, int volume, int pan, bool steady) {
+Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, int volume, int pan, bool steady, bool talk) {
     if (!bank || wave < 0 || wave >= int(bank->waves.size())) return {};
     const Wave& w = bank->waves[size_t(wave)];
     if (w.length < 1) return {};
@@ -152,6 +152,7 @@ Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, 
         if (!next_) next_ = 1;
         s.released = false;
         s.steady = steady;
+        s.talk = talk;
         s.bank = bank;
         s.wave = wave;
         Plan& p = plans_[i];
@@ -208,6 +209,7 @@ void Mixer::commit() {
         h.right = s.right;
     }
     handedLevel_ = level_;
+    std::copy(gain_, gain_ + 2, handedGain_);
     for (int c = 0; c < 2; ++c) handedDepth_[c] = float(depth_[c]) * kFull;
 }
 
@@ -244,7 +246,7 @@ bool Mixer::advance(Envelope& e, const uint16_t* adsr) {
 }
 
 void Mixer::mix(float* out, int frames) {
-    float level;
+    float level, gain[2];
     {
         std::lock_guard<std::mutex> g(lock_);
         for (int i = 0; i < kVoices; ++i) {
@@ -262,6 +264,7 @@ void Mixer::mix(float* out, int frames) {
             p.s.released = h.released;
         }
         level = handedLevel_;
+        std::copy(handedGain_, handedGain_ + 2, gain);
         mixDepth_[0] = handedDepth_[0];
         mixDepth_[1] = handedDepth_[1];
     }
@@ -277,8 +280,8 @@ void Mixer::mix(float* out, int frames) {
         float* wet = w.reverb && mixDepth_[i / 24] > 0 ? wet_[i / 24].data() : nullptr;
         float* dry = i < 24 ? first_.data() : out;
         const int16_t* pcm = w.pcm.data();
-        float l = p.left, r = p.right, env = float(p.env.level) * kFull * kFull, lv = p.s.steady ? steadyLevel_ : mixLevel_;
-        const float lvStep = p.s.steady ? 0 : levelStep;
+        float l = p.left, r = p.right, env = float(p.env.level) * kFull * kFull, most = gain[p.s.talk], lv = (p.s.steady ? steadyLevel_ : mixLevel_) * most;
+        const float lvStep = p.s.steady ? 0 : levelStep * most;
         int at = int(p.at);
         float part = float(p.at - at);
         const float step = p.s.step;

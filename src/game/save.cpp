@@ -11,7 +11,7 @@ namespace {
 constexpr char kMagic[4] = {'R', 'R', 'V', 'S'};
 // 1: before the difficulty, read as EASY; 2: before the names; 3: before the distance and
 // events; 4: before the team's design, its trophies and what RECORD tells.
-constexpr uint32_t kVersion = 7;
+constexpr uint32_t kVersion = 8;
 
 // Little endian whatever the machine.
 void put(std::vector<uint8_t>& o, uint32_t v) {
@@ -101,6 +101,13 @@ void fields(SaveData& s, uint32_t version, F&& f) {
     if (version < 7) return;
     f(s.gpProgress);
     f(s.gpClasses);
+    if (version < 8) return;
+    f(s.songsOpen);
+    for (int32_t& v : s.settings.key) f(v);
+    f(s.settings.dead);
+    for (int32_t& v : s.settings.volume) f(v);
+    f(s.settings.mono);
+    f(s.settings.brightness);
 }
 
 }  // namespace
@@ -111,6 +118,26 @@ void SaveData::winGp(int gp) {
     if (gp != gpProgress) return;
     gpProgress = int8_t(uint8_t(gpProgress + 1));
     if (gpProgress == 1 || (gpProgress == 5 && difficulty == 2)) ++gpClasses;
+}
+
+void SaveData::drive(uint32_t more) {
+    metres = int32_t(uint32_t(metres) + more);
+    const uint32_t all = uint32_t(metres);
+    if (!passed999 && all > 999999u) {
+        passed999 = 1;
+        addEvent(55, 0, 0, 0);
+    }
+    if (songsOpen == 10 && all > 764999u) {
+        songsOpen = 13;
+        addEvent(52, 0, 0, 0);
+    }
+    if (all > 2999999u && gpProgress >= 2) {
+        songsOpen = 14;
+        if (carState[22] < 2) {
+            carState[22] = 2;
+            addEvent(56, 0, 0, 0);
+        }
+    }
 }
 
 void SaveData::deriveProgress() {
@@ -242,6 +269,9 @@ bool SaveFile::load(SaveData& out) const {
     if (!ok) return false;
     if (version < 6) s.openAll();
     if (version < 7) s.deriveProgress();
+    // What the distance had already brought.
+    if (version < 8) s.songsOpen = uint32_t(s.metres) > 2999999u && s.gpProgress >= 2 ? 14 : uint32_t(s.metres) > 764999u ? 13 : 10;
+    s.settings.tidy();
     out = s;
     return true;
 }

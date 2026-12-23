@@ -24,6 +24,10 @@ const Upload kAfterRace[] = {{524, 2}};
 // NEW ENTRY's four paints (99 to 102), and the radio's mark on its WELCOME (218).
 const Upload kPaints[] = {{755, -1}};
 const Upload kRadio[] = {{759, -1}};
+// OPTION's own page; the radio's run's, and its two fonts (13 and 17).
+const Upload kOptionPage[] = {{799, -1}};
+const Upload kFmPage[] = {{521, -1}};
+const Upload kFmFont[] = {{522, -1}}, kFmSmallFont[] = {{523, -1}};
 // The information's letters, sent each frame before they are drawn.
 const Upload kInfo[] = {{525, -1}};
 // Addresses in the executable.
@@ -101,14 +105,17 @@ bool MenuArt::load(Disc& disc, Page& page) {
     const uint8_t* sprites = disc.table(kSpriteTable);
     const uint8_t* fonts = disc.table(kFontTable);
     if (!sprites || !fonts || !disc.table(kCells) || !disc.table(kAdvances)) return false;
-    GsMem menu, emblems, panel, guide, info, paints, radio, after;
+    GsMem menu, emblems, panel, guide, info, paints, radio, after, option, fm, fmFont, fmSmall;
     if (!upload(disc, kMenuFiles, sizeof kMenuFiles / sizeof kMenuFiles[0], menu) || !upload(disc, kEmblems, 1, emblems) ||
         !upload(disc, kPanel, 1, panel) || !upload(disc, kGuide, sizeof kGuide / sizeof kGuide[0], guide) || !upload(disc, kInfo, 1, info) ||
-        !upload(disc, kPaints, 1, paints) || !upload(disc, kRadio, 1, radio) || !upload(disc, kAfterRace, 1, after))
+        !upload(disc, kPaints, 1, paints) || !upload(disc, kRadio, 1, radio) || !upload(disc, kAfterRace, 1, after) ||
+        !upload(disc, kOptionPage, 1, option) || !upload(disc, kFmPage, 1, fm) || !upload(disc, kFmFont, 1, fmFont) || !upload(disc, kFmSmallFont, 1, fmSmall))
         return false;
     auto from = [&](int sprite) -> const GsMem& {
         if (sprite >= 99 && sprite <= 102) return paints;
         if (sprite == 218) return radio;
+        if ((sprite >= 49 && sprite <= 53) || sprite == 135 || sprite == 136) return option;
+        if (sprite >= kSecond + 280 && sprite <= kSecond + 289) return fm;
         if (sprite == 166 || sprite == 168 || sprite == 170 || sprite >= kSecond) return after;
         return (sprite >= 17 && sprite <= 24) || (sprite >= 96 && sprite <= 98) ? emblems : sprite == 27 ? panel : sprite >= 71 && sprite <= 81 ? guide : menu;
     };
@@ -123,7 +130,7 @@ bool MenuArt::load(Disc& disc, Page& page) {
         Font& f = fonts_[i];
         f = {cell(0), cell(1), cell(2), 0, 0, reinterpret_cast<const int8_t*>(disc.table(kAdvances) + k * 96)};
         if (f.columns < 1 || f.w < 1 || f.h < 1) return false;
-        pieces.push_back({kFonts[i] == 15 ? &guide : &menu, u64(p), u16(p + 8), u16(p + 10), f.w * f.columns, (96 + f.columns - 1) / f.columns * f.h,
+        pieces.push_back({kFonts[i] == 15 ? &guide : kFonts[i] == 13 ? &fmFont : kFonts[i] == 17 ? &fmSmall : &menu, u64(p), u16(p + 8), u16(p + 10), f.w * f.columns, (96 + f.columns - 1) / f.columns * f.h,
                           nullptr, &f, false});
     }
     for (size_t i = 0; i < sizeof kSprites / sizeof kSprites[0]; ++i) {

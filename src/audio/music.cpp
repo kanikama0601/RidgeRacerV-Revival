@@ -47,6 +47,11 @@ double Music::heard() const {
     return double(read_) / 44100;
 }
 
+void Music::setGain(float g) {
+    std::lock_guard<std::mutex> l(lock_);
+    gain_ = g;
+}
+
 void Music::setFade(float f) {
     std::lock_guard<std::mutex> g(lock_);
     fade_ = f;
@@ -114,7 +119,7 @@ void Music::mix(float* out, int frames) {
             taken_[i * 2] = ring_[(read_ + i) % kRing * 2];
             taken_[i * 2 + 1] = ring_[(read_ + i) % kRing * 2 + 1];
         }
-        target = held_ ? 0 : level_ * fade_ / 32768;
+        target = held_ ? 0 : level_ * fade_ * gain_ / 32768;
         read_ += n;
     }
     const float change = (target - now_) / float(frames);
