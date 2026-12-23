@@ -211,7 +211,8 @@ void Boards::build(const Show& show, Vec3 eye, std::vector<Vertex>& solid, std::
     blended.clear();
     for (int i = 0; i < panelCount_; ++i) {
         const bool song = show.song >= 0 && show.song < kPictures - kScreen - 1;
-        const Spot o = pictures_[i ? kScreen + (song ? show.song + 1 : 0) : song ? 1 + (show.frame >> 3 & 7) : 0];
+        if (i == 0 && !song) continue;  // the file's picture for no Pac-Man is wholly transparent
+        const Spot o = pictures_[i ? kScreen + (song ? show.song + 1 : 0) : 1 + (show.frame >> 3 & 7)];
         for (Vertex v : panels_[i].triangles) {
             v.u = (v.u + float(o.x)) / kPageW;
             v.v = (v.v + float(o.y)) / kPageH;

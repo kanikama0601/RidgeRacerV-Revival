@@ -100,7 +100,7 @@ public:
     };
     void taClass(const TaClass& ta, const Team& t);
 
-    // Free Run's SELECT Time of Day (F_2792a0): DAY, EVENING, NIGHT.
+    // Free Run's and Time Attack's SELECT Time of Day (F_2792a0): DAY, EVENING, NIGHT.
     struct TimeOfDay {
         int course = 0;   // 0..6
         int at = 0;       // index into course's available times (0..count-1)

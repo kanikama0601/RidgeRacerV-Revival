@@ -1941,8 +1941,7 @@ void Game::coursesFrame() {
             pickOut_ = 0;
             pendingCourse_ = pickList_[size_t(pickAt_)] % 7;
             pickChosen_ = true;
-            if (mode_ == kFreeRun) toTimeOfDay();
-            else toCarSelect();
+            toTimeOfDay();
             return;
         }
     }
@@ -2215,6 +2214,7 @@ void Game::toTimeOfDay() {
 
 // Free Run's SELECT Time of Day (F_279a90): fade in, move left/right over the course's
 // available times of day, then fade out to SELECT Car Class (or back to SELECT COURSE).
+// Time Attack has it too (this port's own, #73); its class is chosen already, so the car is next.
 void Game::timeOfDayFrame() {
     if (screen_ != kTimeOfDay) return;
     const Input in = todKeys_;
@@ -2250,8 +2250,9 @@ void Game::timeOfDayFrame() {
         todFade_ = todOut_;
         if (todOut_ == 0x80) {
             todOut_ = 0;
-            if (todState_ == 2) toCarClass();
-            else toCourses(false);
+            if (todState_ == 3) toCourses(false);
+            else if (mode_ == kTimeAttack) toCarSelect();
+            else toCarClass();
             return;
         }
     }
@@ -2403,7 +2404,7 @@ void Game::raceCourse(int& course, int& time) const {
         time = gpRound(gp_, 0).time;
     } else {
         course = pendingCourse_;
-        time = mode_ == kFreeRun || mode_ == kDuel || mode_ == kTrial || mode_ == kPacMan ? pendingTime_ : -1;
+        time = mode_ == kTimeAttack || mode_ == kFreeRun || mode_ == kDuel || mode_ == kTrial || mode_ == kPacMan ? pendingTime_ : -1;
     }
 }
 
@@ -2599,7 +2600,7 @@ void Game::carSelectFrame() {
             else if (mode_ == kDuel) toDuel();
             else if (mode_ == kTrial || mode_ == kPacMan) {
                 toRaceMode(mode_);
-            } else toCourses(false);
+            } else toTimeOfDay();
         }
         return;
     }
