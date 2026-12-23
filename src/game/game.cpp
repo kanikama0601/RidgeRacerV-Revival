@@ -67,9 +67,6 @@ constexpr uint32_t kSelectMode = 0x32b9a8, kExitName = 0x32b9c0, kExitNote = 0x3
 constexpr uint32_t kFactoryNames = 0x32b6b0, kFactoryNotes = 0x32b6e8, kFactoryNotes2 = 0x32b870;
 // SELECT RACE MODE: its title, and the second line telling of each mode (EXIT's first).
 constexpr uint32_t kSelectRaceMode = 0x32bd60, kModeNotes2 = 0x32bc00;
-// The modes SELECT RACE MODE offers at first, which are those played here.
-constexpr int kRaceList[] = {0, 1, 2, 4, 5, 6};  // the original's, without the PYLON CHALLENGE; then EXIT
-constexpr int kRaceItems = int(sizeof kRaceList / sizeof kRaceList[0]) + 1;
 constexpr uint32_t kMainMenuWord = 0x32c228;
 // The Grand Prix: per GP, the course of each race, its time of day, and the place that
 // must be reached to go on (0: no such race); the laps of every race of a GP.
@@ -1925,8 +1922,7 @@ void Game::coursesFrame() {
                 return;
             }
             // Back to SELECT RACE MODE, coming in again, at FREE RUN.
-            toModes(kRaceModes);
-            while (raceMode() != mode_) ++modeChoice_;
+            toRaceMode(mode_);
             return;
         }
     }
@@ -1997,8 +1993,7 @@ void Game::gpFrame() {
             beep(kBack);
             if (gpState_ == 0) {
                 // Back to SELECT RACE MODE, at GRAND PRIX.
-                toModes(kRaceModes);
-                while (raceMode() != kGrandPrix) ++modeChoice_;
+                toRaceMode(kGrandPrix);
                 return;
             }
             gpState_ = gpCount_ = 0;
@@ -2054,8 +2049,7 @@ void Game::gpFrame() {
             gpCount_ = gpState_ = 0;
             // No classes to go back to: SELECT RACE MODE, at GRAND PRIX (F_24d790(26, 4)).
             if (classes == 0) {
-                toModes(kRaceModes);
-                while (raceMode() != kGrandPrix) ++modeChoice_;
+                toRaceMode(kGrandPrix);
                 return;
             }
         }
@@ -2157,8 +2151,7 @@ void Game::taClassFrame() {
             else taState_ = 2;
         } else if (in.back) {
             beep(kBack);
-            toModes(kRaceModes);
-            while (raceMode() != kTimeAttack) ++modeChoice_;
+            toRaceMode(kTimeAttack);
             return;
         }
     } else {
@@ -2303,6 +2296,10 @@ void Game::carClassFrame() {
 
 void Game::toDuel() {
     toScreen(kDuelSelect);
+    dsList_.clear();
+    for (int k = 0; k < kDuels; ++k)
+        if (saved_.duelState[k] >= 2) dsList_.push_back(k);
+    dsAt_ = dsWas_ = 0;
     dsState_ = 0;
     dsCount_ = 18;
     dsIn_ = dsFade_ = 0x80;
@@ -2329,9 +2326,10 @@ void Game::duelFrame() {
             dsState_ = 1;
         }
     } else if (dsState_ == 1) {
-        if (dsCount_ >= 18 && (in.up || in.down)) {
+        if (dsCount_ >= 18 && dsList_.size() > 1 && (in.up || in.down)) {
+            const int n = int(dsList_.size());
             dsWas_ = dsAt_;
-            dsAt_ = (dsAt_ + (in.down ? 1 : kDuels - 1)) % kDuels;
+            dsAt_ = (dsAt_ + (in.down ? 1 : n - 1)) % n;
             dsCount_ = 0;
             beep(kMove);
         }
@@ -2347,12 +2345,11 @@ void Game::duelFrame() {
         dsFade_ = dsOut_;
         if (dsOut_ == 0x80) {
             dsOut_ = 0;
-            if (dsState_ == 3) {
-                toModes(kRaceModes);
-                while (raceMode() != kDuel) ++modeChoice_;
+            if (dsState_ == 3 || dsList_.empty()) {
+                toRaceMode(kDuel);
                 return;
             }
-            duel_ = dsAt_;
+            duel_ = dsList_[size_t(dsAt_)];
             const uint8_t* row = disc_.table(kDuelCourses + uint32_t(8 * duel_));
             pendingCourse_ = row ? int(u32(row)) % 7 : 0;
             pendingTime_ = row ? int(u32(row + 4)) : 0;
@@ -2565,8 +2562,7 @@ void Game::carSelectFrame() {
             else if (mode_ == kFreeRun || (mode_ == kDuel && duel_ < 4)) toCarClass();
             else if (mode_ == kDuel) toDuel();
             else if (mode_ == kTrial || mode_ == kPacMan) {
-                toModes(kRaceModes);
-                while (raceMode() != mode_) ++modeChoice_;
+                toRaceMode(mode_);
             } else toCourses(false);
         }
         return;
@@ -2744,8 +2740,30 @@ void Game::carSelectFrame() {
     }
 }
 
+// SELECT RACE MODE's choices (F_2751a8, 0x1e2b9e0): GRAND PRIX, TIME ATTACK and FREE RUN from
+// the first, the others once open; never the PYLON CHALLENGE, which nothing opens.
+std::vector<Game::Mode> Game::raceModes() const {
+    std::vector<Mode> m{kGrandPrix};
+    if (saved_.duelsOpen()) m.push_back(kDuel);
+    m.push_back(kTimeAttack);
+    m.push_back(kFreeRun);
+    if (saved_.trialOpen) m.push_back(kTrial);
+    if (saved_.pacOpen) m.push_back(kPacMan);
+    m.push_back(kModeExit);
+    return m;
+}
+
 Game::Mode Game::raceMode() const {
-    return modeChoice_ < kRaceItems - 1 ? Mode(kRaceList[modeChoice_]) : kModeExit;
+    const std::vector<Mode> m = raceModes();
+    return m[std::min(size_t(modeChoice_), m.size() - 1)];
+}
+
+// SELECT RACE MODE coming in again, at `mode` (at the first if it is not offered).
+void Game::toRaceMode(Mode mode) {
+    toModes(kRaceModes);
+    const std::vector<Mode> m = raceModes();
+    const auto at = std::find(m.begin(), m.end(), mode);
+    if (at != m.end()) modeChoice_ = int(at - m.begin());
 }
 
 void Game::notice(uint32_t words, Screen after) {
@@ -2834,10 +2852,11 @@ void Game::menu(const Input& in) {
         }
         break;
     case kRaceModes: {
+        const int items = int(raceModes().size());
         if (modeState_ == 0 && modeCounter_ >= 20) modeState_ = 1;
         if (modeState_ != 1) break;
         if (modeCounter_ >= 20 && (in.left || in.right)) {
-            modeChoice_ = (modeChoice_ + (in.right ? 1 : kRaceItems - 1)) % kRaceItems;
+            modeChoice_ = (modeChoice_ + (in.right ? 1 : items - 1)) % items;
             modeCounter_ = 0;
             modeRefused_ = modeRefusedFor_ = 0;
             beep(kMove);
@@ -2848,14 +2867,13 @@ void Game::menu(const Input& in) {
         if (ok && m == kModeExit) { beep(kChoose); leave(); }
         else if (ok && m == kGrandPrix && !gpRead_) { se(kRefused); beep(kChoose); }
         // F_2751a8: TIME ATTACK and FREE RUN want a standard car had everywhere (a Grand Prix won
-        // with it), the 99 TRIAL an EXTRA one; else 565 and the message saying so (39, 49). The
-        // duels, shut in the original until then, want one too.
-        else if (ok && !hasCar(0) && (m == kTimeAttack || m == kFreeRun || m == kDuel)) { se(kRefused); beep(kChoose); modeRefused_ = 39; modeRefusedFor_ = 210; }
+        // with it), the 99 TRIAL an EXTRA one; else 565 and the message saying so (39, 49).
+        else if (ok && !hasCar(0) && (m == kTimeAttack || m == kFreeRun)) { se(kRefused); beep(kChoose); modeRefused_ = 39; modeRefusedFor_ = 210; }
         else if (ok && m == kTrial && !hasCar(1)) { se(kRefused); beep(kChoose); modeRefused_ = 49; modeRefusedFor_ = 210; }
         else if (ok) { beep(kChoose); mode_ = m; modeState_ = 2; modeOut_ = 0; }
         else if (in.back) {
             beep(kBack);
-            if (m != kModeExit) { modeChoice_ = kRaceItems - 1; modeCounter_ = 0; }
+            if (m != kModeExit) { modeChoice_ = items - 1; modeCounter_ = 0; }
             else leave();
         }
         break;
@@ -3138,7 +3156,7 @@ void Game::menuHud() {
         v.freeRun = mode_ == kFreeRun;
         // The records shown are of the class of the car last chosen.
         const int k = pickList_[size_t(pickAt_)] % 7, cls = recordClass();
-        v.recordClass = cls;
+        v.rival = saved_.rivalLeads(cls, pickList_[size_t(pickAt_)]);
         for (int i = 0; i < SaveData::kTop; ++i) {
             v.laps[i] = {saved_.lapRank[cls][k][i].name, saved_.lapRank[cls][k][i].ms};
             v.totals[i] = {saved_.totalRank[cls][k][i].name, saved_.totalRank[cls][k][i].ms};
@@ -3173,13 +3191,16 @@ void Game::menuHud() {
         break;
     }
     case kDuelSelect: {
+        if (dsList_.empty()) break;
         Menus::DuelSelect v;
+        v.list = dsList_;
         v.at = dsAt_;
         v.was = dsWas_;
         v.count = dsCount_;
         v.frame = menuFrame_;
         v.fade = dsFade_;
-        v.info = dsAt_ + 2;
+        v.info = dsList_[size_t(dsAt_)] + 2;
+        v.won = saved_.duelState[dsList_[size_t(dsAt_)]] == 3;
         for (int k = 0; k < kDuels; ++k) {
             const uint8_t* row = disc_.table(kDuelCourses + uint32_t(8 * k));
             v.course[k] = row ? int(u32(row)) % 7 : 0;

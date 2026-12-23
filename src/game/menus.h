@@ -54,7 +54,8 @@ public:
         bool freeRun = false;               // F_2791b8: lap length only, no records or pages
         // The records of the course chosen, in its class; the sectors of the fastest lap.
         Rank laps[5], totals[5];
-        int recordClass = 0, sectors[3] = {};
+        int sectors[3] = {};
+        bool rival = false;                 // a duel's rival still holds the first place: the R
     };
     void courses(const Courses& c);
 
@@ -157,7 +158,9 @@ public:
 
     // DUEL's SELECT DUEL (F_27fc00).
     struct DuelSelect {
-        int at = 0, was = 0;  // the duel chosen and the one before: 0..3, 4 BATTLE ROYAL
+        std::vector<int> list;  // those open: 0..3, 4 BATTLE ROYAL
+        int at = 0, was = 0;    // in the list: the one chosen and the one before
+        bool won = false;       // the one chosen, before
         int count = 18;       // frames since the choice changed
         int frame = 0;        // of the menus, for the tiles behind
         int fade = 0;         // black over it all but panel and team, 0x80 = all

@@ -36,8 +36,8 @@ struct SaveData {
     char team[17] = {}, driver[9] = {};
     int32_t paint = 0;
     // Version 4 on. How far the team has driven, in metres (the original's 0x1e2b9c0), and
-    // whether 999 km has been passed (0x1e2b9e5).
-    int32_t metres = 0, passed999 = 0;
+    // whether the 99 TRIAL is open (0x1e2b9e5): past 999 km, or the BATTLE ROYAL won.
+    int32_t metres = 0, trialOpen = 0;
     // The original's event history (0x1e2dc44, count 0x1e2dcb8): what has happened since the
     // last STATUS REPORT, each as three numbers and the message that tells it (F_251660).
     static constexpr int kEvents = 29;
@@ -95,6 +95,22 @@ struct SaveData {
     // Version 8 on. The songs open (0x1e2dcbc): 10 at a new entry, 13 past 765 km, 14 past
     // 3,000 km with two Grand Prix won in turn (F_24d458).
     int32_t songsOpen = 10;
+    // Version 9 on. The duels (0x1e2b9f8): 0 or 1 shut, 2 open, 3 won. One of the first four
+    // opens when its rival's first place in Time Attack is beaten in both STANDARD and EXTRA,
+    // the BATTLE ROYAL when those four are won. PAC-MAN's race (0x1e2b9e6) opens with its car.
+    // The modes themselves are offered once open (0x1e2b9e0; F_279ed8 starts with three).
+    int32_t duelState[kDuels] = {}, pacOpen = 0;
+    static constexpr int kDuelRivals = 4;
+    // By class, the course whose first place each of those rivals holds (0x1e2ba00).
+    static constexpr int kRivalCourse[2][kDuelRivals] = {{3, 0, 2, 1}, {4, 1, 5, 0}};
+    static int rivalOf(int cls, int course);  // -1: none's
+    bool rivalLeads(int cls, int course) const { return rivalOf(cls, course) >= 0 && !taFirst[cls][course]; }
+    void beatRival(int rival);  // F_26f480, one class's
+    void winDuel(int duel);     // F_26d6c0, the first time
+    int duelsOpen() const { int n = 0; for (int32_t s : duelState) n += s >= 2; return n; }
+    // Files from before version 9, when every mode was offered: only what the original would
+    // have open by now, whatever has been raced.
+    void deriveOpen();
     void drive(uint32_t metres);  // F_24d458: so far more, and what that brings
     Settings settings;
     SaveData();

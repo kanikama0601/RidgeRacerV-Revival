@@ -11,7 +11,7 @@ namespace {
 constexpr char kMagic[4] = {'R', 'R', 'V', 'S'};
 // 1: before the difficulty, read as EASY; 2: before the names; 3: before the distance and
 // events; 4: before the team's design, its trophies and what RECORD tells.
-constexpr uint32_t kVersion = 8;
+constexpr uint32_t kVersion = 9;
 
 // Little endian whatever the machine.
 void put(std::vector<uint8_t>& o, uint32_t v) {
@@ -56,7 +56,7 @@ void fields(SaveData& s, uint32_t version, F&& f) {
     f(s.paint);
     if (version < 4) return;
     f(s.metres);
-    f(s.passed999);
+    f(s.trialOpen);
     f(s.eventCount);
     if (s.eventCount < 0 || s.eventCount > SaveData::kEvents) s.eventCount = 0;
     for (SaveData::Event& e : s.events) {
@@ -108,6 +108,9 @@ void fields(SaveData& s, uint32_t version, F&& f) {
     for (int32_t& v : s.settings.volume) f(v);
     f(s.settings.mono);
     f(s.settings.brightness);
+    if (version < 9) return;
+    for (int32_t& v : s.duelState) f(v);
+    f(s.pacOpen);
 }
 
 }  // namespace
@@ -123,21 +126,61 @@ void SaveData::winGp(int gp) {
 void SaveData::drive(uint32_t more) {
     metres = int32_t(uint32_t(metres) + more);
     const uint32_t all = uint32_t(metres);
-    if (!passed999 && all > 999999u) {
-        passed999 = 1;
+    if (!trialOpen && all > 998999u) {
+        trialOpen = 1;
         addEvent(55, 0, 0, 0);
     }
     if (songsOpen == 10 && all > 764999u) {
         songsOpen = 13;
         addEvent(52, 0, 0, 0);
     }
-    if (all > 2999999u && gpProgress >= 2) {
+    if (!pacOpen && all > 2999999u && gpProgress >= 2) {
+        pacOpen = 1;
         songsOpen = 14;
-        if (carState[22] < 2) {
-            carState[22] = 2;
-            addEvent(56, 0, 0, 0);
-        }
+        carState[22] = 2;
+        addEvent(56, 0, 0, 0);
     }
+}
+
+int SaveData::rivalOf(int cls, int course) {
+    for (int k = 0; cls >= 0 && cls < 2 && k < kDuelRivals; ++k)
+        if (kRivalCourse[cls][k] == course) return k;
+    return -1;
+}
+
+void SaveData::beatRival(int rival) {
+    if (duelState[rival] < 2 && ++duelState[rival] == 2) addEvent(41, rival, 0, 0);
+}
+
+void SaveData::winDuel(int duel) {
+    const int last = kDuels - 1;
+    duelState[duel] = 3;
+    lowerNumber(5);
+    bool all = duelState[last] < 2;
+    for (int k = 0; k < kDuelRivals; ++k) all &= duelState[k] == 3;
+    if (all) {
+        duelState[last] = 2;
+        addEvent(42, 0, 0, 0);
+    }
+    if (duel != last) return;
+    lowerNumber(15);
+    if (!trialOpen) {
+        trialOpen = 1;
+        addEvent(43, 0, 0, 0);
+    }
+}
+
+void SaveData::deriveOpen() {
+    const int last = kDuels - 1;
+    bool all = true;
+    for (int k = 0; k < kDuelRivals; ++k) {
+        duelState[k] = (taFirst[0][kRivalCourse[0][k]] != 0) + (taFirst[1][kRivalCourse[1][k]] != 0);
+        if (duelState[k] == 2 && medal[3 + k]) duelState[k] = 3;
+        all &= duelState[k] == 3;
+    }
+    duelState[last] = !all ? 0 : medal[3 + last] ? 3 : 2;
+    if (duelState[last] == 3) trialOpen = 1;
+    if (uint32_t(metres) > 2999999u && gpProgress >= 2) pacOpen = 1;
 }
 
 void SaveData::deriveProgress() {
@@ -269,6 +312,7 @@ bool SaveFile::load(SaveData& out) const {
     if (!ok) return false;
     if (version < 6) s.openAll();
     if (version < 7) s.deriveProgress();
+    if (version < 9) s.deriveOpen();
     // What the distance had already brought; the last comes with PAC-MAN's car.
     if (version < 8 && uint32_t(s.metres) > 764999u) s.songsOpen = 13;
     if (s.carState[22] >= 2) s.songsOpen = 14;

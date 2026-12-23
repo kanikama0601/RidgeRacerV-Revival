@@ -41,7 +41,7 @@ constexpr uint32_t kTaWords = 0x32c2a0, kSelectCourse = 0x32c2a0, kSelectInfo = 
                    kTotalRecord = 0x32c2f0, kSpeed = 0x32c300, kLapRecord = 0x32c310, kSector = 0x32c370, kTime = 0x32c260,
                    kPlace = 0x3329b8, kFirstPlace = 0x3329c0;
 constexpr uint32_t kRankings[3] = {0x32c320, 0x32c338, 0x32c350};  // of the race, of a lap, of the fastest lap
-constexpr int kPictureW = 640, kPictureH = 160;
+constexpr int kPictureW = 640, kPictureH = 160, kPictureMelt = 48;
 // SELECT GRAND PRIX: the GPs' names (the career's five at a time, BASIS first), rules, courses,
 // qualifying places and laps, each GP's class; the classes' names (9 letters each); the steps
 // between the letters of "Round "; its words; the ring and the dot of its rounds (file 764).
@@ -450,6 +450,26 @@ void Menus::picture(int clip, int frame, bool swap) {
             auto part = [&](int j) { return (palette[size_t(c + j)] * a + 127) / 255; };
             picture_.px[i] = part(0) | part(1) << 8 | part(2) << 16 | a << 24;
         }
+        // A wider screen than the original's goes on with the picture's first and last columns,
+        // which drew out whatever ran off its sides: that melts into the ground (the colour
+        // most of it has) before it gets there.
+        if (screenLeft() < -1) {
+            size_t many[256] = {};
+            for (uint8_t k : index) ++many[k];
+            const size_t most = size_t(std::max_element(many, many + 256) - many);
+            const uint32_t ground = picture_.px[size_t(std::find(index.begin(), index.end(), uint8_t(most)) - index.begin())];
+            for (int y = 0; y < kPictureH; ++y)
+                for (int x = 0; x < kPictureMelt; ++x)
+                    for (int at : {x, kPictureW - 1 - x}) {
+                        uint32_t& p = picture_.px[size_t(y) * kPictureW + size_t(at)];
+                        uint32_t to = 0;
+                        for (int s = 0; s < 32; s += 8) {
+                            const int g = int(ground >> s & 255), c = int(p >> s & 255);
+                            to |= uint32_t(g + (c - g) * x / kPictureMelt) << s;
+                        }
+                        p = to;
+                    }
+        }
         r_.updateHudPage(Renderer::kMenuPicture, picture_);
     }
     across(Renderer::kMenuPicture, -1, 111, kPictureW, kPictureH, 0, 0, kPictureW, kPictureH, kGrey);
@@ -825,7 +845,6 @@ std::string Menus::courseName(int course) const {
 // F_277cd8: the arrows of the information's pages, then the four pages, each fading in or
 // out with its own count while it is the page or was.
 void Menus::courseInfo(const Courses& c, int course) {
-    static const int kRivals[2][4] = {{3, 0, 2, 1}, {4, 1, 5, 0}};
     const uint8_t* table = courseTable_ + 36 * (course % 7);
     const int length = int(int16_t(u16(table + 22)));
     const uint32_t white = colour(251), rule = colour(243);
@@ -836,8 +855,6 @@ void Menus::courseInfo(const Courses& c, int course) {
     }
     Rank lap[5], total[5];
     for (int i = 0; i < 5; ++i) lap[i] = c.laps[i], total[i] = c.totals[i];
-    bool rival = false;
-    for (int j = 0; c.recordClass < 2 && j < 4; ++j) rival |= kRivals[c.recordClass][j] == course;
     for (int i = 0; i < 2; ++i) {
         sprite(58 + i, float(268 + 261 * i), 294, white);
         sprite(57, float(262 + 261 * i), 288, white);
@@ -854,7 +871,7 @@ void Menus::courseInfo(const Courses& c, int course) {
         if (p == 0) {
             text(6, 297, 152, fill(word(kLapLength), {double(length / 1000), double(length % 1000)}), green);
             text(6, 361, 170, word(kLaps), green);
-            if (rival) sprite(70, 600, 216, red);
+            if (c.rival) sprite(70, 600, 216, red);
             text(5, 209, 198, word(kTotalRecord), orange);
             text(6, 222, 216, total[0].name, w);
             text(6, 367, 216, time(total[0].ms), w);
@@ -866,7 +883,7 @@ void Menus::courseInfo(const Courses& c, int course) {
         } else if (p < 3) {
             const Rank* r = p == 1 ? total : lap;
             text(6, 204, 164, word(kRankings[p - 1]), orange);
-            if (p == 1 && rival) sprite(70, 612, 196, red);
+            if (p == 1 && c.rival) sprite(70, 612, 196, red);
             for (int i = 0; i < 5; ++i) {
                 const float y = float(196 + 16 * i);
                 text(6, 225, y, fill(word(kPlace), {double(i + 1)}), w);
@@ -1556,36 +1573,39 @@ void Menus::duel(const DuelSelect& d, const Team& t) {
     side(Centre);
     const float left = screenLeft(), right = screenRight();
     auto name = [&](int k) { return word(kDuelNames + uint32_t(16 * k)); };
-    slotted(d.course[d.was]);
-    slotted(d.course[d.at]);
+    if (d.list.empty()) return;
+    const int chosen = d.list[size_t(d.at)], before = d.list[size_t(d.was)];
+    slotted(d.course[before]);
+    slotted(d.course[chosen]);
     hold();
     if (d.fade > 0) rect(left, 0, right - left, 448, uint32_t(d.fade));
     const uint32_t rule = colour(243);
     line(200, 98, 600, 98, rule, rule);
     line(200, 136, 600, 136, rule, rule);
     // "VS" and the duel's name in large letters, the one before fading out under it.
-    if (d.at != 4) vectorText(word(kVsWord), 242, 131, 0.5098f, colour(243));
+    if (chosen != 4) vectorText(word(kVsWord), 242, 131, 0.5098f, colour(243));
     auto big = [&](int k, int by) {
         if (k == 4) vectorText(name(k), 217, 129, 0.7f, less(colour(243), by));
         else vectorText(name(k), 314, 131, 0.85f, less(colour(243), by));
     };
-    big(d.at, f2i(127.f - ease(d.count, 18, 127)));
-    big(d.was, f2i(ease(d.count, 18, 127)));
+    big(chosen, f2i(127.f - ease(d.count, 18, 127)));
+    big(before, f2i(ease(d.count, 18, 127)));
     text(0, 14, 70, word(kSelectDuel), colour(251));
-    for (int k = 0; k < 5; ++k) text(6, 43, float(138 + 28 * k), name(k), colour(k == d.at ? 248 : 251));
+    for (int k = 0; k < int(d.list.size()); ++k) text(6, 43, float(138 + 28 * k), name(d.list[size_t(k)]), colour(k == d.at ? 248 : 251));
+    if (d.won) sprite(69, float(width(6, name(chosen)) + 57), float(134 + 28 * d.at), colour(251));
     const float y = float(134 + 28 * d.at);
     sprite(95, 12, y + 2, colour(251));
     const uint32_t pillCol = less(colour(251), f2i(127.f - ease(d.count, 18, 127)));
-    const int half = 2 * f2i(ease(d.count, 18, float(width(6, name(d.at)) / 2)));
+    const int half = 2 * f2i(ease(d.count, 18, float(width(6, name(chosen)) / 2)));
     sprite(82, 32, y, pillCol, float(half + 12));
     sprite(86, float(half + 44), y, pillCol);
     text(6, 202, 164, word(kDuelInfoWord), colour(248));
     std::string course = word(kDuelCourseWord);  // "COURSE : %s"
-    if (const size_t at = course.find("%s"); at != std::string::npos) course.replace(at, 2, courseName(d.course[d.at]));
+    if (const size_t at = course.find("%s"); at != std::string::npos) course.replace(at, 2, courseName(d.course[chosen]));
     text(6, 298, 190, course, colour(251));
     text(6, 324, 208, word(kDuelLapsWord), colour(251));
     Courses c;
-    c.list = {d.course[d.at], d.course[d.was]};
+    c.list = {d.course[chosen], d.course[before]};
     c.at = 0;
     c.was = 1;
     c.count = d.count;

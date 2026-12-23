@@ -276,7 +276,6 @@ private:
         bool operator!=(const Look& o) const { return !(*this == o); }
     };
     Look lookOf(int car) const;
-    static bool rivalsCourse(int cls, int course);  // its first record a rival's, in the first two classes
     std::string driverName() const;
     // Into the five best, if it is better than one of them: its place, 0 to 4; 5: none.
     int placeRank(SaveData::Rank (&r)[SaveData::kTop], int ms) const;
@@ -330,6 +329,8 @@ private:
     void toLoading(std::function<void()> then);
     void loadingFrame();
     static void strip(Car& c);  // what the GPU holds need not be kept twice
+    std::vector<Mode> raceModes() const;  // those SELECT RACE MODE offers, EXIT last
+    void toRaceMode(Mode mode);
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
     std::string songName() const;
@@ -534,6 +535,7 @@ private:
     Input ccKeys_;
     // DUEL's SELECT DUEL (F_27f8e8, drawn by F_27fc00): 0 fading in, 1 choosing, 2 fading out to
     // the race, 3 back. duel_: the original's duel number, 0..3 against one car, 4 BATTLE ROYAL.
+    std::vector<int> dsList_;  // the duels open
     int dsState_ = 0, dsAt_ = 0, dsWas_ = 0, dsCount_ = 18, dsIn_ = 0x80, dsOut_ = 0, dsFade_ = 0x80;
     int duel_ = 0, duelClass_ = 0;
     Input dsKeys_;

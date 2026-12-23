@@ -157,6 +157,10 @@ void Menus::record(const Record& r, const SaveData& s, const std::string& team) 
     const SaveData::Past* past = page == 1 && r.sheet < SaveData::kHistory ? &s.past[r.sheet] : nullptr;
     auto duelCourse = [&](int k) { const uint8_t* p = words_->table(kDuelCourses + uint32_t(8 * k)); return p ? int(u32(p)) % 7 : 0; };
     // The course whose plan lies behind.
+    // The duels' page has a sheet for each one open (0x1e2b9f8 at 2 or more).
+    int duelAt = 0;
+    for (int k = 0, n = 0; k < SaveData::kDuels; ++k)
+        if (s.duelState[k] >= 2 && n++ == r.sheet) duelAt = k;
     int course = -1;
     if (past)
         switch (past->kind) {
@@ -165,7 +169,7 @@ void Menus::record(const Record& r, const SaveData& s, const std::string& team) 
         case 5: course = 2; break;
         default: course = past->course % 7; break;
         }
-    else if (page == 3) course = duelCourse(r.sheet);
+    else if (page == 3) course = duelCourse(duelAt);
     else if (page >= 4 && page <= 6) course = r.sheet % 7;
     else if (page == 7) course = 0;
     else if (page == 8) course = 2;
@@ -273,7 +277,7 @@ void Menus::record(const Record& r, const SaveData& s, const std::string& team) 
         break;
     }
     case 3: {  // F_2894c0
-        const int k = std::min(r.sheet, SaveData::kDuels - 1);
+        const int k = duelAt;
         mid(8, 400, 160, duelName(k), orange);
         put2(7, 350, 186, number(kWins, s.duelWins[k]));
         put2(6, 284, 218, word(kTotalRecord));
@@ -290,7 +294,7 @@ void Menus::record(const Record& r, const SaveData& s, const std::string& team) 
         const int length = int(int16_t(u16(courseTable_ + 36 * k + 22)));
         mid(8, 400, 155, courseName(k), orange);
         both(5, 204, 181, word(r.laps ? kLapRanking : kTotalRanking), w, d);
-        if (!r.laps && s.taFirst[cls][k] == 1) sprite(70, 610, 201, less(colour(250), away(rows)));
+        if (!r.laps && s.rivalLeads(cls, k)) sprite(70, 610, 201, less(colour(250), away(rows)));
         const float in = r.laps ? 10.f : 0.f;
         for (int i = 0; i < SaveData::kTop; ++i) {
             const SaveData::Rank& v = r.laps ? s.lapRank[cls][k][i] : s.totalRank[cls][k][i];
