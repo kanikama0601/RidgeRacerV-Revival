@@ -142,7 +142,8 @@ void Game::voice(int id) {
     stopVoice();
     std::shared_ptr<const Bank> b;
     int w = 0;
-    if (voiceOf(id, b, w)) voice_ = audio_.voices.play(b, w, Mixer::kPlain, 65535, 64, true);
+    // F_2a0170 and F_2a0000 have F_296450 set a bank's both sides whole; the streamed ones not.
+    if (voiceOf(id, b, w)) voice_ = audio_.voices.play(b, w, Mixer::kPlain, 65535, id < 8000 ? Mixer::kBothFull : 64, true);
     lastSaid_ = id;
 }
 
@@ -1803,6 +1804,8 @@ void Game::modesFrame() {
 // Each race mode's screens (27-33, F_281f58 to F_283418) count their frames from SELECT RACE
 // MODE, which ends any narration and holds the count at 0 (F_2751a8); at the mode's frame the
 // narration is said, if the mode is still at its first choice (0x1e2f044's states before it).
+// GRAND PRIX's first state is all of SELECT GRAND PRIX (F_281f58): its classes, its GP (where a
+// game with STANDARD alone begins) and its rounds.
 void Game::narrationFrame() {
     if (screen_ == kRaceModes) {
         stopVoice();
@@ -1818,7 +1821,7 @@ void Game::narrationFrame() {
     ++voiceAt_;
     for (const Says& k : kSays) {
         if (k.mode != mode_ || voiceAt_ != k.frame) continue;
-        const bool first = mode_ == kGrandPrix   ? screen_ == kGpSelect && gpState_ == 0
+        const bool first = mode_ == kGrandPrix   ? screen_ == kGpSelect
                            : mode_ == kDuel      ? screen_ == kDuelSelect && dsState_ < 2
                            : mode_ == kTimeAttack ? screen_ == kTaClass && taState_ < 2
                            : mode_ == kFreeRun   ? screen_ == kPickCourse

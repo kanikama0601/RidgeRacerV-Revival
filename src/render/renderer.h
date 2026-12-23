@@ -120,6 +120,7 @@ public:
                          float alphaRef = -1.f);
     void drawProjectedShadow(const std::vector<Vec3>& triangles, float groundY, Vec3 light);
     void feedbackClear();
+    void feedbackPrepare();  // makes the pictures ahead of their first use
     void feedbackBegin(int target, bool clearDepth = true);
     void feedbackBlit(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend = kBlendAlpha);
     void feedbackEnd();
@@ -200,7 +201,7 @@ private:
     std::vector<CarGpu> cars_;
     struct EngineGpu { CarPart part; unsigned tex = 0; };
     std::vector<EngineGpu> engines_;
-    unsigned showroom_ = 0, showroomEnv_[3] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
+    unsigned showroom_ = 0, showroomEnv_[3] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
     const CourseIntroData* intro_ = nullptr;
     CourseIntroView introView_;
@@ -219,6 +220,7 @@ private:
     unsigned prevFbo_ = 0;
     bool fbBound_ = false;
     void ensureFeedbackFbo();
+    void feedbackDraw(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend, int first, int count);
     enum IntroPart { kFillB, kFillA, kScreen, kBuildings, kRoad, kMarkers, kEnd };
     size_t introAt_[kEnd + 1] = {};
     void ensureIntroFbo();
@@ -228,7 +230,8 @@ private:
     void blitIntro(int picture, float alpha);
     void startIntroPicture(int picture);
     unsigned sky_ = 0, scenery_[3] = {};
-    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, axes; } car_{};
+    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, axes; } car_{}, showCar_{};
+    const CarProgram* carNow_ = &car_;  // the race's, or the menus' (bindShowroom)
     unsigned shade_ = 0, shadeTex_ = 0;
     int uShadeMvp_ = -1, uShadeMap_ = -1;
     Vec3 haze_;         // colour

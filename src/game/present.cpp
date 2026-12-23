@@ -158,6 +158,7 @@ void Game::readPresent() {
 // bytes each (the frame, which lamp, how).
 void Game::takeCarShots(const std::vector<uint8_t>& shots) {
     present_.carShots = readShots(shots);
+    r_.feedbackPrepare();  // behind NOW LOADING, not at the first fade between shots
     present_.cues.clear();
     const size_t at = present_.carShots.size() * 240;
     if (at + 4 > shots.size()) return;
@@ -183,7 +184,7 @@ void Game::presentSay(int id) {
     const Present& p = present_;
     audio_.voices.release(voice_);
     if (!p.bank || id < p.bank->first || id >= p.bank->first + int(p.bank->waves.size())) return;
-    voice_ = audio_.voices.play(p.bank, id - p.bank->first, Mixer::kPlain, 65535, 64, true);
+    voice_ = audio_.voices.play(p.bank, id - p.bank->first, Mixer::kPlain, 65535, Mixer::kBothFull, true);  // F_2a0170
 }
 
 void Game::presentMusic() {
