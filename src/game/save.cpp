@@ -11,7 +11,7 @@ namespace {
 constexpr char kMagic[4] = {'R', 'R', 'V', 'S'};
 // 1: before the difficulty, read as EASY; 2: before the names; 3: before the distance and
 // events; 4: before the team's design, its trophies and what RECORD tells.
-constexpr uint32_t kVersion = 5;
+constexpr uint32_t kVersion = 8;
 
 // Little endian whatever the machine.
 void put(std::vector<uint8_t>& o, uint32_t v) {
@@ -95,11 +95,65 @@ void fields(SaveData& s, uint32_t version, F&& f) {
         f(p.ms);
         f(p.best);
     }
+    if (version < 6) return;
+    bytes(reinterpret_cast<uint8_t*>(s.carState), SaveData::kCars);
+    for (int32_t* v : {&s.patterns, &s.newCarFlag, &s.newCar}) f(*v);
+    if (version < 7) return;
+    f(s.gpProgress);
+    f(s.gpClasses);
+    if (version < 8) return;
+    f(s.songsOpen);
+    for (int32_t& v : s.settings.key) f(v);
+    f(s.settings.dead);
+    for (int32_t& v : s.settings.volume) f(v);
+    f(s.settings.mono);
+    f(s.settings.brightness);
 }
 
 }  // namespace
 
+// F_26bf20 on a Grand Prix won: the byte goes on (a signed byte there) only for the GP of its
+// number; the classes with it, when it comes to 1, or to 5 at difficulty 2.
+void SaveData::winGp(int gp) {
+    if (gp != gpProgress) return;
+    gpProgress = int8_t(uint8_t(gpProgress + 1));
+    if (gpProgress == 1 || (gpProgress == 5 && difficulty == 2)) ++gpClasses;
+}
+
+void SaveData::drive(uint32_t more) {
+    metres = int32_t(uint32_t(metres) + more);
+    const uint32_t all = uint32_t(metres);
+    if (!passed999 && all > 999999u) {
+        passed999 = 1;
+        addEvent(55, 0, 0, 0);
+    }
+    if (songsOpen == 10 && all > 764999u) {
+        songsOpen = 13;
+        addEvent(52, 0, 0, 0);
+    }
+    if (all > 2999999u && gpProgress >= 2) {
+        songsOpen = 14;
+        if (carState[22] < 2) {
+            carState[22] = 2;
+            addEvent(56, 0, 0, 0);
+        }
+    }
+}
+
+void SaveData::deriveProgress() {
+    gpProgress = gpClasses = 0;
+    while (gpProgress < kGps && gpWins[gpProgress] > 0) winGp(gpProgress);
+}
+
+void SaveData::openAll() {
+    for (int8_t& c : carState) c = 2;
+    patterns = 2;
+    newCarFlag = -1;
+    newCar = 0;
+}
+
 SaveData::SaveData() {
+    for (int k = 0; k < 18; k += 3) carState[k] = 1;  // F_279ed8: 0x1e2ba08 + 3k
     for (auto& c : lap) for (int32_t& v : c) v = -1;
     for (auto& c : sector) for (auto& k : c) for (int32_t& v : k) v = -1;
     for (auto& c : total) for (int32_t& v : c) v = -1;
@@ -213,6 +267,13 @@ bool SaveFile::load(SaveData& out) const {
     bool ok = true;
     fields(s, version, [&](int32_t& v) { uint32_t u = 0; ok = ok && get(d, at, u); v = int32_t(u); });
     if (!ok) return false;
+    if (version < 6) s.openAll();
+    if (version < 7) s.deriveProgress();
+    // What the distance had already brought; the last comes with PAC-MAN's car.
+    if (version < 8 && uint32_t(s.metres) > 764999u) s.songsOpen = 13;
+    if (s.carState[22] >= 2) s.songsOpen = 14;
+    else if (s.songsOpen != 13 && s.songsOpen != 14) s.songsOpen = 10;
+    s.settings.tidy();
     out = s;
     return true;
 }

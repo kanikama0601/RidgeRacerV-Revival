@@ -34,13 +34,16 @@ struct Road {
     std::vector<Point> points;
     int lengthCm = 0;
     int startLine = 0;
+    int section[2] = {};     // the two places that divide a lap in three
+    bool reverse = false;    // raced towards rising point numbers, as one Grand Prix is
+    int onward() const { return reverse ? 1 : -1; }  // from a point to the next one raced over
     bool roughKerbs = true;  // surface 3 shakes the car on all courses but the oval
     std::vector<Start> grid;
     std::vector<int> gridPoint;
     std::vector<Line> line;  // empty: this course has none
 
-    // `file` is the course's line bundle.
-    bool load(const std::vector<uint8_t>& file, int course);
+    // `file` is the course's line bundle: `backwards` takes its second grid and racing line.
+    bool load(const std::vector<uint8_t>& file, int course, bool backwards = false);
 
     int wrap(int i) const { const int n = int(points.size()); return (i % n + n) % n; }
     int nearest(Vec3 p) const;

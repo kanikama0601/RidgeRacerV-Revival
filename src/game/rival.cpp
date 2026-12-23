@@ -342,10 +342,10 @@ void Rival::lookAhead(const Road& road) {
     float d = angleBetween(m.aim, car.velHeading);
     float h = wrapOnce(d + car.velHeading);
     const int n = int(road.points.size());
-    int pt = (int(float(car.point) - m.look / 2.5f) + n) % n;
+    int pt = (int(float(car.point) + float(road.onward()) * m.look / 2.5f) + n) % n;
     (d < 0 ? left : right) += d;
     total += std::fabs(d);
-    h = wrapOnce(h + kPi);
+    if (!road.reverse) h = wrapOnce(h + kPi);  // the headings run with the numbers
     auto add = [&](float a) {
         (a < 0 ? left : right) += a;
         total += std::fabs(a);
@@ -360,7 +360,7 @@ void Rival::lookAhead(const Road& road) {
             h = l.heading;
             const float off = std::max((m.share < 0 ? l.room[0] : l.room[1]) - 2, 0.f) * m.share;
             reach -= l.length + l.spread * off;
-            pt = (pt - 1 + n) % n;
+            pt = (pt + road.onward() + n) % n;
         }
     } else {
         while (0 < reach) {
@@ -368,7 +368,7 @@ void Rival::lookAhead(const Road& road) {
             add(angleBetween(h, p.axis));
             h = p.axis;
             reach -= p.length + p.spread * car.place.lateral;
-            pt = (pt - 1 + n) % n;
+            pt = (pt + road.onward() + n) % n;
         }
     }
     m.sharpest = sharpest;
@@ -421,7 +421,7 @@ void Rival::startSwerve(const Road& road) {
     int pt = car.point;
     while (0 < reach) {
         reach -= road.points[size_t(pt)].length;
-        pt = stepPoint(road, pt, -1);
+        pt = stepPoint(road, pt, road.onward());
     }
     m.swerveTo = pt;
     m.swerveBy = angleBetween(road.points[size_t(pt)].axis, road.points[size_t(car.point)].axis) * 0.5f;
@@ -437,7 +437,8 @@ void Rival::swerve(const Road& road) {
     const float half = m.swerveFor * 0.5f;
     m.swerveNow = m.swerveTime < half ? m.swerveBy * (m.swerveTime / half) : m.swerveBy - m.swerveBy * ((m.swerveTime - half) / half);
     m.swerveTime += kDt;
-    const bool done = m.swerveFor <= m.swerveTime || !(0 < pointsBetween(road, car.point, m.swerveTo));
+    const int left = pointsBetween(road, car.point, m.swerveTo);
+    const bool done = m.swerveFor <= m.swerveTime || !(road.reverse ? left < 0 : 0 < left);
     if (!done) return;
     m.swerving = false;
     m.course += m.swerveNow;
@@ -495,7 +496,7 @@ void Rival::steer(const Road& road) {
 
 float Rival::aimAt(const Road& road) const {
     const Mind& m = mind;
-    const int pt = stepPoint(road, car.point, -4), next = stepPoint(road, pt, 1);
+    const int pt = stepPoint(road, car.point, 4 * road.onward()), next = stepPoint(road, pt, 1);
     const Road::Point &a = road.points[size_t(pt)], &b = road.points[size_t(next)];
     const float part = car.place.part;
     Vec3 p;

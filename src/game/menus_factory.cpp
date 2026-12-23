@@ -37,6 +37,12 @@ constexpr uint32_t kSelectNumber = 0x32ed20, kNumberOk = 0x333260, kNumberNo = 0
 constexpr uint32_t kSaveGame = 0x32afc0, kSaveYes = 0x332840, kSaveNo = 0x332848;
 constexpr int kPlanSprite = 34;
 
+// The presentation's.
+constexpr uint32_t kGrades = 0x32c838, kMakers = 0x32c868, kGradeLine = 0x32c8a8, kDrift = 0x32c8b8, kGrip = 0x32c8c8, kLength = 0x32c8d8,
+                   kColon = 0x332a28, kMillimetres = 0x332a30, kWidth = 0x32c8e8, kHeight = 0x32c8f8, kNewCar = 0x32c908, kReady = 0x32c920,
+                   kEngineGrades = 0x32c930, kDrives = 0x32c960, kGearboxes = 0x32c990, kDisplacement = 0x32c9c0, kTransmission = 0x32c9d0,
+                   kOperate = 0x32c9e0, kNewEngine = 0x32c9f0, kFireUp = 0x32ca08, kCc = 0x332a38, kBodyRows = 0x303990, kEngineRows = 0x303b88;
+
 int away(int count) { return f2i(127.f - ease(count, 18, 127)); }  // what is still to come in
 }  // namespace
 
@@ -467,7 +473,7 @@ void Menus::design(const Design& d) {
     const int cars = int(d.cars.size());
     Rows rows{kMainItems, 9, 66, 24};
     switch (d.panel) {
-    case Design::kPattern: rows = {kPatternItems, 3, 100, 30}; break;
+    case Design::kPattern: rows = {kPatternItems, d.patterns, 100, 30}; break;
     case Design::kColour: rows = {kEditItems, 2, 95, 26}; break;
     case Design::kUserSet: rows = {kSetItems, 3, 114, 46}; break;
     case Design::kSamples: rows = {kSampleItems, 4, 100, 30}; break;
@@ -608,31 +614,42 @@ void Menus::number(const Number& n) {
     info(n.info, kDesignMessages);
 }
 
+void Menus::raceHeading(const std::string& subtitle) {
+    if (subtitle.empty()) return;
+    newCall();
+    quad(Renderer::kMenuLogo, 120, 10, 396, 24, 0, 0, 396, 24, 396, 24, colour(251));
+    text(7, float(320 - width(7, subtitle) / 2), 38, subtitle, 0xe0e0e080u);
+    line(80, 35, 560, 35, colour(243), colour(243));
+}
+
+void Menus::choices(const std::vector<Result::Item>& items, int at, int count) {
+    if (at < 0 || at >= int(items.size())) return;
+    auto row = [](int k) { return k < 2 ? 102 + 28 * k : 200 + 28 * k; };
+    for (int k = 0; k < int(items.size()); ++k) text(7, 46, float(row(items[size_t(k)].row)), items[size_t(k)].name, colour(k == at ? 232 : 235));
+    const Result::Item& on = items[size_t(at)];
+    const int y = row(on.row), w = f2i(ease(count, 18, float(width(7, on.name))));
+    sprite(170, 12, float(y), colour(235));
+    const uint32_t c = less(colour(235), away(count));
+    sprite(166, 35, float(y - 4), c, float(w + 12));
+    sprite(168, float(w + 47), float(y - 4), c);
+}
+
 void Menus::award(const Award& a) {
     if (!ready()) return;
     side(Centre);
     const float left = screenLeft(), right = screenRight();
     hold();
     if (a.fade > 0) rect(left, 0, right - left, 448, uint32_t(a.fade));
-    if (!a.subtitle.empty()) {  // F_26a8a0
-        newCall();
-        quad(Renderer::kMenuLogo, 120, 10, 396, 24, 0, 0, 396, 24, 396, 24, colour(251));
-        text(7, float(320 - width(7, a.subtitle) / 2), 38, a.subtitle, 0xe0e0e080u);
-        line(80, 35, 560, 35, colour(243), colour(243));
-    }
+    raceHeading(a.subtitle);
     if (a.words > 0) {
         const MenuArt::Sprite& s = art_.sprite(MenuArt::kSecond + 268);
         newCall();
         quad(float(168 + s.x + 1), float(a.wordsY + s.y + 1), float(s.w), float(s.h), float(s.u), float(s.v), float(s.w), float(s.h), less(colour(251), 127 - a.words));
     }
-    if (!a.items.empty()) {  // F_26a9d0
-        auto row = [](int k) { return k < 2 ? 102 + 28 * k : 200 + 28 * k; };
-        for (int k = 0; k < int(a.items.size()); ++k) text(7, 46, float(row(k)), a.items[size_t(k)], colour(k == a.at ? 232 : 235));
-        const int y = row(a.at), w = f2i(ease(a.count, 18, float(width(7, a.items[size_t(a.at)]))));
-        sprite(170, 12, float(y), colour(235));
-        const uint32_t c = less(colour(235), away(a.count));
-        sprite(166, 35, float(y - 4), c, float(w + 12));
-        sprite(168, float(w + 47), float(y - 4), c);
+    if (!a.items.empty()) {
+        std::vector<Result::Item> items;
+        for (size_t k = 0; k < a.items.size(); ++k) items.push_back({int(k), a.items[k]});
+        choices(items, a.at, a.count);
     }
     if (a.ask) {  // F_26ad30
         text(6, 311, 137, word(kSaveGame), colour(251));
@@ -647,6 +664,69 @@ void Menus::award(const Award& a) {
     panel();
     guide(a.ask || a.items.size() > 1 ? 8 : 11);
     raceInfo(a.info);
+}
+
+// F_27e568 (the car) and F_27ebe0 (the engine), in their order. The name comes in over 64
+// frames, right against 600; the rest is laid against 620 on the right, the words to the left.
+void Menus::presentation(const Present& p) {
+    if (!ready()) return;
+    const uint8_t* bodies = words_->table(kBodyRows);
+    const uint8_t* engines = words_->table(kEngineRows);
+    if (!bodies || !engines) return;
+    side(Centre);
+    const float left = screenLeft(), right = screenRight(), lx = left, rx = right - 640;
+    const uint8_t* row = p.engine ? engines + uint32_t(p.engineId) * 46 : bodies + uint32_t(p.body) * 24;
+    char b[64];
+    auto fill = [&](uint32_t format, const char* s, int n) {
+        const std::string f = word(format);
+        if (s) std::snprintf(b, sizeof b, f.c_str(), s);
+        else std::snprintf(b, sizeof b, f.c_str(), n);
+        return std::string(b);
+    };
+    auto against = [&](int font, float y, const std::string& s, uint32_t c) { text(font, rx + float(620 - width(font, s)), y, s, c); };
+    hold();
+    if (p.fade > 0) rect(left, 0, right - left, 448, uint32_t(p.fade));
+    const int by = f2i(127.f - ease(p.frame, 64, 127));
+    const std::string name = p.engine ? word(kEngineRows + uint32_t(p.engineId) * 46 + 1) : word(kBodyRows + uint32_t(p.body) * 24);
+    const float x = 600.f - vectorWidth(name, 0.8078f);
+    const std::string maker = word(kMakers + 8 * uint32_t(int8_t(row[11])));
+    text(0, rx + x - float(width(1, maker)) - 20, 39, maker, colour(251));
+    vectorText(name, rx + x, 50, 0.8078f, less(colour(240), by), 0xb0);
+    const uint32_t c243 = colour(243);
+    // The engine's line comes out of nothing: 0x80 more in the alpha's byte.
+    line(lx + 10, 54, rx + 630, 54, p.engine ? (c243 & 0xffffff00u) | ((c243 + 0x80) & 0xff) : colour(246), c243);
+    // "GRADE   %s" in white, then the grade over its end in its own colour.
+    const int grade = int(int8_t(row[p.engine ? 12 : 13]));
+    const std::string gradeName = word((p.engine ? kEngineGrades : kGrades) + 12 * uint32_t(grade));
+    const std::string gradeLine = fill(kGradeLine, gradeName.c_str(), 0);
+    text(6, rx + float(620 - width(6, gradeLine)), 62, gradeLine.substr(0, 6), colour(251));
+    against(6, 62, gradeName, colour(p.engine && grade == 3 ? 252 : 121 + grade));
+    if (!p.engine) {
+        against(6, 78, word(row[12] ? kGrip : kDrift), colour(251));
+        const uint32_t labels[3] = {kLength, kWidth, kHeight};
+        for (int i = 0; i < 3; ++i) {
+            const float y = float(94 + 16 * i);
+            text(6, rx + 418, y, word(labels[i]), colour(251));
+            text(6, rx + 532, y, word(kColon), colour(251));
+            against(6, y, fill(kMillimetres, nullptr, int16_t(u16(row + 16 + 2 * i))), colour(251));
+        }
+    } else {
+        against(6, 78, word(kEngineRows + uint32_t(p.engineId) * 46 + 13), colour(251));
+        text(6, rx + 384, 94, word(kDisplacement), colour(251));
+        against(6, 94, fill(kCc, nullptr, int16_t(u16(row + 38))), colour(251));
+        text(6, rx + 381, 110, word(kTransmission), colour(251));
+        against(6, 110, word(kGearboxes + 8 * uint32_t(int8_t(row[36]))), colour(251));
+        text(6, rx + 437, 126, word(kOperate), colour(251));
+        const std::string drive = word(kDrives + 8 * uint32_t(int8_t(row[35])));
+        text(6, rx + float(580 - width(6, drive) / 2), 126, drive, colour(251));
+    }
+    line(lx + 10, 400, rx + 630, 400, c243, c243);
+    if (!p.demo) {
+        text(0, lx + 20, 382, word(p.engine ? kNewEngine : kNewCar), colour(251));
+        const std::string go = word(p.engine ? kFireUp : kReady);
+        text(0, lx + float(160 - width(2, go) / 2), 406, go, colour(251));
+    }
+    release();
 }
 
 }  // namespace rrv

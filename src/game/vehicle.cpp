@@ -89,16 +89,18 @@ void Vehicle::start(const Road& road, int slot) {
     const size_t g = size_t(std::min(slot, int(road.grid.size()) - 1));
     const Road::Start& at = road.grid[g];
     rot = {0, wrapOnce(at.heading + kHalfPi), 0};
+    if (road.reverse) rot.y = wrapOnce(rot.y + kPi);  // F_219c40
     pos = {at.x, 0, at.z};
     point = road.gridPoint[g];
     pos.y = road.ground(pos, {0, 1, 0}, road.find(pos, point)).distance + centre.y - wheel[0].radius;
     pos.x += std::sin(rot.y) * (nose + 0.2f);
     pos.z -= std::cos(rot.y) * (nose + 0.2f);
-    const Vec3 ahead = road.points[size_t(road.wrap(point - 1))].pos - road.points[size_t(point)].pos;
+    const Vec3 ahead = road.points[size_t(road.wrap(point + road.onward()))].pos - road.points[size_t(point)].pos;
     rot.x = std::atan2(ahead.y, std::sqrt(ahead.x * ahead.x + ahead.z * ahead.z));
     point = pointBefore = road.find(pos, point);
-    progressCm = -road.points[size_t(road.startLine)].lengthCm;
-    for (int i = road.startLine; i != point;) { i = road.wrap(i + 1); progressCm -= road.points[size_t(i)].lengthCm; }
+    // Back from the start line (F_20c230).
+    progressCm = road.reverse ? 0 : -road.points[size_t(road.startLine)].lengthCm;
+    for (int i = road.startLine; i != point;) { i = road.wrap(i - road.onward()); progressCm -= road.points[size_t(i)].lengthCm; }
     settle(road);
 }
 
@@ -550,7 +552,12 @@ void Vehicle::follow(const Road& road) {
     int d = point - from;
     if (d > n / 2) d -= n;
     if (d < -n / 2) d += n;
-    // The races run towards falling point numbers.
+    // The races run towards falling point numbers, but for the one backwards (F_20c358).
+    if (road.reverse) {
+        for (int k = 0; k < d; ++k) progressCm += road.points[size_t(road.wrap(from + k))].lengthCm;
+        for (int k = 1; k <= -d; ++k) progressCm -= road.points[size_t(road.wrap(from - k))].lengthCm;
+        return;
+    }
     for (int k = 0; k < -d; ++k) progressCm += road.points[size_t(road.wrap(from - k))].lengthCm;
     for (int k = 1; k <= d; ++k) progressCm -= road.points[size_t(road.wrap(from + k))].lengthCm;
 }
@@ -614,8 +621,9 @@ void Vehicle::locate(const Road& road) {
     const Road::Point& p = road.points[size_t(point)];
     place = road.place(pos, point);
     edge = p.half[place.lateral >= 0] - std::fabs(place.lateral);
-    metres = float(progressCm) * 0.01f + p.length * (1 - place.part);
-    distCm = int(float(progressCm) + p.length * (1 - place.part) * 100);
+    const float part = road.reverse ? place.part : 1 - place.part;  // F_20bfb0
+    metres = float(progressCm) * 0.01f + p.length * part;
+    distCm = int(float(progressCm) + p.length * part * 100);
     lapCm = road.lengthCm > 0 ? (distCm % road.lengthCm + road.lengthCm) % road.lengthCm : 0;
     // As a share of the room to that side, two metres in from its edge.
     const float room = p.run[place.lateral >= 0] - 2;
@@ -641,7 +649,7 @@ void Vehicle::jumps(const Road& road) {
 
 // The original's hand on the wheel after the finish.
 Controls Vehicle::coast(const Road& road) const {
-    const float a = clampf(angleBetween(headingAhead(road, -18, place.lateral * 0.6f), heading), -0.25f, 0.25f);
+    const float a = clampf(angleBetween(headingAhead(road, 18 * road.onward(), place.lateral * 0.6f), heading), -0.25f, 0.25f);
     Controls c;
     c.steer = int(-a * 127 * 4);
     return c;

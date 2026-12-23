@@ -917,9 +917,20 @@ void Hud::asking(const Pause& p) {
 }
 
 // F_25c998: the end of a Grand Prix.
-void Hud::gpOver(int c) {
+void Hud::gpOver(int c, bool grows) {
+    if (!ready()) return;
     const uint32_t white = art_.colour(kWhite), pale = art_.colour(227);
-    band();
+    if (grows) {
+        side(Left);
+        const float wide = float(r_.width()) / scaleX_;
+        const uint32_t black = uint32_t(int(ease(c, 60, 128))), high = uint32_t(int(ease(c, 120, 164)));
+        box(0, 0, wide, 448, uint32_t(int(ease(c, 180, 32))) << 8 | uint32_t(int(ease(c, 180, 128))));
+        box(0, 448, wide, -float(high), black);
+        box(0, 0, wide, float(high), black);
+        side(Centre);
+    } else {
+        band();
+    }
     if (c >= 50) {
         // "Game Over", a letter more each 12 frames, each turning to face the front.
         const std::string words = std::string("Game Over").substr(0, size_t((c - 50) / 12));
@@ -948,7 +959,7 @@ void Hud::gpOver(int c) {
     side(Centre);
 }
 
-void Hud::replay(int frame, int lap, int laps, const char* camera) {
+void Hud::replay(int frame, int lap, int laps, const char* camera, const std::string& note) {
     if (!ready()) return;
     side(Left);
     const float w = float(r_.width()) / scaleX_, high = float(std::min(frame * 2, 48));
@@ -960,6 +971,7 @@ void Hud::replay(int frame, int lap, int laps, const char* camera) {
     if (frame >= 24) {
         const std::string words = "PRESS START BUTTON : EXIT";
         text(17, 16, 32, words.substr(0, size_t(std::max(0, (frame - 24) / 2))), white);
+        if (!note.empty()) text(17, 300, 418, note.substr(0, size_t(std::max(0, (frame - 24) / 2))), white);  // this game's own: saving it
         text(18, 18, 416, "[", white);
         text(18, 27, 417, "CAMERA : ", white);
         text(18, 186 - std::floor(text(18, 0, 0, camera, 0, false) / 2), 417, camera, white);

@@ -73,6 +73,7 @@ public:
         int dir = 1;        // the way EXTRA's series last turned: 1 down, -1 up
         bool locked[4] = {};  // EXTRA's series that cannot be entered
         int gp = 0;         // the GP: BASIS, EXTRA's four, MAXIMUM's
+        int row = 0;        // its courses' row of the tables (6: EXTRA's first three's once five are won)
         int difficulty = 0; // the career's: 0 EASY, 1 NORMAL, 2 HARD; picks its five names
         int frame = 0;      // of the menus, for the tiles behind
         int fade = 0;       // black over it all but the panel and the team, 0x80 = all
@@ -105,15 +106,38 @@ public:
         int info = 26;    // message index in part 4 of bundle 526
     };
     void timeOfDay(const TimeOfDay& tod, const Team& t);
-    // RIDGE CITY FM's: SELECT TIME OF DAY (F_291cf8, screens 10 and 11), and the words over
-    // the radio's run (F_2a50d8).
-    void fmTime(int at, int fade);
+    // OPTION: its list and its screens (menus_options.cpp).
+    static constexpr int kOptionItems = 6;
+    static const char* const kOptionNames[kOptionItems];
+    struct Options {
+        enum Page { kList, kPad, kSound, kBright, kTime };  // kTime: RIDGE CITY FM's (F_291cf8)
+        struct Row { std::string name, value; };
+        int page = kList, at = 0;
+        int count = 0;            // 0 to 60 the lines come in; 100 to 130 the choice goes up
+        int fade = 0, info = 0, guide = 0, frame = 0;
+        bool leaving = false;     // or coming in
+        bool off[kOptionItems] = {};
+        int row = 0, rowCount = 0;  // of a screen's own; frames since it changed
+        std::vector<Row> rows;    // the pad's
+        bool waiting = false;     // for a button
+        int volume[3] = {};
+        bool mono = false;
+        std::string song;
+        int brightness = 0;
+        int time = 0, pressed = -1;  // DAY, EVENING, NIGHT; the arrow last used
+    };
+    void options(const Options& o);
+    // RIDGE CITY FM's words over the radio's run (F_2a50d8).
     struct Radio {
         bool shown = true;      // 0x332cc0: the line, the program, the arrows
         int prog = -1;          // the program on, -1 none
         std::string artist, title;
         bool repeat = false;
-        float words = 1;        // their alpha
+        float words = 1;        // how far these are in
+        float logo = 0;         // and the station's mark with its green
+        bool logoOut = false;   // on its way out
+        float help = 0;         // and what the buttons do
+        int frame = 0;          // for the noise
         int arrow[2] = {};      // the arrows' swell
     };
     void radio(const Radio& r);
@@ -161,7 +185,7 @@ public:
 
     // Course Introduction (F_265c50, F_27d7b0, F_24e9c8, F_2b5238).
     struct CourseIntro {
-        int frame = 0, bgm = 2, bgmWas = 2, bgmCount = 12, bgmBarFrame = 0;
+        int frame = 0, bgm = 2, bgmWas = 2, songs = 14, bgmCount = 12, bgmBarFrame = 0;
         int course = 0, time = 0, mode = 0, gp = 0, round = 0, taClass = 0, fade = 0;
         int duel = 0;  // mode 1's: 0..3, 4 BATTLE ROYAL
         bool reverse = false, hasLogo = false;
@@ -169,6 +193,9 @@ public:
     void courseIntro(const CourseIntro& c);
     void setIntroLogo(const Page& logo);
     // The line under a race's logo (the table at 0x304358), by the original's mode number.
+    // Of the table of GP names: the career's five (and MAXIMUM's) for each difficulty, as the
+    // original picks them, 5 * difficulty + GP (F_262508; 0x1e2b9bd, 0x1e2b98a).
+    std::string gpName(int k, int difficulty) const;
     std::string raceSubtitle(int mode, int gp, int duel, int taClass) const;
     static int bgmRowForTrack(const Disc& disc, int trackNo);
     std::string songLabel(int bgm) const;
@@ -254,6 +281,21 @@ public:
         File files[3];
     };
     void saveFiles(const SaveFiles& s);
+    // OPTIONS' REPLAY: the replays kept (menus_replays.cpp).
+    struct Replays {
+        static constexpr int kFiles = 10;
+        struct File {
+            bool used = false, good = false;  // there; and could be read
+            std::string title, race;          // the mode; which of its races, if it has more
+            int round = 0;                    // a Grand Prix's, from 1
+            int course = 0, car = 0, total = 0, best = 0, place = 0, cars = 1, laps = 0;
+        };
+        int at = 0, count = 18;  // the file chosen; frames since the choice moved
+        int fade = 0;
+        int ask = -1;            // to delete it: YES (0) or NO (1) chosen; -1 not asked
+        File files[kFiles];
+    };
+    void replays(const Replays& s);
 
     // ---- The factory's DESIGN, GARAGE and RECORD, and what is won after a race
     // (menus_factory.cpp) ----
@@ -289,6 +331,7 @@ public:
         int at = 0, count = 0;    // the choice, frames since it moved
         int car = 0;              // its name
         std::vector<int> cars;    // CHANGE CAR's
+        int patterns = 3;         // PATTERN's, as many as are open
         TeamDesign design;
         // SELECT COLOR's steps: 0 EDIT or PALLETE, 1 and 2 which of the four for each, 3 the
         // sliders, 4 the palette.
@@ -317,6 +360,50 @@ public:
         bool guide = true;
     };
     void award(const Award& a);
+    // How the race went, before what it won and SAVE GAME DATA? (result.cpp): each mode's own
+    // page over the course's plan.
+    struct Result {
+        enum Page {
+            kGp,        // F_26b2c0
+            kTimes, kNewTimes, kTimeRanks,     // F_26dea8: the race, a place to be named, the rankings
+            kDistance,  // F_270388
+            kLaps, kNewLaps, kLapRanks,        // F_2708c8
+            kPac,       // F_272210
+            kLost       // the picture of a duel or PAC-MAN lost (F_26d1b0, F_272210)
+        };
+        Page page = kGp;
+        std::string subtitle;
+        // The choices, each on its own of the four rows.
+        struct Item { int row = 0; std::string name; };
+        std::vector<Item> items;
+        int at = 0, count = 18;         // the one chosen, frames since it moved
+        int fade = 0, white = 0;
+        int info = 0;
+        int course = 0;
+        bool reverse = false;
+        int frame = 0;                  // for the tiles
+        // The race: its laps, those driven, all of them; its end reached; its place from 0.
+        int laps = 3, total = 0, place = 0, round = 0, metres = 0;
+        std::vector<int> lapMs;
+        bool finished = false, passed = false;
+        int dialog = 0;                 // QUIT GP? in, of 18
+        bool sectors = false;           // Time Attack's second page
+        int split[3] = {}, bestSplit[3] = {}, bestLap = 0;
+        // Where it stands in the rankings from 0, -1 not; the name for it and the letter changed.
+        int totalPlace = -1, lapPlace = -1;
+        std::string name;
+        int column = 0, glow = 0;
+        bool lapRanks = false;
+        const SaveData::Rank* totals = nullptr;
+        const SaveData::Rank* bests = nullptr;
+        const SaveData::TrialRank* trials = nullptr;
+    };
+    void result(const Result& r);
+    // The new car's or engine's words over it (F_27e568, F_27ebe0): its maker and name, its
+    // grade and sizes, "You've got a new car" (not in GARAGE's demo); the black of F_25a2d0
+    // and F_25a210 over them.
+    struct Present { bool engine = false, demo = false; int body = 0, engineId = 0, frame = 0, fade = 0; };
+    void presentation(const Present& p);
     bool loadRaceMessages(Disc& disc, int mode);  // those
 
     struct Item { std::string name, value; bool enabled = true; };
@@ -382,9 +469,18 @@ private:
     void pill(int body, int cap, int half, float y, float left, uint32_t colour);  // F_24c818 and its cap
     void coursePictures(const Courses& c);
     // Of the factory's screens.
+    void choices(const std::vector<Result::Item>& items, int at, int count);  // F_26a9d0
+    void raceHeading(const std::string& subtitle);                            // F_26a8a0
+    void nameLetters(const Result& r);                                        // of F_26dea8 and F_2708c8
     void both(int font, float x, float y, const std::string& s, uint32_t face, uint32_t shade);  // F_250b20
     void band(int y, int w, int count);                    // F_27bd38
     void recordBackground(int course, int frame, int count);  // F_277390
+    void optionList(const Options& o);
+    void optionPad(const Options& o);
+    void optionSound(const Options& o);
+    void optionBright(const Options& o);
+    void optionTime(const Options& o);
+    void blocks(int n, float x, float y, uint32_t c);
     void moreSheets(uint32_t c251, uint32_t c243);
     void panel();                                          // the information's box
     void colourList(const Design& d);                      // F_28b948
@@ -412,9 +508,6 @@ private:
     void newEntryHeading();       // F_2836b8
     void newEntryBand(int frame); // F_284920
     void okNo(bool yes);          // OK and NO, the dot before the one chosen (F_285548, F_284588)
-    // Of the table of GP names: the career's five (and MAXIMUM's) for each difficulty, as the
-    // original picks them, 5 * difficulty + GP (F_262508; 0x1e2b9bd, 0x1e2b98a).
-    std::string gpName(int k, int difficulty) const;
 
     Renderer& r_;
     MenuArt art_;

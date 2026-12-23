@@ -23,6 +23,7 @@ public:
     bool held() const;
     void setPair(int pair);
     void setFade(float f);  // on top of its level
+    void setGain(float g);  // SOUND SETUP's, over that
     int file() const { return file_; }
     // How far the sound thread has got into what plays, in seconds; negative once there is
     // nothing more to hear (or nothing plays).
@@ -48,7 +49,7 @@ private:
     uint32_t request_ = 0;
     int wanted_ = -1, pair_ = 0;
     bool loop_ = true, ended_ = false, held_ = false;
-    float level_ = 0, fade_ = 1;
+    float level_ = 0, fade_ = 1, gain_ = 1;
     std::vector<int16_t> ring_;
     size_t read_ = 0, written_ = 0;  // frames, ever rising
 

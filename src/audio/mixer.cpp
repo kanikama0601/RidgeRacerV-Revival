@@ -14,6 +14,9 @@ constexpr uint16_t kMediumStudio[32] = {0xb1,  0x7f,  0x70f0, 0x4fa8, 0xbce0, 0x
                                         0x76b, 0x824, 0x65f,  0x7a2,  0x616,  0x76c,  0x5ed,  0x5ec,  0x42e,  0x50f,  0x305,
                                         0x462, 0x2b7, 0x42f,  0x265,  0x264,  0x1b2,  0x100,  0x80,   0x8000, 0x8000};
 constexpr float kFull = 1 / 32768.f;
+// An echo comes back the other way up, as measured on a recording of the original's menus
+// against the narration on its disc.
+constexpr float kReturn = -1;
 constexpr int kTop = 0x7fff;
 }  // namespace
 
@@ -34,20 +37,36 @@ float& Mixer::Echo::cell(int offset) {
     return memory[size_t(i)];
 }
 
-// Works at 24 kHz, as the chip does.
+// The chip's own filter between 48 kHz and the echo's 24: 39 taps, of which every second is
+// none but the middle one, a half. These are the others, from the outermost in.
+namespace {
+constexpr float kHalfBand[10] = {-0x1 * kFull, 0x2 * kFull, -0xa * kFull, 0x23 * kFull, -0x67 * kFull, 0x10a * kFull, -0x268 * kFull, 0x534 * kFull, -0xb90 * kFull, 0x2806 * kFull};
+}
+
+// Works at 24 kHz, as the chip does. Between two echoes nothing is put in, so that the filter
+// gives them back at half their size.
 void Mixer::Echo::run(float l, float r, float& left, float& right) {
+    in[0][heard] = in[0][heard + 39] = l;
+    in[1][heard] = in[1][heard + 39] = r;
+    if (++heard == 39) heard = 0;
     half = !half;
     if (!half) {
-        const float in[2] = {(inL + l) * 0.5f * v[8], (inR + r) * 0.5f * v[9]};
+        float x[2];
+        for (int side = 0; side < 2; ++side) {
+            const float* p = &in[side][heard];
+            float sum = p[19] * 0.5f;
+            for (int i = 0; i < 10; ++i) sum += (p[i * 2] + p[38 - i * 2]) * kHalfBand[i];
+            x[side] = sum * v[8 + side];
+        }
         enum { SameL, SameR, Comb1L, Comb1R, Comb2L, Comb2R, FromSameL, FromSameR, DiffL, DiffR, Comb3L, Comb3R, Comb4L, Comb4R, FromDiffL, FromDiffR, Apf1L, Apf1R, Apf2L, Apf2R };
         auto reflect = [&](int to, int from, float x) {
             const float before = cell(m[to] - 1);
             cell(m[to]) = (x + cell(m[from]) * v[5] - before) * v[0] + before;
         };
-        reflect(SameL, FromSameL, in[0]);
-        reflect(SameR, FromSameR, in[1]);
-        reflect(DiffL, FromDiffR, in[0]);
-        reflect(DiffR, FromDiffL, in[1]);
+        reflect(SameL, FromSameL, x[0]);
+        reflect(SameR, FromSameR, x[1]);
+        reflect(DiffL, FromDiffR, x[0]);
+        reflect(DiffR, FromDiffL, x[1]);
         for (int side = 0; side < 2; ++side) {
             float x = cell(m[Comb1L + side]) * v[1] + cell(m[Comb2L + side]) * v[2] + cell(m[Comb3L + side]) * v[3] + cell(m[Comb4L + side]) * v[4];
             for (int k = 0; k < 2; ++k) {
@@ -58,14 +77,24 @@ void Mixer::Echo::run(float l, float r, float& left, float& right) {
                 cell(to) = x;
                 x = x * v[6 + k] + old;
             }
-            (side ? outR : outL) = x;
+            out[side][made] = out[side][made + 20] = x;
         }
+        if (++made == 20) made = 0;
         if (++at >= int(memory.size())) at = 0;
     }
-    inL = l;
-    inR = r;
-    left = outL;
-    right = outR;
+    float back[2];
+    for (int side = 0; side < 2; ++side) {
+        const float* p = &out[side][made];  // the oldest first
+        if (half) {
+            back[side] = p[10] * 0.5f;
+            continue;
+        }
+        float sum = 0;
+        for (int i = 0; i < 10; ++i) sum += (p[i] + p[19 - i]) * kHalfBand[i];
+        back[side] = sum;
+    }
+    left = back[0];
+    right = back[1];
 }
 
 Mixer::Mixer() : echo_{Echo(kSmallStudio, 0x1f40 / 2), Echo(kMediumStudio, 0x4840 / 2)} {
@@ -94,6 +123,10 @@ bool Mixer::sounding(Voice v) const {
 bool Mixer::held(Voice v) const { return sounding(v) && !slots_[v.at].released; }
 
 void Mixer::place(Plan& p, const Wave& w, float& left, float& right) const {
+    if (p.pan == kBothFull) {
+        left = right = float(p.volume) / 65536 * float(w.volume) / 128;
+        return;
+    }
     const bool behind = p.pan >= 128;
     const int at = behind ? 255 - p.pan : p.pan;
     const float k = float(p.volume) / 65536 * float(w.volume) / 128 / 16383 * (behind ? -1.f : 1.f);
@@ -107,7 +140,7 @@ float Mixer::stepOf(const Plan& p, const Wave& w) const {
     return std::min(std::exp2(semitones / 12), 0x3fff / 4096.f);
 }
 
-Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, int volume, int pan, bool steady) {
+Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, int volume, int pan, bool steady, bool talk) {
     if (!bank || wave < 0 || wave >= int(bank->waves.size())) return {};
     const Wave& w = bank->waves[size_t(wave)];
     if (w.length < 1) return {};
@@ -119,6 +152,7 @@ Voice Mixer::play(const std::shared_ptr<const Bank>& bank, int wave, int pitch, 
         if (!next_) next_ = 1;
         s.released = false;
         s.steady = steady;
+        s.talk = talk;
         s.bank = bank;
         s.wave = wave;
         Plan& p = plans_[i];
@@ -175,6 +209,7 @@ void Mixer::commit() {
         h.right = s.right;
     }
     handedLevel_ = level_;
+    std::copy(gain_, gain_ + 2, handedGain_);
     for (int c = 0; c < 2; ++c) handedDepth_[c] = float(depth_[c]) * kFull;
 }
 
@@ -211,7 +246,7 @@ bool Mixer::advance(Envelope& e, const uint16_t* adsr) {
 }
 
 void Mixer::mix(float* out, int frames) {
-    float level;
+    float level, gain[2];
     {
         std::lock_guard<std::mutex> g(lock_);
         for (int i = 0; i < kVoices; ++i) {
@@ -229,10 +264,12 @@ void Mixer::mix(float* out, int frames) {
             p.s.released = h.released;
         }
         level = handedLevel_;
+        std::copy(handedGain_, handedGain_ + 2, gain);
         mixDepth_[0] = handedDepth_[0];
         mixDepth_[1] = handedDepth_[1];
     }
     for (auto& w : wet_) w.assign(size_t(frames) * 2, 0.f);
+    first_.assign(size_t(frames) * 2, 0.f);
     const float levelStep = (level - mixLevel_) / float(frames);
     for (int i = 0; i < kVoices; ++i) {
         Playing& p = playing_[i];
@@ -241,9 +278,10 @@ void Mixer::mix(float* out, int frames) {
         if (p.s.released && p.env.stage != Envelope::Release) { p.env.stage = Envelope::Release; p.env.wait = 0; }
         const float dl = (p.s.left - p.left) / float(frames), dr = (p.s.right - p.right) / float(frames);
         float* wet = w.reverb && mixDepth_[i / 24] > 0 ? wet_[i / 24].data() : nullptr;
+        float* dry = i < 24 ? first_.data() : out;
         const int16_t* pcm = w.pcm.data();
-        float l = p.left, r = p.right, env = float(p.env.level) * kFull * kFull, lv = p.s.steady ? steadyLevel_ : mixLevel_;
-        const float lvStep = p.s.steady ? 0 : levelStep;
+        float l = p.left, r = p.right, env = float(p.env.level) * kFull * kFull, most = gain[p.s.talk], lv = (p.s.steady ? steadyLevel_ : mixLevel_) * most;
+        const float lvStep = p.s.steady ? 0 : levelStep * most;
         int at = int(p.at);
         float part = float(p.at - at);
         const float step = p.s.step;
@@ -255,8 +293,8 @@ void Mixer::mix(float* out, int frames) {
             }
             const float* b = blend_[int(part * 256)];
             const float x = (float(pcm[at]) * b[0] + float(pcm[at + 1]) * b[1] + float(pcm[at + 2]) * b[2] + float(pcm[at + 3]) * b[3]) * env * lv;
-            out[f * 2] += x * l;
-            out[f * 2 + 1] += x * r;
+            dry[f * 2] += x * l;
+            dry[f * 2 + 1] += x * r;
             if (wet) { wet[f * 2] += x * l; wet[f * 2 + 1] += x * r; }
             l += dl;
             r += dr;
@@ -281,14 +319,17 @@ void Mixer::mix(float* out, int frames) {
     }
     mixLevel_ = level;
     mixed_.fetch_add(uint64_t(frames), std::memory_order_relaxed);
-    for (int c = 0; c < 2; ++c) {
-        const float depth = mixDepth_[c];
-        for (int f = 0; f < frames; ++f) {
-            float l, r;
-            echo_[c].run(wet_[c][size_t(f) * 2], wet_[c][size_t(f) * 2 + 1], l, r);
-            out[f * 2] += l * depth;
-            out[f * 2 + 1] += r * depth;
-        }
+    // The first core's sound, its echo with it, goes through the second: to be heard, and into
+    // the second's echo whatever its sounds ask for (the driver leaves both mixers, 0x198 and
+    // 0x598, at 0xfff and the second's input volume at 0x7fff).
+    const float depth0 = mixDepth_[0] * kReturn, depth1 = mixDepth_[1] * kReturn;
+    for (size_t f = 0; f < size_t(frames) * 2; f += 2) {
+        float l, r;
+        echo_[0].run(wet_[0][f], wet_[0][f + 1], l, r);
+        const float left = first_[f] + l * depth0, right = first_[f + 1] + r * depth0;
+        echo_[1].run(wet_[1][f] + left, wet_[1][f + 1] + right, l, r);
+        out[f] += left + l * depth1;
+        out[f + 1] += right + r * depth1;
     }
 }
 

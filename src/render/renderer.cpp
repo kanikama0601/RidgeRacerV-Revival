@@ -132,9 +132,10 @@ const char* kGlowFs = WORLD_FS("", "c = vec4(c.rgb * t.a, 1.0);");
 // original, whose reflection map looks straight up: the sky in the middle, and around it
 // a band of scenery that follows the road. uRoad turns and scales the map's axes to the
 // road's; uBand: texture widths per half turn, scroll, shift across, 1 = has the sky.
-const char* kCarVs = GLSL R"(
+// uAxes: the map's two axes and what it faces, in the world.
+#define CAR_VS(MIRROR) GLSL R"(
 attribute vec3 aPos; attribute vec2 aUv; attribute vec4 aCol; attribute vec4 aNormal;
-uniform vec4 uMvp[4]; uniform vec3 uTurn[3]; uniform vec3 uTo[3]; uniform vec3 uLight[4]; uniform vec3 uTint;
+uniform vec4 uMvp[4]; uniform vec3 uTurn[3]; uniform vec3 uTo[3]; uniform vec3 uLight[4]; uniform vec3 uTint; uniform vec3 uAxes[3];
 varying vec2 vUv; varying vec3 vCol; varying vec3 vMirror;
 void main() {
     gl_Position = uMvp[0] * aPos.x + uMvp[1] * aPos.y + uMvp[2] * aPos.z + uMvp[3];
@@ -144,9 +145,12 @@ void main() {
     float own = step(aNormal.w, -0.5);
     vCol = aCol.rgb * 1.992 * mix(min(shine, 1.992), vec3(1.0, 1.0, 1.0), own) * uTint;
     // What faces down mirrors nothing: beyond the map's rim.
-    float r = length(n.xz);
-    vMirror = vec3(n.xz * (n.y < 0.0 ? (2.0 - r) / max(r, 0.01) : 1.0), max(aNormal.w, 0.0));
-})";
+    vec2 m = vec2(dot(uAxes[0], n), dot(uAxes[1], n));
+    float r = length(m);
+    m = m * (dot(uAxes[2], n) < 0.0 ? (2.0 - r) / max(r, 0.01) : 1.0);
+    vMirror = vec3()" MIRROR R"(, max(aNormal.w, 0.0));
+})"
+const char* kCarVs = CAR_VS("m");
 const char* kCarFs = GLSL R"(
 uniform sampler2D uTex; uniform sampler2D uSky; uniform sampler2D uScenery;
 uniform vec2 uCut; uniform float uStrength; uniform float uMirrorByAlpha; uniform float uGlow; uniform vec4 uRoad; uniform vec4 uBand;
@@ -161,6 +165,37 @@ void main() {
     vec3 seen = mix(texture2D(uSky, vMirror.xy * 0.5 + 0.5).rgb * uBand.w, band.rgb, band.a * step(dot(q, q), 1.0));
     float share = vMirror.z * uStrength * mix(1.0, c.a * step(c.a, 0.99), uMirrorByAlpha);
     gl_FragColor = vec4(c.rgb * vCol + seen * mix(vCol, vec3(1.0, 1.0, 1.0), uGlow) * share, c.a);
+})";
+
+// The menus' cars and engines mirror one picture alone, with no scenery around it: the same
+// without the road's band, whose two arcsines and picture cost the Vita most of a pixel's time.
+const char* kShowCarVs = CAR_VS("m * 0.5 + 0.5");
+const char* kShowCarFs = GLSL R"(
+uniform sampler2D uTex; uniform sampler2D uSky;
+uniform vec2 uCut; uniform float uStrength; uniform float uMirrorByAlpha; uniform float uGlow;
+varying vec2 vUv; varying vec3 vCol; varying vec3 vMirror;
+void main() {
+    vec4 c = texture2D(uTex, vUv);
+    if (c.a < uCut.x || c.a > uCut.y) discard;
+    float share = vMirror.z * uStrength * mix(1.0, c.a * step(c.a, 0.99), uMirrorByAlpha);
+    gl_FragColor = vec4(c.rgb * vCol + texture2D(uSky, vMirror.xy).rgb * mix(vCol, vec3(1.0, 1.0, 1.0), uGlow) * share, c.a);
+})";
+
+// The presentation's light, laid over a car or an engine already drawn: the map's colour by its
+// alpha. Strips without normals (lamps among them) are left as they are (F_224810).
+const char* kShadeVs = GLSL R"(
+attribute vec3 aPos; attribute vec4 aNormal;
+uniform vec4 uMvp[4]; uniform vec4 uMap[4];
+varying vec3 vMap;
+void main() {
+    gl_Position = uMvp[0] * aPos.x + uMvp[1] * aPos.y + uMvp[2] * aPos.z + uMvp[3];
+    vMap = vec3((uMap[0] * aPos.x + uMap[1] * aPos.y + uMap[2] * aPos.z + uMap[3]).xy + 0.5, 1.0 - step(aNormal.w, -0.5));
+})";
+const char* kShadeFs = GLSL R"(
+uniform sampler2D uTex; varying vec3 vMap;
+void main() {
+    vec4 t = texture2D(uTex, vMap.xy);
+    gl_FragColor = vec4(t.rgb, t.a * vMap.z);
 })";
 
 const void* offset(size_t n) { return reinterpret_cast<const void*>(n); }
@@ -255,7 +290,7 @@ unsigned Renderer::compile(const char* vs, const char* fs) {
         glBindAttribLocation(p, aUv, "aUv");
         glBindAttribLocation(p, aCol, "aCol");
         if (vs != kPointVs && vs != kShowroomVs && vs != kDynVs)
-            glBindAttribLocation(p, aSide, vs == kCarVs ? "aNormal" : "aSide");
+            glBindAttribLocation(p, aSide, vs == kCarVs || vs == kShowCarVs || vs == kShadeVs ? "aNormal" : "aSide");
         if (vs == kMirrorVs) {
             glBindAttribLocation(p, aMirror, "aMirror");
             glBindAttribLocation(p, aFrom, "aFrom");
@@ -288,15 +323,20 @@ bool Renderer::init(int width, int height) {
         if (tex >= 0) glUniform1i(tex, 0);
         if (mirror >= 0) glUniform1i(mirror, 1);
     }
-    car_.id = compile(kCarVs, kCarFs);
-    if (!car_.id) return false;
-    auto at = [&](const char* name) { return glGetUniformLocation(car_.id, name); };
-    car_.mvp = at("uMvp"); car_.turn = at("uTurn"); car_.to = at("uTo"); car_.light = at("uLight"); car_.tint = at("uTint");
-    car_.cut = at("uCut"); car_.strength = at("uStrength"); car_.mirrorByAlpha = at("uMirrorByAlpha"); car_.road = at("uRoad"); car_.band = at("uBand"); car_.glow = at("uGlow");
-    glUseProgram(car_.id);
-    glUniform1i(at("uTex"), 0);
-    glUniform1i(at("uSky"), 1);
-    glUniform1i(at("uScenery"), 2);
+    for (CarProgram* c : {&car_, &showCar_}) {
+        const bool race = c == &car_;
+        c->id = race ? compile(kCarVs, kCarFs) : compile(kShowCarVs, kShowCarFs);
+        if (!c->id) return false;
+        auto at = [&](const char* name) { return glGetUniformLocation(c->id, name); };
+        c->mvp = at("uMvp"); c->turn = at("uTurn"); c->to = at("uTo"); c->light = at("uLight"); c->tint = at("uTint");
+        c->cut = at("uCut"); c->strength = at("uStrength"); c->mirrorByAlpha = at("uMirrorByAlpha"); c->glow = at("uGlow"); c->axes = at("uAxes");
+        c->road = race ? at("uRoad") : -1;
+        c->band = race ? at("uBand") : -1;
+        glUseProgram(c->id);
+        glUniform1i(at("uTex"), 0);
+        glUniform1i(at("uSky"), 1);
+        if (race) glUniform1i(at("uScenery"), 2);
+    }
     hud_ = compile(kHudVs, kHudFs);
     if (!hud_) return false;
     uScreen_ = glGetUniformLocation(hud_, "uScreen");
@@ -310,6 +350,12 @@ bool Renderer::init(int width, int height) {
     glUniform1i(glGetUniformLocation(bar_, "uTex"), 0);
     shadow_ = compile(kShadowVs, kShadowFs);
     if (!shadow_) return false;
+    shade_ = compile(kShadeVs, kShadeFs);
+    if (!shade_) return false;
+    uShadeMvp_ = glGetUniformLocation(shade_, "uMvp");
+    uShadeMap_ = glGetUniformLocation(shade_, "uMap");
+    glUseProgram(shade_);
+    glUniform1i(glGetUniformLocation(shade_, "uTex"), 0);
     uShadowMvp_ = glGetUniformLocation(shadow_, "uMvp");
     showroom_ = compile(kShowroomVs, kShowroomFs);
     if (!showroom_) return false;
@@ -342,7 +388,6 @@ bool Renderer::init(int width, int height) {
     glUseProgram(fbProg_);
     glUniform1i(glGetUniformLocation(fbProg_, "uTex"), 0);
     whiteTex_ = makeTexture({1, 1, false, {0xffffffffu}}, false);
-    blankTex_ = makeTexture({1, 1, false, {0u}}, false);
     glActiveTexture(GL_TEXTURE0);
     return true;
 }
@@ -562,7 +607,7 @@ void Renderer::useWorld(Look look, const Mat4& world, Vec3 right, bool fog) {
 
 void Renderer::begin(const Camera& cam, int frame, bool black) {
     const Mat4 view = lookAt(cam.eye, cam.at, cam.up);
-    const Mat4 proj = perspective(cam.fovY, float(w_) / float(h_), kNear, kFar);
+    const Mat4 proj = perspective(cam.fovY, float(w_) / float(h_), cam.near, kFar);
     beginView(view, proj, cam.eye, frame, black, haze_, -1, -1);
 }
 
@@ -722,10 +767,10 @@ void Renderer::placeCar(const Mat4& world, bool mirrored, const Mat4* turnMat) {
     Mat4 mw = world;
     if (mirrored) { mw.m[1] = -mw.m[1]; mw.m[5] = -mw.m[5]; mw.m[9] = -mw.m[9]; mw.m[13] = -mw.m[13]; }
     const Mat4 mvp = vp_ * mw;
-    glUniform4fv(car_.mvp, 4, mvp.m);
+    glUniform4fv(carNow_->mvp, 4, mvp.m);
     const Mat4& tm = turnMat ? *turnMat : world;
     const float turn[9] = {tm.m[0], tm.m[1], tm.m[2], tm.m[4], tm.m[5], tm.m[6], tm.m[8], tm.m[9], tm.m[10]};
-    glUniform3fv(car_.turn, 3, turn);
+    glUniform3fv(carNow_->turn, 3, turn);
 }
 
 void Renderer::drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex, bool mirrored) {
@@ -746,9 +791,10 @@ void Renderer::drawPart(const CarPart& p, const Mat4& world, unsigned tex) {
 
 void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, const CarPose& pose) {
     for (int k = 0; k < kLamps; ++k) {
-        if (!p.lamps[k].count || pose.lamps[k] <= 0) continue;
-        const float on = pose.lamps[k] * 1.992f;
-        glUniform3f(car_.tint, on, on, on);
+        const float level = k == kFullLamp && !pose.fullOwn ? pose.lamps[kHeadLamp] : pose.lamps[k];
+        if (!p.lamps[k].count || level <= 0) continue;
+        const float on = level * 1.992f;
+        glUniform3f(carNow_->tint, on, on, on);
         drawRange(p, p.lamps[k], world, tex, pose.mirrored);
     }
 }
@@ -756,11 +802,13 @@ void Renderer::drawLamps(const CarPart& p, const Mat4& world, unsigned tex, cons
 void Renderer::setShowroom(const ShowroomArt& s) {
     if (showroomEnv_[0]) glDeleteTextures(3, showroomEnv_);
     if (spotlightTex_) glDeleteTextures(1, &spotlightTex_);
+    if (shadeTex_) glDeleteTextures(1, &shadeTex_);
     if (archVbo_) glDeleteBuffers(1, &archVbo_);
     showroomEnv_[0] = makeTexture(s.carEnv, false);
     showroomEnv_[1] = makeTexture(s.engineEnv, false);
     showroomEnv_[2] = makeTexture(s.awardEnv, false);
     spotlightTex_ = makeTexture(s.spotlight, false);
+    shadeTex_ = makeTexture(s.shade, false);
     glGenBuffers(1, &archVbo_);
     glBindBuffer(GL_ARRAY_BUFFER, archVbo_);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(s.arches.size() * sizeof(ArchVertex)), s.arches.data(), GL_STATIC_DRAW);
@@ -786,7 +834,8 @@ void Renderer::clearEngines() {
 }
 
 void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrength) {
-    glUseProgram(car_.id);
+    carNow_ = &showCar_;
+    glUseProgram(carNow_->id);
     float to[9], light[12];
     for (int k = 0; k < 3; ++k) {
         const Vec3 d = l.to[k], c = l.colour[k];
@@ -794,26 +843,50 @@ void Renderer::bindShowroom(const CarLight& l, int envIndex, float mirrorStrengt
         light[k * 3] = c.x; light[k * 3 + 1] = c.y; light[k * 3 + 2] = c.z;
     }
     light[9] = l.ambient.x; light[10] = l.ambient.y; light[11] = l.ambient.z;
-    glUniform3fv(car_.to, 3, to);
-    glUniform3fv(car_.light, 4, light);
-    glUniform4f(car_.road, 1, 0, 0, 1);
-    glUniform4f(car_.band, 0, 0, 0, 1);
-    glUniform1f(car_.glow, 1);
-    glUniform1f(car_.strength, mirrorStrength);
+    glUniform3fv(carNow_->to, 3, to);
+    glUniform3fv(carNow_->light, 4, light);
+    glUniform1f(carNow_->glow, 1);
+    mirrorUp();
+    glUniform1f(carNow_->strength, mirrorStrength);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, showroomEnv_[envIndex]);
-    glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, blankTex_);
     glActiveTexture(GL_TEXTURE0);
 }
 
-void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env) {
+// F_2228d8: the map lies over the car, seen from above.
+void Renderer::mirrorUp() {
+    const float axes[9] = {1, 0, 0, 0, 0, 1, 0, 1, 0};
+    glUniform3fv(carNow_->axes, 3, axes);
+}
+
+// F_2229a8 and F_222728: the map faces the camera, straight at `at` if given (turned about the
+// view's upright only), and is dimmed by the light (its TEX0 modulates).
+void Renderer::mirrorView(const Vec3* at) {
+    const float* v = view_.m;
+    const Vec3 right{v[0], v[4], v[8]}, down{-v[1], -v[5], -v[9]}, ahead{-v[2], -v[6], -v[10]};
+    float x = 0, z = 1;
+    if (at) {
+        x = dot(right, *at - eye_);
+        z = std::max(dot(ahead, *at - eye_), 1e-8f);
+        const float l = std::sqrt(x * x + z * z);
+        x /= l;
+        z /= l;
+    }
+    const Vec3 u = right * z - ahead * x, back = (right * x + ahead * z) * -1.f;
+    const float axes[9] = {u.x, u.y, u.z, down.x, down.y, down.z, back.x, back.y, back.z};
+    glUniform3fv(carNow_->axes, 3, axes);
+    glUniform1f(carNow_->glow, 0);
+}
+
+void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env,
+                          const Mat4* shade) {
     if (slot < 0 || size_t(slot) >= engines_.size() || !engines_[size_t(slot)].tex || !engines_[size_t(slot)].part.count) return;
     const EngineGpu& e = engines_[size_t(slot)];
     bindShowroom(light, env, mirrorStrength);
-    glUniform3f(car_.tint, 1, 1, 1);
-    glUniform1f(car_.mirrorByAlpha, 0);
-    glUniform2f(car_.cut, env == 2 ? 1 / 255.f : 0.1f, 1);  // the 99 Trial's shield is all but clear glass
+    if (shade) mirrorView(nullptr);
+    glUniform3f(carNow_->tint, 1, 1, 1);
+    glUniform1f(carNow_->mirrorByAlpha, 0);
+    glUniform2f(carNow_->cut, env == 2 ? 1 / 255.f : 0.1f, 1);  // the 99 Trial's shield is all but clear glass
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_CULL_FACE);
@@ -823,9 +896,35 @@ void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& li
     glBindTexture(GL_TEXTURE_2D, e.tex);
     glDrawElements(GL_TRIANGLES, GLsizei(e.part.count), GL_UNSIGNED_SHORT, nullptr);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-    glDisable(GL_BLEND);
     ++stats.draws;
     stats.triangles += int(e.part.count / 3);
+    if (shade && shadeTex_) {
+        glDepthMask(GL_FALSE);
+        bindShade();
+        shadePart(e.part, world, *shade);
+        glDepthMask(GL_TRUE);
+    }
+    glDisable(GL_BLEND);
+}
+
+// F_222b58 and F_222d50: file 747 as it is, over the picture by its alpha, held at its edges.
+void Renderer::bindShade() {
+    glUseProgram(shade_);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindTexture(GL_TEXTURE_2D, shadeTex_);
+}
+
+void Renderer::shadePart(const CarPart& p, const Mat4& world, const Mat4& shade) {
+    if (!p.count) return;
+    const Mat4 mvp = vp_ * world, map = shade * world;
+    glUniform4fv(uShadeMvp_, 4, mvp.m);
+    glUniform4fv(uShadeMap_, 4, map.m);
+    bindCar(p.vbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p.ibo);
+    glDrawElements(GL_TRIANGLES, GLsizei(p.count), GL_UNSIGNED_SHORT, nullptr);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    ++stats.draws;
+    stats.triangles += int(p.count / 3);
 }
 
 void Renderer::drawSpotlight(Vec3 centre, float halfSize) {
@@ -896,7 +995,7 @@ void Renderer::setCourseIntro(const CourseIntroData& intro) {
 
 // F_27d9b0 paints both pictures black before the flyover.
 void Renderer::resetCourseIntro() {
-    introReady_ = introPrepared_ = introPending_ = false;
+    introReady_ = introPending_ = false;
     introView_.start();
 }
 
@@ -936,7 +1035,7 @@ void Renderer::ensureIntroFbo() {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, introTex_[i], 0);
         if (i == 0) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, introDepth_);
     }
-    introReady_ = introPrepared_ = false;
+    introReady_ = false;
 }
 
 // F_27daf8, in the order the GS carries it out. Its depth buffer decides much of the look:
@@ -1012,9 +1111,9 @@ void Renderer::blitIntro(int picture, float alpha) {
     glUseProgram(introMesh_);
 }
 
-// The screen, drawn before the pictures are drawn on in the frame (see finishCourseIntro): 0x15e
-// gets this frame's buildings only there, so the screen has them drawn on it here as well.
-void Renderer::drawCourseIntro(int splineIndex, bool reverse) {
+// The screen. The original draws on its two pictures (buffers 0x118 and 0x15e) first and then the
+// screen; here the frame before has left them ready (see finishCourseIntro), with the scene.
+void Renderer::drawCourseIntro() {
     stats = {};
     glViewport(0, 0, w_, h_);
     glDepthMask(GL_TRUE);
@@ -1023,19 +1122,12 @@ void Renderer::drawCourseIntro(int splineIndex, bool reverse) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     if (!intro_ || intro_->spline.empty() || !introMesh_ || !introReady_) return;
 
-    if (introPrepared_) introPrepared_ = false;
-    else introView_.frame(*intro_, splineIndex, reverse, introScene_);
     introPending_ = true;
-    uploadIntro();
     bindIntro();
-
-    // 0x15e as it is after this frame's buildings, then 0x118 at 32/128 over it: the same as
-    // 0x15e at 96/128 over 0x118.
     glDisable(GL_BLEND);
-    blitIntro(1, 1.f);
+    blitIntro(0, 1.f);
     glEnable(GL_BLEND);
-    drawIntro(kBuildings, kRoad, false);
-    blitIntro(0, 32 / 128.f);
+    blitIntro(1, 96 / 128.f);
     drawIntro(kRoad, kMarkers, false);
     drawIntro(kMarkers, kEnd, false);
 
@@ -1057,40 +1149,37 @@ void Renderer::startIntroPicture(int picture) {
     glFlush();
 }
 
-// The pictures, once the screen is done. Before the flyover, the first frame's: 0x15e colour 94
-// at 65/128 (F_27d9b0 paints both black first), and 0x118 colour 92 at 65/128, which leaves the
-// depth at 1, with the first frame's road on it, nearer over farther; 0x118 is never drawn on
-// again. Then each frame's buildings on 0x15e.
+// The pictures of the next frame, once the screen is done. Each frame paints 0x15e with colour 94
+// and 0x118 with colour 92, both at 65/128, so about half of what was there before stays: the
+// trails fade within a few frames. Then the buildings go on 0x15e, and the road on 0x118, nearer
+// over farther. The paint passes the depth test every frame, as the clear of the screen that
+// starts each one (F_21e160) puts the depth, which all the buffers share, back to 0. F_27d9b0
+// paints both black before the flyover.
 void Renderer::finishCourseIntro(int nextSplineIndex, bool reverse) {
     if (!intro_ || intro_->spline.empty() || !introMesh_) return;
     if (introReady_ && !introPending_) return;
     GLint prevFbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
     ensureIntroFbo();
-    if (!introReady_) {
-        introView_.frame(*intro_, nextSplineIndex, reverse, introScene_);
-        introPrepared_ = true;
-        uploadIntro();
-    }
+    introView_.frame(*intro_, nextSplineIndex, reverse, introScene_);
+    uploadIntro();
     bindIntro();
     startIntroPicture(1);
-    if (!introReady_) {
-        glClear(GL_COLOR_BUFFER_BIT);
-        drawIntro(kFillB, kFillA, false);
-        startIntroPicture(0);
-        glDepthMask(GL_TRUE);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        glEnable(GL_DEPTH_TEST);
-        glDepthFunc(GL_ALWAYS);
-        drawIntro(kFillA, kScreen, true);
-        glDepthFunc(GL_GEQUAL);
-        drawIntro(kRoad, kMarkers, true);
-        glDepthFunc(GL_LEQUAL);
-        glDisable(GL_DEPTH_TEST);
-        introReady_ = true;
-    } else {
-        drawIntro(kBuildings, kRoad, false);
-    }
+    if (!introReady_) glClear(GL_COLOR_BUFFER_BIT);
+    drawIntro(kFillB, kFillA, false);
+    drawIntro(kBuildings, kRoad, false);
+
+    startIntroPicture(0);
+    glDepthMask(GL_TRUE);
+    glClear(introReady_ ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_ALWAYS);
+    drawIntro(kFillA, kScreen, true);
+    glDepthFunc(GL_GEQUAL);
+    drawIntro(kRoad, kMarkers, true);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_DEPTH_TEST);
+    introReady_ = true;
     introPending_ = false;
 
     // Back on the screen, the same draw that changes nothing, so the next frame's screen is not
@@ -1113,8 +1202,13 @@ void Renderer::drawCar(const CarPose& pose, int slot) {
     float mirror = m.scenery ? m.strength : 0;
     if (pose.envMap > 0 && pose.envMap <= 2) {
         bindShowroom(pose.light, pose.envMap - 1, mirror);
+        if (pose.shaded) {
+            const Vec3 at{pose.world.m[12], pose.world.m[13], pose.world.m[14]};
+            mirrorView(&at);
+        }
     } else {
-        glUseProgram(car_.id);
+        carNow_ = &car_;
+        glUseProgram(carNow_->id);
         float to[9], light[12];
         for (int k = 0; k < 3; ++k) {
             const Vec3 d = pose.light.to[k], c = pose.light.colour[k];
@@ -1122,13 +1216,14 @@ void Renderer::drawCar(const CarPose& pose, int slot) {
             light[k * 3] = c.x; light[k * 3 + 1] = c.y; light[k * 3 + 2] = c.z;
         }
         light[9] = pose.light.ambient.x; light[10] = pose.light.ambient.y; light[11] = pose.light.ambient.z;
-        glUniform3fv(car_.to, 3, to);
-        glUniform3fv(car_.light, 4, light);
+        glUniform3fv(carNow_->to, 3, to);
+        glUniform3fv(carNow_->light, 4, light);
         const int band = std::max(m.scenery, 1) - 1;
         const float c = std::cos(m.heading) * 128 / 126, s = std::sin(m.heading) * 128 / 126, width = band ? 256.f : 128.f;
-        glUniform4f(car_.road, c, -s, s, c);
-        glUniform4f(car_.band, 128 / width, m.scroll / width, m.across * 0.25f, m.scenery > 1 ? 1.f : 0.f);
-        glUniform1f(car_.glow, m.glowing ? 1.f : 0.f);
+        glUniform4f(carNow_->road, c, -s, s, c);
+        glUniform4f(carNow_->band, 128 / width, m.scroll / width, m.across * 0.25f, m.scenery > 1 ? 1.f : 0.f);
+        glUniform1f(carNow_->glow, m.glowing ? 1.f : 0.f);
+        mirrorUp();
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, sky_);
         glActiveTexture(GL_TEXTURE2);
@@ -1154,46 +1249,57 @@ void Renderer::drawCar(const CarPose& pose, int slot) {
         const Mat4 tilt = basis({1, 0, 0}, {0, cx, sx}, {0, -sx, cx}, {}), turn = basis({cy, 0, sy}, {0, 1, 0}, {-sy, 0, cy}, {});
         moved[i] = pose.world * basis({1, 0, 0}, {0, 1, 0}, {0, 0, 1}, p.pivot) * (steers ? tilt * turn : turn * tilt);
     }
-    glUniform3f(car_.tint, 1, 1, 1);
-    glUniform1f(car_.mirrorByAlpha, 0);
-    glUniform2f(car_.cut, 0.1f, 1);
-    glUniform1f(car_.strength, 0);
+    glUniform3f(carNow_->tint, 1, 1, 1);
+    glUniform1f(carNow_->mirrorByAlpha, 0);
+    glUniform2f(carNow_->cut, 0.1f, 1);
+    glUniform1f(carNow_->strength, 0);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);  // glass is one-sided, all else is seen from both
     drawRange(g.glass, {0, uint32_t(g.glass.count)}, pose.world, g.tex[kFrame], mir);
     for (int i = 0; i < 2; ++i) drawRange(g.moving[i].glass, {0, uint32_t(g.moving[i].glass.count)}, moved[i], g.tex[kFrame], mir);
     glDisable(GL_CULL_FACE);
-    glUniform1f(car_.strength, mirror);
-    glUniform2f(car_.cut, 0.5f, 1);
+    glUniform1f(carNow_->strength, mirror);
+    glUniform2f(carNow_->cut, 0.5f, 1);
     drawRange(g.body, {0, uint32_t(g.body.count)}, pose.world, g.tex[kBody], mir);
     for (int i = 0; i < 2; ++i) drawRange(g.moving[i].part, {0, uint32_t(g.moving[i].part.count)}, moved[i], g.tex[kBody], mir);
-    glUniform2f(car_.cut, 0.1f, 1);
+    glUniform2f(carNow_->cut, 0.1f, 1);
     drawRange(g.inside, {0, uint32_t(g.inside.count)}, pose.world, g.tex[kDetail], mir);
     for (int i = 0; i < 4; ++i) drawRange(g.hub[i], {0, uint32_t(g.hub[i].count)}, hub[i], g.tex[kDetail], mir);
-    glUniform1f(car_.mirrorByAlpha, 1);
+    glUniform1f(carNow_->mirrorByAlpha, 1);
     for (int i = 0; i < 4; ++i) drawRange(g.wheel[i], {0, uint32_t(g.wheel[i].count)}, wheel[i], g.tex[kWheels], mir);
-    glUniform1f(car_.mirrorByAlpha, 0);
+    glUniform1f(carNow_->mirrorByAlpha, 0);
 
     glDepthMask(GL_FALSE);
-    glUniform2f(car_.cut, 0, 1);
+    glUniform2f(carNow_->cut, 0, 1);
     glBlendFunc(GL_ONE, GL_ONE);
     drawLamps(g.inside, pose.world, g.tex[kDetail], pose);
     for (int i = 0; i < 2; ++i) drawLamps(g.moving[i].part, moved[i], g.tex[kDetail], pose);
     for (int i = 0; i < 4; ++i) drawLamps(g.wheel[i], wheel[i], g.tex[kWheels], pose);
-    glUniform3f(car_.tint, 1, 1, 1);
+    glUniform3f(carNow_->tint, 1, 1, 1);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     // As in the original, what lets more than half through hides nothing by its depth: the
     // lamps shine through their lenses.
-    glUniform2f(car_.cut, 0.1f, 0.5f);
+    glUniform2f(carNow_->cut, 0.1f, 0.5f);
     drawRange(g.body, g.body.covers, pose.world, g.tex[kBody], mir);
     for (int i = 0; i < 2; ++i) drawRange(g.moving[i].part, g.moving[i].part.covers, moved[i], g.tex[kBody], mir);
-    glUniform2f(car_.cut, 0, 1);
+    glUniform2f(carNow_->cut, 0, 1);
     glEnable(GL_CULL_FACE);
     drawRange(g.glass, {0, uint32_t(g.glass.count)}, pose.world, g.tex[kPanes], mir);
     for (int i = 0; i < 2; ++i) drawRange(g.moving[i].glass, {0, uint32_t(g.moving[i].glass.count)}, moved[i], g.tex[kPanes], mir);
     glDisable(GL_CULL_FACE);
     if (mir) glFrontFace(GL_CW);
+    if (pose.shaded && shadeTex_) {  // F_228318's parts, in its order
+        bindShade();
+        for (int i = 0; i < 4; ++i) shadePart(g.wheel[i], wheel[i], pose.shade);
+        for (int i = 0; i < 4; ++i) shadePart(g.hub[i], hub[i], pose.shade);
+        shadePart(g.body, pose.world, pose.shade);
+        for (int i = 0; i < 2; ++i) {
+            shadePart(g.moving[i].part, moved[i], pose.shade);
+            shadePart(g.moving[i].glass, moved[i], pose.shade);
+        }
+        shadePart(g.glass, pose.world, pose.shade);
+    }
     if (!mir) drawShadow(pose, g);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
@@ -1600,7 +1706,8 @@ void Renderer::ensureFeedbackFbo() {
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, fbDepth_);
     }
     if (!fbVbo_) {
-        const float q[18] = {-1, -1, 0, 1, -1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1, 1, 0};
+        // The whole screen, then a corner of a few pixels (feedbackSettle).
+        const float e = -0.98f, q[27] = {-1, -1, 0, 1, -1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, e, -1, 0, -1, e, 0};
         glGenBuffers(1, &fbVbo_);
         glBindBuffer(GL_ARRAY_BUFFER, fbVbo_);
         glBufferData(GL_ARRAY_BUFFER, sizeof q, q, GL_STATIC_DRAW);
@@ -1630,6 +1737,10 @@ void Renderer::feedbackBegin(int target, bool clearDepth) {
 }
 
 void Renderer::feedbackBlit(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend) {
+    feedbackDraw(src, dxPx, dyPx, r, g, b, a, blend, 0, 6);
+}
+
+void Renderer::feedbackDraw(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend, int first, int count) {
     if (!fbTex_[src & 1] || !fbProg_) return;
     glUseProgram(fbProg_);
     glUniform2f(uFbOffset_, dxPx / float(w_), -dyPx / float(h_));
@@ -1647,13 +1758,25 @@ void Renderer::feedbackBlit(int src, float dxPx, float dyPx, float r, float g, f
     else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, fbTex_[src & 1]);
-    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glDrawArrays(GL_TRIANGLES, first, count);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     ++stats.draws;
-    stats.triangles += 2;
+    stats.triangles += count / 3;
+}
+
+void Renderer::feedbackSettle(int src) {
+    if (fbTex_[src & 1]) feedbackDraw(src, 0, 0, 0, 0, 0, 0, kBlendAlpha, 6, 3);
+    glFlush();
+}
+
+void Renderer::feedbackPrepare() {
+    GLint bound = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+    ensureFeedbackFbo();
+    glBindFramebuffer(GL_FRAMEBUFFER, unsigned(bound));
 }
 
 void Renderer::feedbackEnd() {

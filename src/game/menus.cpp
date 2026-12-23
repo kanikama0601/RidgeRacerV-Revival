@@ -1336,7 +1336,7 @@ void Menus::gpRounds(const GrandPrix& g) {
         }
         sprite(30, float(at + 250), float(top + 96), col, -1, float(24 * (5 + k)));
     }
-    auto course = [&](int k) { return int(u32(words_->table(kGpCourses + uint32_t(16 * g.gp + 4 * k)))) % 7; };
+    auto course = [&](int k) { return int(u32(words_->table(kGpCourses + uint32_t(16 * g.row + 4 * k)))) % 7; };
     if (c >= 520) {
         const int b = f2i(127.f - ease(c - 520, 80, 127));
         std::string cls;
@@ -1391,7 +1391,7 @@ void Menus::grandPrix(const GrandPrix& g, const Team& t) {
     if (g.view == 4 && g.count >= 500)
         for (int k = 0; k < (g.gp == 4 ? 1 : 4); ++k) {
             const int p = roundPhase(g.count, k);
-            if (g.gp == 4 || p >= 1541 || p < 80) slotted(int(u32(words_->table(kGpCourses + uint32_t(16 * g.gp + 4 * k)))) % 7);
+            if (g.gp == 4 || p >= 1541 || p < 80) slotted(int(u32(words_->table(kGpCourses + uint32_t(16 * g.row + 4 * k)))) % 7);
         }
     hold();
     if (g.fade > 0) rect(left, 0, wide, 448, uint32_t(g.fade));
@@ -1863,7 +1863,7 @@ void Menus::courseIntro(const CourseIntro& c) {
 
     if (f >= 461) {
         // BGM selector bar (F_24e9c8).
-        const int dir = (c.bgm == c.bgmWas - 1 || c.bgm == c.bgmWas + 15) ? 1 : -1;
+        const int dir = (c.bgm == c.bgmWas - 1 || c.bgm == c.bgmWas + c.songs + 1) ? 1 : -1;
         const int xc = dir == 1 ? f2i(ease(c.bgmCount, 12, 640)) - 320 : f2i(ease(c.bgmCount, 12, -640)) + 960;
         const std::string curLabel = songLabel(c.bgm);
         const int cw = width(6, curLabel);
@@ -2330,68 +2330,6 @@ void Menus::saveFiles(const SaveFiles& s) {
     across(Renderer::kMenu, float(panel.x - 1), float(panel.y - 1), float(panel.w), float(panel.h), float(panel.u), float(panel.v), MenuArt::kW, MenuArt::kH, kGrey);
     guide(s.ask >= 0 ? 7 : s.busy ? 0 : s.prompt.empty() ? 2 : 11);
     info(s.info, kMemoryCardMessages);
-}
-
-// ---- RIDGE CITY FM ----
-
-// F_291cf8: the title, the time between two arrows. The original's letters there are of a
-// page this port does not read; the menus' own stand in for them, where it puts them.
-void Menus::fmTime(int at, int fade) {
-    if (!ready()) return;
-    backdrop();
-    side(Centre);
-    static const char* const kTimes[3] = {"DAY", "EVENING", "NIGHT"};  // 0x32da58, its 12-byte rows
-    const std::string title = "SELECT TIME OF DAY";                      // 0x32da80
-    const std::string item = kTimes[std::clamp(at, 0, 2)];
-    const float tx = 350 - art_.width(6, title.c_str()) / 2, ix = 320 - art_.width(6, item.c_str()) / 2;
-    text(6, tx + 2, 72, title, kBlack);
-    text(6, tx, 70, title, kGreen);
-    text(6, ix + 2, 222, item, kBlack);
-    text(6, ix, 220, item, kWhite);
-    arrow(82, 202, 24, 2, kBlack);
-    arrow(80, 200, 24, 2, kOrange);
-    arrow(562, 202, 24, 3, kBlack);
-    arrow(560, 200, 24, 3, kOrange);
-    if (fade > 0) rect(screenLeft(), 0, screenRight() - screenLeft(), 448, uint32_t(std::min(fade, 0x80)));
-}
-
-// F_2a50d8's words (F_2a47f0) and arrows (F_2a4a58): its line at 357, the track at (102, 336),
-// the artist across 368 (DRFTDVL's in two lines), the title in quotes across 392, [ REPEAT ]
-// to 566 at 338; with no program the station's. Each in colour 246 over 243 two lower.
-void Menus::radio(const Radio& r) {
-    if (!ready() || !r.shown) return;
-    side(Centre);
-    const int a = std::clamp(int(r.words * 128 + 0.5f), 0, 128);
-    auto faded = [&](uint32_t c) { return (c & 0xffffff00u) | uint32_t(int(c & 0xff) * a / 128); };
-    const uint32_t top = faded(colour(246)), under = faded(colour(243));
-    constexpr int kFont = 2;
-    auto say = [&](const std::string& s, float x, float y) {
-        text(kFont, x + 2, y + 2, s, under);
-        text(kFont, x, y, s, top);
-    };
-    auto centred = [&](const std::string& s, float y) { say(s, 320 - art_.width(kFont, s.c_str()) / 2, y); };
-    line(62, 357, 578, 357, faded(colour(137)), faded(colour(137)));
-    char b[32];
-    if (r.prog < 0) {
-        centred("76.5Mhz RIDGE CITY FM", 368);  // 0x32de18
-        say("TRACK: --", 102, 336);
-        centred("\"Music Player\"", 392);
-    } else {
-        std::snprintf(b, sizeof b, "TRACK: %02d", r.prog + 1);
-        say(b, 102, 336);
-        if (r.prog == 1) {  // too long for a line
-            centred("Takeshi Ueda", 359);
-            centred("(THE MADCAPSULEMARKETS)", 375);
-        } else {
-            centred(r.artist, 368);
-        }
-        centred("\"" + r.title + "\"", 392);
-        arrow(78, 376, float(12 + r.arrow[0]), 2, under);
-        arrow(76, 374, float(12 + r.arrow[0]), 2, top);
-        arrow(565, 376, float(12 + r.arrow[1]), 3, under);
-        arrow(563, 374, float(12 + r.arrow[1]), 3, top);
-    }
-    if (r.repeat) say("[ REPEAT ]", 566 - art_.width(kFont, "[ REPEAT ]"), 338);
 }
 
 }  // namespace rrv

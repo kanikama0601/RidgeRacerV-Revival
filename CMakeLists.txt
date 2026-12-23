@@ -13,7 +13,7 @@ add_library(rrv STATIC
   src/audio/audio.cpp src/audio/bank.cpp src/audio/mixer.cpp src/audio/music.cpp
   src/data/ambience.cpp src/data/car.cpp src/data/course.cpp src/data/courseintro.cpp src/data/disc.cpp src/data/gsmem.cpp src/data/hudart.cpp src/data/menuart.cpp src/data/lzss.cpp
   src/data/mesh.cpp src/data/opening.cpp src/data/road.cpp src/data/sequence.cpp src/data/showroom.cpp
-  src/game/carsound.cpp src/game/carspec.cpp src/game/effects.cpp src/game/factory.cpp src/game/menus_factory.cpp src/game/fm.cpp src/game/game.cpp src/game/hud.cpp src/game/loader.cpp src/game/menus.cpp src/game/namcologo.cpp src/game/opening.cpp src/game/pause.cpp src/game/replay.cpp src/game/rival.cpp src/game/save.cpp src/game/sequence.cpp src/game/title.cpp src/game/vehicle.cpp src/render/renderer.cpp)
+  src/game/carsound.cpp src/game/carspec.cpp src/game/effects.cpp src/game/factory.cpp src/game/menus_factory.cpp src/game/fm.cpp src/game/game.cpp src/game/hud.cpp src/game/loader.cpp src/game/menus.cpp src/game/namcologo.cpp src/game/opening.cpp src/game/pause.cpp src/game/present.cpp src/game/replay.cpp src/game/replayfile.cpp src/game/replays.cpp src/game/result.cpp src/game/menus_result.cpp src/game/menus_options.cpp src/game/menus_replays.cpp src/game/options.cpp src/game/rival.cpp src/game/save.cpp src/game/sequence.cpp src/game/title.cpp src/game/vehicle.cpp src/render/renderer.cpp)
 target_include_directories(rrv PUBLIC src)
 target_compile_options(rrv PRIVATE -Wall -Wextra)
 

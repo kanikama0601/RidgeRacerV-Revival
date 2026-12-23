@@ -15,6 +15,7 @@ struct ShowroomArt;
 struct Camera {
     Vec3 eye, at, up{0, 1, 0};
     float fovY = 0.75f;  // vertical; a wider screen shows more at the sides
+    float near = 0.3f;   // metres
 };
 
 struct CarPose {
@@ -23,6 +24,7 @@ struct CarPose {
     float spin[4] = {};  // wheel rotation, radians
     float lift[4] = {};  // wheels against the body, metres up
     float lamps[kLamps] = {};  // 0..1
+    bool fullOwn = false;      // lamps[kFullLamp] its own; else the full beam is lit as kHeadLamp
     float popup = 0;           // raised lamps, 0..1
     Mat4 shadowPlane;          // the shadow's outline to car space
     float shadowDepth = 0;     // how far below it the shadow reaches, metres
@@ -30,6 +32,11 @@ struct CarPose {
     Reflection reflection;
     bool mirrored = false;  // floor reflection: flips world Y and culling, keeps normals upright
     int envMap = 0;         // 0: course ambience, 1: showroom car map, 2: showroom engine map
+    // The presentation's light (F_228318): all of the car is darkened by the shade map, but for
+    // the band it lets through. World to the map, which is read at its x and y + 0.5. The
+    // showroom map it mirrors then faces the camera (F_2229a8).
+    bool shaded = false;
+    Mat4 shade;
 };
 
 class Renderer {
@@ -64,7 +71,8 @@ public:
     void drawCourse(const std::vector<uint16_t>& blocks);
     void drawCar(const CarPose& pose, int slot = 0);
     // `env`: what it mirrors, 1 the engines' map, 2 the trophies' and medals'.
-    void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env = 1);
+    void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env = 1,
+                    const Mat4* shade = nullptr);  // as CarPose::shade, and what it mirrors too
     void drawSpotlight(Vec3 centre, float halfSize);
     void drawArch(float zMetres, float fadeAlpha01);
 
@@ -84,9 +92,9 @@ public:
     void setCourseIntro(const CourseIntroData& intro);
     void resetCourseIntro();
     void clearCourseIntro();
-    // The flyover: the screen, in place of begin(); then, after the display, its pictures, with
-    // the next frame's spline index for the first.
-    void drawCourseIntro(int splineIndex, bool reverse);
+    // The flyover: the screen, in place of begin(); then, after the display, the next frame's
+    // pictures, with that frame's spline index.
+    void drawCourseIntro();
     void finishCourseIntro(int nextSplineIndex, bool reverse);
 
     enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kMenuLoading,
@@ -112,9 +120,13 @@ public:
                          float alphaRef = -1.f);
     void drawProjectedShadow(const std::vector<Vec3>& triangles, float groundY, Vec3 light);
     void feedbackClear();
+    void feedbackPrepare();  // makes the pictures ahead of their first use
     void feedbackBegin(int target, bool clearDepth = true);
     void feedbackBlit(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend = kBlendAlpha);
     void feedbackEnd();
+    // After a change of target: a draw that changes nothing, then glFlush, so that what is drawn
+    // next is kept (Vita3K drops the first scene after a change).
+    void feedbackSettle(int src);
 
     void beginHud();
     void rect(float x, float y, float w, float h, uint32_t rgba);
@@ -182,10 +194,14 @@ private:
     };
     void freeCar(CarGpu& g);
     void drawShadow(const CarPose& pose, const CarGpu& g);
+    void mirrorUp();
+    void mirrorView(const Vec3* at);
+    void bindShade();
+    void shadePart(const CarPart& p, const Mat4& world, const Mat4& shade);
     std::vector<CarGpu> cars_;
     struct EngineGpu { CarPart part; unsigned tex = 0; };
     std::vector<EngineGpu> engines_;
-    unsigned showroom_ = 0, showroomEnv_[3] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0, blankTex_ = 0;
+    unsigned showroom_ = 0, showroomEnv_[3] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
     const CourseIntroData* intro_ = nullptr;
     CourseIntroView introView_;
@@ -195,7 +211,7 @@ private:
     unsigned introFbo_[2] = {}, introTex_[2] = {}, introDepth_ = 0;
     int uIntroScale_ = -1, uIntroBlitAlpha_ = -1;
     int introW_ = 0, introH_ = 0;
-    bool introReady_ = false, introPrepared_ = false, introPending_ = false;
+    bool introReady_ = false, introPending_ = false;
     unsigned dynProg_ = 0, dynVbo_ = 0, fbProg_ = 0, fbVbo_ = 0;
     int uDynMvp_ = -1, uDynAlphaRef_ = -1, uFbOffset_ = -1, uFbTint_ = -1;
     std::vector<unsigned> dynTex_;
@@ -204,6 +220,7 @@ private:
     unsigned prevFbo_ = 0;
     bool fbBound_ = false;
     void ensureFeedbackFbo();
+    void feedbackDraw(int src, float dxPx, float dyPx, float r, float g, float b, float a, HudBlend blend, int first, int count);
     enum IntroPart { kFillB, kFillA, kScreen, kBuildings, kRoad, kMarkers, kEnd };
     size_t introAt_[kEnd + 1] = {};
     void ensureIntroFbo();
@@ -213,7 +230,10 @@ private:
     void blitIntro(int picture, float alpha);
     void startIntroPicture(int picture);
     unsigned sky_ = 0, scenery_[3] = {};
-    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow; } car_{};
+    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, axes; } car_{}, showCar_{};
+    const CarProgram* carNow_ = &car_;  // the race's, or the menus' (bindShowroom)
+    unsigned shade_ = 0, shadeTex_ = 0;
+    int uShadeMvp_ = -1, uShadeMap_ = -1;
     Vec3 haze_;         // colour
     float hazeScale_ = 0, hazeStart_ = 0;  // share of it = depth * scale - start
     Mat4 view_, proj_, vp_;

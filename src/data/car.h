@@ -19,7 +19,9 @@ struct CarVertex {
 static_assert(sizeof(CarVertex) == 32, "vertex layout is shared with the GPU");
 
 // Lamps lie on top of the body and are added to it in the colour they shine with.
-enum Lamp { kHeadLamp, kTailLamp, kBrakeLamp, kNightLamp, kFlashLamp, kBrakeDisc, kLamps };
+// kHeadLamp is lamp row 4 (type 14), kFullLamp row 0 (type 10): the same in a race, apart in
+// the new car's presentation (F_228d38: dipped and full beam).
+enum Lamp { kHeadLamp, kTailLamp, kBrakeLamp, kNightLamp, kFlashLamp, kBrakeDisc, kFullLamp, kLamps };
 
 // Car space: origin on the rear axle, -z ahead. Textures are premultiplied by alpha.
 struct Car {

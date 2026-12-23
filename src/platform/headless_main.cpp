@@ -61,15 +61,15 @@ int main(int argc, char** argv) {
         if (!g.select(std::atoi(argv[3]), std::atoi(argv[4]))) { std::puts(g.error().c_str()); return 1; }
         if (std::getenv("RRV_INTRO")) g.startIntro();
         else if (std::getenv("RRV_ENDING")) g.startEnding();
-        else if (const char* a = std::getenv("RRV_AWARD")) {  // "mode,which,place": a race so ended
-            int v[3] = {0, 0, 1};
-            std::sscanf(a, "%d,%d,%d", v, v + 1, v + 2);
-            g.startAward(v[0], v[1], v[2]);
+        else if (const char* a = std::getenv("RRV_AWARD")) {  // "mode,which,place[,round]": a race so ended
+            int v[4] = {0, 0, 1, -1};
+            std::sscanf(a, "%d,%d,%d,%d", v, v + 1, v + 2, v + 3);
+            g.startAward(v[0], v[1], v[2], v[3]);
         }
         else if (std::getenv("RRV_MENU")) g.skipBoot();
         else g.skipMenus();
     }
-    if (const char* fm = std::getenv("RRV_FM")) g.startRadio(std::atoi(fm));  // RIDGE CITY FM at that time of day
+    if (const char* fm = std::getenv("RRV_FM")) g.startRadio(std::atoi(fm), std::strchr(fm, ',') ? std::atoi(std::strchr(fm, ',') + 1) : -1);  // RIDGE CITY FM at that time of day[,course]
     const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
     const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
 
@@ -126,12 +126,16 @@ int main(int argc, char** argv) {
                 case 'a': in.accept = true; break;
                 case 'b': in.back = true; break;
                 case 'c': in.camera = true; break;
+                case 'q': in.next = true; break;
                 case 'u': in.up = true; break;
                 case 'd': in.down = true; break;
                 case 'l': in.left = true; break;
                 case 'r': in.right = true; break;
                 default: break;
             }
+            if (now)  // CONTROLLER's buttons
+                for (int key = 0; key < Settings::kKeys; ++key)
+                    if (*end == "XOSTQEudVW"[key]) in.key = key;
             k = *end ? end + 1 : end;
             while (*k == ',') ++k;
         }
@@ -141,7 +145,14 @@ int main(int argc, char** argv) {
             g.audio().mix(sound, 800);
             std::fwrite(sound, 4, 800, pcm);
         }
-        g.draw();
+        // RRV_FAST: only the frames a picture is taken of are drawn.
+        bool pictured = f / 60.f >= next;
+        for (const char* k = std::getenv("RRV_SHOTS"); k && *k && !pictured;) {
+            char* end;
+            pictured = std::strtol(k, &end, 10) == f;
+            k = *end ? end + 1 : end;
+        }
+        if (pictured || !std::getenv("RRV_FAST")) g.draw();
         const Camera view = g.camera();
         const Vec3 look = norm(view.at - view.eye);
         pitch[f % 3] = std::asin(look.y);

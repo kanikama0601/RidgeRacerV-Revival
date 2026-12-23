@@ -23,6 +23,7 @@
 #include "game/opening.h"
 #include "game/pause.h"
 #include "game/replay.h"
+#include "game/replayfile.h"
 #include "game/rival.h"
 #include "game/save.h"
 #include "game/sequence.h"
@@ -37,7 +38,8 @@ struct Input {
     // Pressed this frame:
     bool accept = false, back = false, start = false, camera = false, next = false, gearbox = false, left = false, right = false, up = false, down = false;
     // Held: for DESIGN's sliders, and GARAGE's view, nearer or farther and higher or lower.
-    bool heldLeft = false, heldRight = false, nearer = false, farther = false, raise = false, lower = false;
+    bool heldLeft = false, heldRight = false, heldUp = false, heldDown = false, nearer = false, farther = false, raise = false, lower = false;
+    int key = -1;  // a button pressed, of Settings::Key: for CONTROLLER
 };
 
 class Game {
@@ -57,18 +59,19 @@ public:
     void startTitle();
     void startIntro();
     // RIDGE CITY FM, as from its screen; below 0, its SELECT TIME OF DAY.
-    void startRadio(int time) {
+    void startRadio(int time, int course = -1) {
         if (time < 0) { toFmTime(); return; }
         fmTime_ = time;
-        startFm();
+        startFm(course);
     }
     bool loading() const { return state_ == Menu && screen_ == kLoading; }
     void stopLoading() { loader_.finish(); }  // the read open() began behind the logo
     void startEnding();
-    void startAward(int mode, int which, int place);
+    void startAward(int mode, int which, int place, int round = -1);
     void setSong(int song) { song_ = song; }  // 0: the course's, 1 to 14, 15: none
     void update(const Input& in, float seconds);
     void draw();
+    void drawFrame();  // all but BRIGHTNESS over it
 
     Camera camera() const;
     const Vehicle& vehicle() const { return v_; }
@@ -79,6 +82,8 @@ public:
     bool replaying() const { return replay_; }
     const Effects& effects() const { return effects_; }
     bool manual() const { return manual_; }
+    const Settings& settings() const { return saved_.settings; }
+    bool driving() const { return state_ != Menu && state_ != Paused && !radio_ && !replay_; }
     // For the platform's two sound threads: one reads, one plays.
     Audio& audio() { return audio_; }
     bool showStats = false;
@@ -93,12 +98,15 @@ private:
                   kTop, kModes, kRaceModes, kOptions, kMessage, kSetup, kGpSelect, kTaClass, kPickCourse, kTimeOfDay, kCarClass, kCarSelect, kCourseIntro, kDuelSelect,
                   kDifficulty, kSaveAsk, kSaveFiles, kEntry, kWelcome, kIntro, kEnding, kLoading, kFmTime, kReport,
                   // The factory's (factory.cpp), and what is won after a race.
-                  kGarageList, kGarageView, kRecordView, kDesignList, kPaintShop, kNumberEntry, kAward };
+                  kGarageList, kGarageView, kRecordView, kDesignList, kPaintShop, kNumberEntry, kAward,
+                  kReplays,    // the replays kept (replays.cpp)
+                  kResult,     // how the race went (result.cpp)
+                  kPresent };  // the new car's and engine's presentation (present.cpp)
     // SELECT GAME MODE's choices, in the original's order.
     enum Factory { kRace, kDesign, kGarage, kRecord, kSave, kOption, kFactoryExit, kFactory_ };
     // The original's modes, in its order of SELECT RACE MODE (the PYLON CHALLENGE is not here).
     enum Mode { kGrandPrix, kDuel, kTimeAttack, kPylon, kFreeRun, kTrial, kPacMan, kModeExit, kModes_ };
-    enum Option { kGearbox, kMusic, kView, kRadio, kOptionExit, kOptions_ };
+    enum Option { kPadSetup, kSoundSetup, kBrightness, kRadio, kReplayFiles, kOptionExit, kOptions_ };
     void menu(const Input& in);
     void menuHud();
     void toScreen(Screen s);
@@ -121,10 +129,10 @@ private:
     void startCarSelect();   // then it comes in, from its start
     void carSelectFrame();   // what it does each frame
     // The car select's recording and its tune (0x1e2f060 counts the frames from the black's
-    // first): counted through the car select, the loading after it and the course intro.
+    // first): counted through the car select and the course intro after it.
     void showroomFrame();
     void stopShowroom();     // F_29fc78: the recording ends; the count stops
-    void toCourseIntro();
+    void toCourseIntro(int course, int time);  // the race's course and time of day, read before the race
     void courseIntroFrame();
     void startCountdown();
     int introDefaultBgm() const;
@@ -169,16 +177,62 @@ private:
     // What a race leaves in the team's books (factory.cpp), and the screens of what is won.
     void keepResult(bool finished);
     void pushPast(int kind, int sub, int result, int ms, int best);
+    // The race's own result (result.cpp): F_26bf20 a Grand Prix's, F_26d6c0 a duel's, F_26f480
+    // Time Attack's, F_2705a8 a free run's, F_271828 the 99 Trial's, F_272c78 PAC-MAN's.
+    void keepTimes(bool finished);  // what it shows, as the race ends
+    void toResult();
+    void resultFrame();
+    void resultState(int state);
+    void resultHud();
+    void resultReplay();            // REPLAY chosen
+    void raceAgain();               // RETRY chosen
+    void leaveResults();            // to what comes after, the race's cars let go
+    void toRaceModes();
+    void withRivals(std::function<void()> then);
+    int resultLetters(const Input& in);  // the ranking's name
+    void nameRanks();
+    Menus::Result rs_;
+    enum { kRsFirst, kRsRace, kRsQuit, kRsOver, kRsName, kRsRanks, kRsLost };
+    int rsState_ = 0, rsPhase_ = 0;  // which of its steps (0x1e2f044); 0 coming in, 1 there, 2 going (0x1e2f068)
+    int rsSplits_[3] = {}, rsRecord_[3] = {};  // the sectors of the race's best lap; the record's before it
+    int rsHeldFor_ = 0;
+    int rsAward_ = -1;               // the model of what was won, for each time it is shown
+    bool rivalsUnloaded_ = false;    // the award has taken their place in the renderer
+    // The finish's wait and the replay's two ends: the white over the last 120 of 240 frames
+    // (F_2126a8), what lifts over the replay's first 120 and the black over its last (F_216628).
+    int finishFrame_ = 0, replayIn_ = 0, replayOut_ = 0;
+    bool replayFromBlack_ = false;
     void toAward(Screen next);   // the award, if any, the question, then `next`
     void toAwardAsk();
     void awardFrame();
     Camera stageCamera() const;
     void drawStage(const Camera& view);
+    // ---- OPTION (options.cpp) ----
+    void toOptions(int choice);  // its list, from its start
+    void toOptionPage(int page);
+    void fromOptionPage();
+    void stepOptionCount(bool leaving);
+    void optionsFrame();
+    void drawOptions();
+    void useSettings();
+    void keepSettings();
+    void stepSong(int by);
+    bool songOpen() const;
+    void introSong();
+    int opPage_ = 0, opState_ = 0;  // of Menus::Options::Page; 0 coming in, 1 there, 2 and 3 leaving
+    int opCount_ = 0, opFade_ = 0, opRow_ = 0, opRowCount_ = 0;
+    bool opWaiting_ = false;
+    Settings opWas_;               // as the screen found them
+    int opSong_ = 0;
+    Voice opVoice_;
+    Input opKeys_;
     // ---- RIDGE CITY FM (fm.cpp): OPTIONS' screen 11 (F_291ef8), the rivals' own run (race
     // type 8, F_218fb0) and the DJ over it (F_2a5378) ----
     void toFmTime();          // SELECT TIME OF DAY, from its start
     void fmTimeFrame();       // what it does each frame
-    void startFm();           // the run, read behind NOW LOADING
+    void startFm(int course = -1);  // -1: one that has the time of day
+    int pickFmCourse() const;
+    bool readFmRivals(std::vector<uint8_t>& f);           // the run, read behind NOW LOADING
     void fmRun();             // then begun
     void fmFrame();           // the run's frame, after the cars
     void leaveFm();
@@ -257,7 +311,9 @@ private:
         Page logo;
         bool ok = false, hasLogo = false;
     };
-    bool readCourse(CourseRead& c, int course, int time);
+    bool readCourse(CourseRead& c, int course, int time, bool reverse);
+    bool readWay(CourseRead& c, int course, int time, bool reverse);
+    void useWay(CourseRead& c);
     void useCourse(CourseRead& c, bool pagesLater = false);  // later: by Renderer::addCoursePages
     bool readCar(CarRead& k, int car, const Look& look);
     bool useCar(CarRead& k);
@@ -266,9 +322,11 @@ private:
     void useRivalCar(RivalsRead& r, size_t k);  // to the GPU, and what it holds let go
     void useRivals(RivalsRead& r);
     void loadCourseStep(int course, int time);  // adds the steps, when the course is another
-    // The race after SELECT YOUR CAR, or a Grand Prix's next: its course, the player's car,
-    // the rivals (with `rivals`) and the course's introduction; then `then`.
+    // The race, behind NOW LOADING: its course, the player's car and the rivals (with
+    // `rivals`); then `then`, and the race begins (the radio's run is begun by `then`).
     void loadRaceThen(int course, int car, int time, bool rivals, std::function<void()> then);
+    // The course introduction, then loadRaceThen() with these.
+    void introThenRace(int course, int car, int time, bool rivals, std::function<void()> then);
     void toLoading(std::function<void()> then);
     void loadingFrame();
     static void strip(Car& c);  // what the GPU holds need not be kept twice
@@ -281,11 +339,16 @@ private:
     bool showsGaps() const { return mode_ == kGrandPrix || mode_ == kTrial; }
     static constexpr int kRaceLaps = 3;
     void step(const Controls& c);
-    void resetRace();
-    void startReplay();
+    void drive(const Controls& c, Vehicle::Phase phase);  // all the cars, a frame
+    void resetRace(bool quiet = true);  // quiet: what is being said ends, and what waits to be is dropped
+    void startReplay(bool again = false);  // `again`: from the result, out of black
     void startDrive();
     // music: switch to the menu tune. Loading a race keeps what plays (the car select's tune runs on into the course intro).
     void toMenu(bool music = true);
+    // The echoes' depth the original asks for outside a race: from the title on (F_299738), and
+    // while a race is read or the awards are shown (F_299ca0, F_299800).
+    static constexpr int kMenuEcho = 0x3fff, kRaceEcho = 0x1fff;
+    void echo(int depth);
     void playSong();
     enum Beep { kMove = 0, kBack = 1, kChoose = 2, kTick = 3, kType = 4, kErase = 5, kNotice = 6, kExtend = 7, kWhoosh = 8, kRound = 9, kPage = 10, kOpen = 11 };  // of the menus' bank
     void beep(Beep b, int volume = 65535, int pan = 64) { audio_.voices.play(beeps_, b, Mixer::kPlain, volume, pan, true); }
@@ -337,6 +400,7 @@ private:
     void toWelcome();
     void welcomeFrame();
     void toReport();
+    void reportScreen();
     void reportFrame();
     Menus::Team team() const;
     void countDriven();  // F_24d458 as a race is left
@@ -356,6 +420,7 @@ private:
     bool gpTables();                  // false: this disc keeps them elsewhere
     int gpRaces(int gp) const;
     bool gpPlayable(int gp) const;
+    bool backwards() const;  // whether the race chosen runs its course backwards
     bool startGp();                   // its first race
     bool loadRace(bool drive = true);  // the course and rivals of race gpRace_
     bool loadRivals();
@@ -379,8 +444,13 @@ private:
     void drawRivals(const Camera& view);
     static constexpr int kGps = 6, kGpRaces = 4, kRivals = 13;
     // RIDGE CITY FM's run: course 2 (F_213c20), its rivals' table 35 + course + 104 (F_21a3b0).
-    static constexpr int kFmCourse = 2, kFmRivalFile = 104 + 35 + kFmCourse;
+    static constexpr int kFmCourse = 2, kFmRivals = 104 + 35, kFmCars = 11;
     GpRace gpRace_[kGps][kGpRaces];
+    // The tables' seventh row (courses and times only): EXTRA's first three GPs' once five are
+    // won in turn (F_281f58, F_262508: row 6 when 0x1e2b9be >= 5 and 0 < GP < 4).
+    GpRace gpLate_[kGpRaces];
+    int gpRow(int gp) const { return saved_.gpProgress >= 5 && gp > 0 && gp < 4 ? 6 : gp; }
+    const GpRace& gpRound(int gp, int k) const { return gpRow(gp) == 6 ? gpLate_[k] : gpRace_[gp][k]; }
     int gpLapTable_[kGps] = {};
     bool gpRead_ = false;
     int gp_ = 0, gpAt_ = 0, gpLaps_ = 3;
@@ -442,8 +512,7 @@ private:
     // 0 while its black lifts by 4 of 0x80 a frame (0x332688), 1, 2 while it falls again
     // (0x332684); the information's message. Kept from one time to the next, as the original
     // keeps them: the way EXTRA's series last turned (0x3327a8) and the frames since, from
-    // which its message is shown again (0x3327ac). This game has every class and series open,
-    // but for the one that runs its courses backwards.
+    // which its message is shown again (0x3327ac).
     int gpState_ = 0, gpCount_ = 0, gpMoved_ = 0, gpOut_ = 0, gpClass_ = 0, gpSeries_ = 0;
     int gpFadeState_ = 0, gpIn_ = 0x80, gpGoing_ = 0, gpInfo_ = 0;
     int gpDir_ = 1, gpTimer_ = 0;
@@ -485,6 +554,60 @@ private:
     bool pickChosen_ = false;   // the car is then chosen for the course chosen there
     // SELECT YOUR CAR: showroom cars, engine slots, camera and state machine.
     struct ShowroomItem { int carId[2] = {}; int engines = 1; };
+    std::vector<ShowroomItem> carList() const;  // the cars SELECT YOUR CAR offers, of those the team has
+    bool hasCar(int off) const;  // one of the six of a grade had everywhere (F_2751a8)
+    void openSecondEngines();
+    // The new car's and engine's presentation (present.cpp; issue #57).
+    struct Shot { int frames = 0, advance = 0; float from[25] = {}, to[25] = {}; };  // 240 bytes on the disc
+    // The eye's distance and turn, the thing's place and turn, and its light's place, turn and
+    // size (the shot's fifth and sixth vectors and its last number).
+    struct ShotAt { Vec3 offset, look, at, turn, lightAt, lightTurn; float lightSize = 1; };
+    struct Cue { int frame; uint8_t lamp, how; };
+    // 0x1ddf730's: the head lamps (1 dipped, 2 full), brake and the third; their light (of 255),
+    // and the full beam's length.
+    struct PresentLamps { int head = 0, brake = 0, aux = 0, hi = 0, lo = 0, tail = 0, stop = 0, night = 0; float beam = 0; };
+    struct Present {
+        int car = 0, body = 0, engine = 0;
+        bool engineOnly = false, carRead = false, engineRead = false;
+        float midZ = 0;
+        std::vector<Shot> carShots, engineShots;
+        std::vector<Cue> cues;
+        uint8_t lampStart[3] = {};
+        std::shared_ptr<const Bank> bank;
+        int part = 0, frame = 0, shown = 0;  // 1 the car, 2 the engine, 3 after; 0x1e2f05c
+        int faded = 0, in = 128, out = 0, fadeIn = 0, fadeOut = 0, after = 0;
+        bool saidMore = false;
+        PresentLamps lamps;
+        // GARAGE's PRESS START FOR DEMO (F_27ac28 states 20-27): one part only, no words, the
+        // car or engine GARAGE has read, then back to its view.
+        bool demo = false;
+        int carSlot = 16, engineSlot = 0;
+    };
+    Present present_;
+    // F_27ac28's demo states as GARAGE's view stays: 20 the car's shots being read, 24 the
+    // engine's tune held, 25 its shots being read; 0 none. `garageTune_` counts up to the
+    // menus' tune coming back (0x1e2f0a0 from -120).
+    int garageDemo_ = 0, garageDemoCount_ = 0, garageTune_ = 0;
+    void toGarageDemo();
+    void garageDemoFrame();
+    void backFromDemo();
+    void tuneAfterDemo();
+    void takeCarShots(const std::vector<uint8_t>& shots);
+    static std::vector<Shot> readShots(const std::vector<uint8_t>& f);
+    static ShotAt shotAt(const Shot& s, int t);
+    Camera shotCamera(const ShotAt& a) const;
+    static Mat4 shotLight(const ShotAt& a);
+    void presentFlares(const Camera& c, const Mat4& world, const Mat3& toWorld, int car, float full);
+    void readPresent();
+    int presentLength() const;
+    void presentSay(int id);
+    void presentMusic();
+    void toPresent();
+    void presentLamps();
+    void presentShots(int t, int& cur, int& curAt, int& next, int& nextAt, float& alpha) const;
+    void presentFrame();
+    void drawPresentCar(const ShotAt& a);
+    void drawPresent();
     // Each car of the screen, read before it comes in and again when the paint changes; in the
     // renderer from kShowroomSlot (after the rivals'), its engines from 0, two to a car.
     struct ShowroomCar { Car car; Look look; float wheelY = 0, midZ = 0; };
@@ -496,13 +619,15 @@ private:
     std::vector<ShowroomCar> showroomCars_;
     int csPhase_ = 0, csCount_ = 0, csConfirmCount_ = 0, csAt_ = 0, csEngAt_ = 0, csTransAnim_ = 0;
     CsFade csFadeState_ = kCsIntro;
+    int modeRefused_ = 0, modeRefusedFor_ = 0;  // SELECT RACE MODE's message for a mode refused (F_2751a8: 39, 49), and its frames
     int csFade_ = 128, csSceneFade_ = 128, csOut_ = 0, csInfo_ = 63, csGuide_ = 1, pendingCourse_ = 0, pendingTime_ = 0;
     float csCamZ_ = -1800, csCamPitch_ = -kPi * 0.5f, csCamDistOff_ = -73.6f;
     Input csKeys_;
     CourseIntroData courseIntro_;
     int ciFrame_ = 0, ciSpline_ = 0, ciBgm_ = 2, ciBgmWas_ = 2, ciBgmCount_ = 12, ciBgmBar_ = 0, ciFade_ = 0;
     bool ciStarting_ = false, ciHasLogo_ = false, ciReverse_ = false;
-    bool introRead_ = false;  // the course introduction and its logo, read behind NOW LOADING
+    int ciCourse_ = 0, ciTime_ = 0;  // the course introduced (not yet read for the race)
+    std::function<void()> afterIntro_;  // what follows the introduction: the race's loading
     Input ciKeys_;
     int preRaceFrame_ = 0, preRaceWhite_ = 0, preRaceAudioTimer_ = 0;
     bool preRaceSkipping_ = false, cameFromPreRace_ = false;
@@ -649,12 +774,44 @@ private:
     struct Grid { Vehicle car; std::vector<Rival> rivals; int frame = 0; } replayGrid_;
     size_t replayAt_ = 0;
     bool replay_ = false;
+    // ---- Replays kept in files (replays.cpp) ----
+    static constexpr int kReplaySlots = Menus::Replays::kFiles;
+    ReplayFile replaySlot(int k) const;
+    void tapeStart();
+    void tapeEnd();
+    void saveReplay();
+    std::string replayNote() const;  // what the replay's lower band says of saving it
+    void toReplays(int at = 0);
+    void readReplays();
+    void replaysFrame();
+    void leaveReplays();
+    void watchReplay(int slot);
+    void watchGrid(std::shared_ptr<ReplayData> d);
+    void stopWatching(bool failed = false);
+    int gridSteps_ = 0;       // frames run on the grid since the race was set up, before its countdown
+    ReplayData tape_;         // the last race driven, but for its controls (record_)
+    int tapeSlot_ = -1;       // the file it was saved in
+    int tapeFull_ = -1;       // no file empty: the one to be replaced if asked for again
+    bool tapeFailed_ = false;
+    Menus::Replays rv_;
+    // Watching one: how its car is dressed, and what is put back after. `watched_`: the course
+    // and car read are a replay's, not the player's own (home_).
+    bool watching_ = false, watched_ = false;
+    Look watchLook_;
+    struct Home { int course = 0, time = 0, car = 0; } home_;
+    struct Was {
+        Mode mode = kTimeAttack;
+        int gp = 0, gpAt = 0, gpLaps = 3, duel = 0, taClass = 0, difficulty = 0, song = 0, finishPlace = 0;
+        bool taClassChosen = false, manual = false;
+        GpResult gpResult = kGpRacing;
+    } was_;
     int replayView_ = 0;                // 0, 1: the original's cameras, 2: behind the car
-    float finished_ = 0, result_ = 0;   // seconds since the finish; the race's time
+    float result_ = 0;                  // the race's time
     std::vector<uint16_t> blocks_;
     std::vector<uint8_t> mark_;
     // RIDGE CITY FM. The original's names are kept by each.
     struct Dj {
+        int frames = 0;       // 0x332d08
         int state = 0;        // 0x332d28: 0 begin, 10 on, 20 gone
         int show = 3;         // 0x332cb8: the show's state (F_2a4090's table 0x32ddc0)
         int prog = -1;        // 0x332cbc: the program on, -1 none
@@ -688,7 +845,13 @@ private:
     Voice djVoice_, djPairVoice_[2];
     bool radio_ = false;      // the run is the radio's
     int fmTime_ = 0, fmMode_ = 0;  // the time chosen (0x1e2f06c); the mode it was before
-    int fmState_ = 0, fmCount_ = 0, fmFade_ = 0, fmIn_ = 0;
+    int fmState_ = 0, fmCount_ = 0, fmFade_ = 0, fmIn_ = 0, fmPressed_ = -1;
+    int fmCourse_ = -1;  // the run's, and the last one's until the next
+    int fmFrom_ = -1;    // the player's own course, kept in the save till a race is read
+    int fmHeld_ = 0;     // frames the car has been followed
+    int fmCar_ = 0;                          // the rival the camera and the ear follow (this port's own)
+    std::vector<CarSound::Engine> fmEngines_;  // the rivals'
+    void fmFollow(int car);
     Input fmKeys_;            // pressed since the last frame
     // The pause (F_25ce70) and the keys for its next frame; a Grand Prix's chances left
     // ([0x1e2b980]: 3 as one starts, one fewer for each retire), every lap's time so far.

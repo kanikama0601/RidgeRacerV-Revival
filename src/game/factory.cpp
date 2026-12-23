@@ -129,6 +129,7 @@ void Game::garageFrame() {
         if (in.accept || in.start) {
             beep(kChoose);
             int won = 1;
+            if (list_.at < 2) won = int(std::count_if(saved_.carState, saved_.carState + SaveData::kCars, [](int8_t v) { return v >= 2; }));
             if (list_.at == 2) won = int(std::count_if(saved_.trophy, saved_.trophy + SaveData::kAwards, [](int v) { return v > 0; }));
             if (list_.at == 3) won = int(std::count_if(saved_.medal, saved_.medal + SaveData::kAwards, [](int v) { return v > 0; }));
             if (!won) {
@@ -158,10 +159,13 @@ void Game::toGarageView(Menus::Show show, int cls) {
     showing_.clear();
     showAt_ = showWas_ = showCount_ = 0;
     showX_ = showZoom_ = showTilt_ = 0;
+    // F_27ac28: the cars the team has everywhere, of the class or all.
     if (show == Menus::kShowCar) {
-        for (int i = cls == 2 ? 18 : cls; i < (cls == 2 ? kCarCount : 18); i += cls == 2 ? 1 : 3) showing_.push_back(i);
+        for (int i = cls == 2 ? 18 : cls; i < (cls == 2 ? kCarCount : 18); i += cls == 2 ? 1 : 3)
+            if (saved_.has(i)) showing_.push_back(i);
     } else if (show == Menus::kShowEngine) {
-        for (int i = 0; i < kCarCount; ++i) showing_.push_back(i);
+        for (int i = 0; i < kCarCount; ++i)
+            if (saved_.has(i)) showing_.push_back(i);
     } else {
         const auto& won = show == Menus::kShowTrophy ? saved_.trophy : saved_.medal;
         for (int i = 0; i < SaveData::kAwards; ++i)
@@ -247,8 +251,16 @@ void Game::garageViewFrame() {
     if (in.lower) showTilt_ = std::min(showTilt_ + 0.01f, l[2]);
     if (in.raise) showTilt_ = std::max(showTilt_ - 0.01f, l[3]);
     showX_ += (float(showAt_) * (show_ == Menus::kShowCar ? 150.f : 240.f) - showX_) * 0.125f;
+    // L27b774: the tune after a demo, 120 frames on.
+    if (garageTune_ < 0) tuneAfterDemo();
+    if (garageDemo_) { garageDemoFrame(); return; }
     if (fa_.coming()) return;
     if (fa_.state == 1) {
+        // START for the presentation of what is shown (states 16 and 17 to 24 and 20).
+        if (in.start && (show_ == Menus::kShowCar || show_ == Menus::kShowEngine) && !showing_.empty()) {
+            toGarageDemo();
+            return;
+        }
         const int to = showAt_ + (in.right ? 1 : 0) - (in.left ? 1 : 0);
         if (to != showAt_ && to >= 0 && to < int(showing_.size())) {
             showWas_ = showAt_;
@@ -352,9 +364,13 @@ void Game::toRecord() {
     toScreen(kRecordView);
     fa_ = {};
     rec_ = {};
-    // F_286c50 counts what is owned: all is here. Every third is another's second engine.
-    rec_.engines = kCarCount;
-    for (int i = 0; i < kCarCount; ++i) rec_.cars += i % 3 != 2;
+    // F_286c50 counts what is owned (0x1e2ba08 at 2 or more): every one an engine, and a car
+    // unless it is the third of its three (another's second engine).
+    for (int i = 0; i < kCarCount; ++i)
+        if (saved_.has(i)) {
+            ++rec_.engines;
+            rec_.cars += i % 3 != 2;
+        }
     const int sheets[Menus::kRecordPages] = {1, std::min(int(saved_.raced), SaveData::kHistory), 1, SaveData::kDuels, kCourseCount, kCourseCount, kCourseCount, 1, 1, 1};
     for (int k = 0; k < Menus::kRecordPages; ++k)
         if (sheets[k] > 0) rec_.pages.push_back({k, sheets[k]});
@@ -443,6 +459,7 @@ void Game::toNames() {
 // F_28d950 with what it reads: the car last driven, or (its own colours) the first.
 void Game::toPaintShop() {
     ds_ = {};
+    ds_.patterns = std::clamp(int(saved_.patterns) + 1, 1, 3);
     paintShopCars();
     designWas_ = saved_.design;
     dsPaintWas_ = saved_.paint;
@@ -456,9 +473,12 @@ void Game::toPaintShop() {
     });
 }
 
-// The six standard bodies (0x303990's even names).
+// The standard bodies (0x303990's even names) of the cars the team has everywhere (F_28d950);
+// with none, the list's first place, zero, is the first body.
 void Game::paintShopCars() {
-    for (int k = 0; k < 6; ++k) ds_.cars.push_back(2 * k);
+    for (int k = 0; k < 6; ++k)
+        if (saved_.has(3 * k)) ds_.cars.push_back(2 * k);
+    if (ds_.cars.empty()) ds_.cars.push_back(0);
 }
 
 void Game::readPaintCar(std::function<void()> then) {
@@ -577,7 +597,8 @@ void Game::paintShopFrame() {
     } else if (ds_.panel == D::kColour) {
         colourStep(in, there);
     } else {
-        const int n = ds_.panel == D::kSamples ? 4 : ds_.panel == D::kCar ? int(ds_.cars.size()) : 3;
+        // The patterns: as many as are open (F_28cac0: 0x1e2ba26 + 1).
+        const int n = ds_.panel == D::kSamples ? 4 : ds_.panel == D::kCar ? int(ds_.cars.size()) : ds_.panel == D::kPattern ? ds_.patterns : 3;
         cursor(n);
         // All but the car change as the choice moves.
         if (ds_.panel == D::kPattern) d.pattern = uint8_t(ds_.at);
@@ -720,7 +741,7 @@ void Game::pushPast(int kind, int sub, int result, int ms, int best) {
     p.sub = uint8_t(sub);
     const uint8_t* entry = disc_.table(0x303848 + uint32_t(12 * carId_));
     p.car = entry ? uint8_t(u16(entry)) : 0;
-    p.course = uint8_t(courseId_ + (mode_ == kGrandPrix && gp_ == 3 ? kCourseCount : 0));
+    p.course = uint8_t(courseId_ + (backwards() ? kCourseCount : 0));
     p.result = uint8_t(result);
     p.ms = ms;
     p.best = best;
@@ -731,6 +752,7 @@ void Game::pushPast(int kind, int sub, int result, int ms, int best) {
 // what is won. `finished`: false when the time ran out.
 void Game::keepResult(bool finished) {
     if (radio_ || replay_) return;
+    keepTimes(finished);
     aw_ = {};
     awTrophy_ = false;
     awFile_ = -1;
@@ -749,20 +771,51 @@ void Game::keepResult(bool finished) {
                 points += std::max(0, 4 - gpRanks_[k]);
             }
             const bool perfect = noRetry && (gp_ == 4 ? gpRanks_[0] == 0 : first);
-            if (!saved_.gpWins[gp_]) {
-                if (gp_ == 2) saved_.lowerNumber(noRetry ? 20 : 15);
-                else if (gp_ == 4) { if (gpRanks_[0] == 0) saved_.lowerNumber(10); }
-                else if (gp_ == 5) { if (gpRanks_[0] == 0) saved_.lowerNumber(20); }
-                else {
-                    if (points) saved_.lowerNumber(points);
-                    if (perfect) saved_.lowerNumber(5);
-                }
-            }
             if (saved_.gpWins[gp_] < 99) ++saved_.gpWins[gp_];
             if (perfect) saved_.gpPerfect[gp_] = 1;
             saved_.trophy[gp_] = 1;
             if (gp_ == 5) saved_.addEvent(8, 0, 0, 0);
             else saved_.addEvent(7, gp_ != 0, 5 * difficulty_ + gp_, 0);
+            // The car it was won with, if not yet had everywhere, is the team's (shown after
+            // the report); the BASIS GP's also brings its EXTRA car to the Grand Prix and the
+            // second pattern, the second engines' GP the third (events 50, 51).
+            const int c = saved_.newCar;
+            if (saved_.newCarFlag == 0 && c >= 0 && c < SaveData::kCars && saved_.carState[c] < 2) {
+                saved_.newCarFlag = 1;
+                saved_.carState[c] = 2;
+                if (gp_ == 0) {
+                    if (!saved_.patterns) saved_.patterns = 1;
+                    if (c + 1 < SaveData::kCars && saved_.carState[c + 1] == 0) saved_.carState[c + 1] = 1;
+                }
+                if (gp_ == 4) { saved_.patterns = 2; saved_.addEvent(51, 0, 0, 0); }
+                else saved_.addEvent(50, 0, 0, 0);
+            }
+            // F_26bf20: only the GP next in turn (0x1e2b9be) opens what follows it (events 28 to
+            // 40), lowers the car's number and counts.
+            if (gp_ == saved_.gpProgress) {
+                const int d5 = 5 * difficulty_;
+                if (gp_ == 0) {
+                    saved_.addEvent(28, d5 + 1, 0, 0);
+                    saved_.addEvent(29, 0, 0, 0);
+                    saved_.addEvent(54, 0, 0, 0);
+                } else if (gp_ < 4) {
+                    saved_.addEvent(2 * gp_ + 29, d5 + gp_ + 1, 0, 0);
+                    saved_.addEvent(2 * gp_ + 30, 0, 0, 0);
+                } else if (gp_ == 4) {
+                    for (int e = 37; e <= 39; ++e) saved_.addEvent(e, 0, 0, 0);
+                    if (difficulty_ == 2) saved_.addEvent(40, 0, 0, 0);
+                }
+                if (gp_ == 2) saved_.lowerNumber(noRetry ? 20 : 15);
+                else if (gp_ == 4) { if (gpRanks_[0] == 0) saved_.lowerNumber(10); }
+                else if (gp_ == 5) {
+                    if (gpRanks_[0] == 0) saved_.lowerNumber(20);
+                    saved_.addEvent(8, 0, 0, 0);  // again
+                } else {
+                    if (points) saved_.lowerNumber(points);
+                    if (perfect) saved_.lowerNumber(5);
+                }
+                saved_.winGp(gp_);
+            }
             awTrophy_ = true;
             awFile_ = awardFile(true, gp_);
         }
@@ -781,6 +834,13 @@ void Game::keepResult(bool finished) {
                 saved_.medal[3 + k] = 1;
                 saved_.lowerNumber(5);
                 if (last) saved_.lowerNumber(15);
+                // The first win of the first four gives the rival's car, 18 on (event 50).
+                if (!last) {
+                    saved_.newCarFlag = 1;
+                    saved_.newCar = 18 + k;
+                    saved_.carState[18 + k] = 2;
+                    saved_.addEvent(50, 0, 0, 0);
+                }
             }
             awFile_ = awardFile(false, 3 + k);
         }
@@ -793,6 +853,7 @@ void Game::keepResult(bool finished) {
             const bool first = total < ranks[0].ms;
             int place = 0;
             while (place < SaveData::kTop && total >= ranks[place].ms) ++place;
+            rs_.totalPlace = place < SaveData::kTop ? place : -1;
             pushPast(2, cls, place, total, best);
             if (first && rivalsCourse(cls, k) && !saved_.taFirst[cls][k]) {
                 saved_.addEvent(15, cls, k, int(std::find(kRival[cls], kRival[cls] + 4, k) - kRival[cls]));
@@ -801,6 +862,7 @@ void Game::keepResult(bool finished) {
             if (first) saved_.taFirst[cls][k] = 1;
             if (placeRank(ranks, total) < SaveData::kTop) saved_.addEvent(14, cls, k, place + 1);
             const int lap = placeRank(saved_.lapRank[cls][k], best);
+            rs_.lapPlace = lap < SaveData::kTop ? lap : -1;
             if (lap < SaveData::kTop) saved_.addEvent(13, cls, k, lap + 1);
         }
         saved_.addEvent(16, 0, 0, 0);
@@ -810,6 +872,7 @@ void Game::keepResult(bool finished) {
         int driven = 0, place = 0;
         for (int ms : lapLog_) driven += ms;
         while (place < SaveData::kTop && !(r[place].laps < laps || (r[place].laps == laps && driven < r[place].ms))) ++place;
+        rs_.totalPlace = place < SaveData::kTop ? place : -1;
         saved_.addEvent(laps >= 99 ? 23 : 22, laps >= 99 ? 0 : laps, 0, 0);
         pushPast(4, 0, place, best, laps);
         if (place < SaveData::kTop) {
@@ -835,6 +898,8 @@ void Game::keepResult(bool finished) {
         saved_.addEvent(won ? 24 : 25, 0, 0, 0);
         if (won) {
             if (saved_.pacWins < 99) ++saved_.pacWins;
+            for (int c = 23; c <= 26; ++c) saved_.carState[c] = 2;  // the ghosts' cars (event 49)
+            saved_.addEvent(49, 0, 0, 0);
             saved_.trophy[7] = 1;
             awTrophy_ = true;
             awFile_ = awardFile(true, 7);
@@ -847,32 +912,36 @@ void Game::keepResult(bool finished) {
 }
 
 // For looking at them: a race of `mode` (the port's) just ended in `place`, three laps driven.
-void Game::startAward(int mode, int which, int place) {
+void Game::startAward(int mode, int which, int place, int round) {
     mode_ = Mode(mode);
     gp_ = gpAt_ = 0;
     if (mode_ == kGrandPrix) {
         gp_ = which;
-        gpAt_ = gpRaces(gp_) - 1;
-        gpResult_ = place == 1 ? kGpWon : kGpOut;
+        gpAt_ = round >= 0 ? std::min(round, gpRaces(gp_) - 1) : gpRaces(gp_) - 1;
+        gpResult_ = place >= 1 && place <= gpRace_[gp_][gpAt_].qualify ? gpAt_ + 1 < gpRaces(gp_) ? kGpNext : kGpWon : kGpOut;
+        chances_ = 3;
     } else duel_ = which;
     std::fill(gpRanks_, gpRanks_ + 4, 0);
     finishPlace_ = place;
-    lapLog_.assign(mode_ == kTrial ? size_t(which) : 3, 60000);
-    total_ = float(lapLog_.size()) * 60;
+    lapLog_.assign(mode_ == kTrial ? size_t(which) : place > 0 ? 3 : 1, 60000);
+    for (size_t k = 0; k < lapLog_.size(); ++k) lapLog_[k] += int(k * 1234 % 5000);
+    total_ = 0;
+    for (int ms : lapLog_) total_ += float(ms) / 1000;
     Page logo;
     if (loadIntroLogo(disc_, introLogoIndex(), logo)) menus_.setIntroLogo(logo);
     keepResult(place > 0);
-    toMenu(false);
-    toAward(kModes);
+    toResult();
 }
 
 // After the race: what was won, if anything, behind a load; then whether to save; then `next`.
 void Game::toAward(Screen next) {
     awNext_ = next;
+    echo(kRaceEcho);  // F_299800's start: the fanfare's echo
     awSubtitle_ = menus_.raceSubtitle(originalMode(), gp_, duel_, taClass_);
     menus_.loadRaceMessages(disc_, originalMode());
     if (awFile_ < 0) { toAwardAsk(); return; }
     loader_.finish();
+    rivalsUnloaded_ = !entries_.empty();
     r_.clearCars(1);
     r_.clearEngines();
     readStage();
@@ -888,6 +957,7 @@ void Game::toAward(Screen next) {
         fa_ = {};
         aw_ = {};
         aw_.items = {disc_.text(mode_ == kTrial ? 0x332930 : 0x3328b0)};  // NEXT, OK
+        if (mode_ == kDuel && !record_.empty()) aw_.items.push_back(disc_.text(0x3328b8));  // REPLAY (F_26d1b0)
         aw_.info = mode_ == kGrandPrix ? 58 : mode_ == kDuel ? 23 : mode_ == kTrial ? 13 : 10;
         awModel_ = true;
         awCount_ = 0;
@@ -941,11 +1011,24 @@ void Game::awardFrame() {
     // The black lifts over 90 frames (F_26af40); the words come 210 after, a duel's 300.
     fa_.fade = std::max(0, (90 - awCount_) * 127 / 90);
     aw_.words = int(inAndOut(awCount_ - (mode_ == kDuel ? 300 : 210), 60, 300, 360, 127));
+    if (fa_.state < 2 && aw_.items.size() > 1 && (in.up || in.down)) { aw_.at ^= 1; aw_.count = 0; beep(kMove); }
     if (fa_.state < 2 && (in.accept || in.start)) { beep(kChoose); fa_.state = 2; }
     if (fa_.state < 2 && mode_ == kGrandPrix && awCount_ >= 461) fa_.state = 2;
     if (fa_.state < 2 || !fa_.gone()) return;
     audio_.voices.release(awardVoice_);
     r_.clearEngines();
+    // F_26bf20's state 16: with the ending to come (0x1e2f090), no question (state 17).
+    if (awNext_ == kEnding) {
+        leaveTo(kEnding);
+        return;
+    }
+    if (aw_.at == 1) { resultReplay(); return; }
+    if (mode_ == kTrial && !record_.empty()) {  // F_271828: the ranking after it
+        audio_.music.play(-1, 0);
+        toScreen(kResult);
+        resultState(rs_.totalPlace >= 0 ? kRsName : kRsRanks);
+        return;
+    }
     toAwardAsk();
 }
 
