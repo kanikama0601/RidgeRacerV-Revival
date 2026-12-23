@@ -35,7 +35,12 @@ if(VITA)
   target_link_options(rrv_vita PRIVATE -Wl,--section-start=.init_array=0x81400000)
   vita_create_self(eboot.bin rrv_vita UNSAFE)
   vita_create_vpk(RidgeRacerV-Revival.vpk RRVR00001 eboot.bin
-    VERSION ${RRV_VERSION} NAME "Ridge Racer V Revival")
+    VERSION ${RRV_VERSION} NAME "Ridge Racer V Revival"
+    # The Vita accepts only 8-bit indexed PNGs here: icon 128x128, bg 840x500, startup 280x158.
+    FILE sce_sys/icon0.png sce_sys/icon0.png
+    FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
+    FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
+    FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
 elseif(APPLE)
   add_executable(rrv_headless src/platform/headless_main.cpp)
   target_link_libraries(rrv_headless rrv "-framework OpenGL")

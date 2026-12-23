@@ -1,291 +1,142 @@
-# Ridge Racer V Revival (PS Vita)
+<div align="center">
 
-リッジレーサーV(日本版 SLPS-20001)のコースと車を、**手持ちのディスクイメージから実行時に読み込んで** PS Vita で走らせる C++ 製のネイティブエンジンです。エミュレータでも再コンパイルでもありません。このリポジトリにゲームのデータは含まれません。
+<img src="sce_sys/icon0.png" width="128" alt="Ridge Racer V Revival icon">
 
-## できること
+# Ridge Racer V Revival
 
-- 7 コースと 27 台(6 車種 × 3 段階 + 特別車 4 台 + PAC-MAN とゴースト 4 台、塗装は各 3 タイプ)をディスクイメージから読み込み
-- 960x544 のワイド描画。可視ブロック表は 4:3 用なので、隣の方位も合わせて表示
-- 元のゲームの車両計算(下記)
-- 元のメインメニュー、SELECT GAME MODE と SELECT RACE MODE、タイムアタックの SELECT COURSE、グランプリの SELECT GRAND PRIX(どれもワイド表示)、オプション、セーブとロード
-- 車選択の前と、車を決めてからコース紹介までの間に、元の NOW LOADING を表示。ディスクの読み込みと展開は別のスレッドで行い、車選択では全車とエンジンを先に読んでおくので、選択中やコース紹介への切り替えで画面が止まらない
-- 3 周のタイムアタック、周回に終わりのないフリーラン、デュエル、99 トライアル、パックマン、AT / MT、元のゲームと同じ 2 つのカメラ
-- ゴールの 5 秒後に始まるリプレイ。ディスクにあるコースごとのカメラ割りで再生
-- 車ごとのメーター、コース図、ラップタイム、区間タイム、ポーズメニューなど、元のレース画面の表示
-- 音楽(レース曲 14 曲と選択画面の曲)と、エンジン・タイヤ・路面・風・壁などの効果音
+**A native C++ engine that runs Ridge Racer V on the PS Vita**
 
-## 車両挙動
+[Download](https://github.com/kanikama0601/RidgeRacerV-Revival/releases/latest) ・ [Installation](#installation) ・ [Controls](#controls) ・ [Developer notes (Japanese)](docs/DEVELOPMENT.md)
 
-元の実行ファイルの 1 フレーム(1/60 秒)ごとの計算を読み解き、同じ式と同じ順序の C++ に書き直したものです。調整用の係数は足していません。車の性能値と路面・壁の形はディスクから読みます。
+**English** | [日本語](README_jp.md)
 
-- エンジン、クラッチ、変速、スタート時の空ぶかしと空転
-- 荷重移動で変わるハンドルの切れ角、ドリフトの開始・維持・終了(時速 120km 以上で滑り始めたとき)
-- 4 輪のサスペンション、路面の種類、ジャンプ、壁との接触
-- 追従カメラとバンパーカメラの位置、遅れ方、画角
+</div>
 
-元の命令列をインタプリタで動かし、毎フレーム同じ状態から 1 フレーム進めて比べました(7 コース × 12 車 × 2 通りの運転、各 3000 フレーム、計約 50 万フレーム)。168 回の走行で、許容差を超えた項目は延べ 84 件です。中身を調べたものは、接地や壁との接触の判定が丸めの差(接地は 0.3mm 以内、壁は数 mm 以内)で 1 フレームずれたものでした。丸めの差は積み重なるので、長く走れば軌跡は元と少しずつ離れます。
+---
 
-移植していないもの: 車どうしの接触、スリップストリーム、パッドの振動、車輪の見た目の細部(キャンバー、車種ごとのスポークの見え方)、ゴール後のアクセル操作(常に離した扱い)。
+This project runs the PS2 game *Ridge Racer V* (Japanese version, SLPS-20001) by reading its data at run time from **an image made from your own disc**. It is not an emulator: the original game's logic was analysed and rewritten in C++.
 
-## 描画
+> [!IMPORTANT]
+> Neither this repository nor the released VPK contains any game data. To play, you need an image made from a disc you own.
 
-元の描画設定(VU のプログラム、GS の設定、コースごとの表)を読み解いて合わせています。
+## Features
 
-- 車: 塗装、デカール、色ガラス、室内を元と同じ順に重ね、空と景色の映り込みを加えます。光源はコースの場所ごとの値です
-- 灯火: 夜とトンネルで点灯し、ブレーキ灯、赤熱するディスク、ポップアップライトも動きます。ドアの番号は新規プレイヤーの 99 です
-- 影: 車体の輪郭を地面へ押し出し、その中の地面を半分の明るさにします
-- 夜の街灯のにじみ、こちらを向いたヘッドライトの光、ドリフトの煙、土ぼこり、バックファイア、底打ちの火花も、元の式と定数、ディスクの画像を使います
-- リプレイ: 操作を記録し、同じ計算をやり直します。カメラの位置、切り替え、ズーム、手ぶれは元のデータと式です
-- コース: 不透明、切り抜き、半透明、発光、鏡面のビルを描き分けます。空と霧の色・距離も元の値です
-- 電光掲示板: スタートとゴールの門の文字(3・2・1・GO!、GO AHEAD!、FINISH! など)、信号、曲名とパックマンの大型ビジョン。文字と明るさの切り替えは元の処理と照合済みです
+- **Handling based on the original game** — cars, rivals and cameras are calculated every 1/60 second with the same formulas, in the same order, as the original
+- **960×544 widescreen** — both races and menus are laid out for the Vita's screen
+- **7 courses and 27 cars** — with day, evening and night settings, reverse courses and paint changes
+- **The presentation is here too** — opening, introduction, ending, race commentary, electronic billboards and replays
+- **RIDGE CITY FM** — a music player with the DJ and the soundtrack, to enjoy while watching cars run
 
-元の画面と並べた比較はしていません。点滅する灯火の明るさの変化は直線と仮定しています。次の点は元と違います。
+### Added in this port
 
-- 街灯が隠れているかどうかは、画素ごとではなく光源の中心 1 点で調べます。木や柵の向こうでは半分の明るさにします
-- 煙にかかる光の量は、車に当たる光から見積もった値です
-- 元のゲームは火花を出す条件に「カメラの近くであること」も使いますが、省いています
-- リプレイのピントのぼけと画面効果は入れていません
+- Saving (up to 10) and playing back replays
+- Choosing the time of day in Time Attack
+- Changing the button assignments and the stick's dead zone
+- Switching which car the camera follows in RIDGE CITY FM
 
-路面だけを対象にした反射処理は、元の描画命令の中に見つかりませんでした。反射用のプログラムが描くもの(ビルの窓と一部の水平な面)は、すべて描いています。
+## Game modes
 
-## レース画面の表示
+| Mode | Description | How to unlock |
+|---|---|---|
+| GRAND PRIX | Race 13 rivals and aim to win the GP | Available from the start |
+| TIME ATTACK | Compete for the best time over 3 laps | Available from the start |
+| FREE RUN | Drive with no lap limit | Available from the start |
+| DUEL | One-on-one against a rival | In Time Attack, beat the same rival's record in both STANDARD and EXTRA |
+| DUEL (BATTLE ROYAL) | Race against four rivals | Beat all four rivals in DUEL |
+| 99 TRIAL | A 99-lap endurance race | Win BATTLE ROYAL, or drive 999 km in total |
+| PAC-MAN | Race against four ghosts | Drive 3,000 km in total and win two Grands Prix in order |
 
-図柄、文字、配置の表をディスクから読み、元の表示処理の計算を C++ に書き直しています。メーターとポーズ画面は、元の命令列をインタプリタで動かして描いた絵と見比べました。
+DESIGN, GARAGE and RECORD are also available. As in the original game, you gain cars and engines according to your race results.
 
-- 27 台それぞれのメーター(針、バー、ギア、速度)。夜とトンネルでは色が変わります
-- コース図と現在地、周回数、ラップタイム、合計タイム、コースレコード、区間タイムの差、カウントダウン(3・2・1・GO)、WRONG WAY
-- ポーズメニュー(CANCEL / SOUND / RESTART / EXIT)と、カーソル移動・決定・取り消しの音
-- リプレイの上下の帯とカメラ名
+## Installation
 
-次の点は元と違います。
+### Requirements
 
-- FINISH は、元の図柄が見つからなかったので、元の文字の形で描いています
-- SOUND は曲の変更です(元は音量の設定)
-- レコードの区分に車のグレードを使うことと、WRONG WAY を出す条件は推定です
+- A PS Vita with HENkaku, Ensō or similar installed
+- `libshacccg.suprx` (if you do not have it, see [this guide](https://cimmerian.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx))
+- An image made from your own disc of the Japanese version of *Ridge Racer V* (SLPS-20001), as an `.iso` or a MODE2/2352 `.bin`
 
-## 音
+### Steps
 
-音楽も効果音もディスクから読みます。鳴らし方は、元の実行ファイルと音源ドライバの計算を読み解いて書き直しました。
+1. Download the VPK from [Releases](https://github.com/kanikama0601/RidgeRacerV-Revival/releases/latest) and install it with VitaShell or a similar tool.
+2. Put exactly one disc image in `ux0:data/RRV/`. Any file name will do.
+3. Launch the game from LiveArea.
 
-- 音楽: 走行曲はコースごとの既定曲(元のゲームで 1 台で走るときの曲)か、選んだ曲です。曲ごとの音量も元の値です
-- エンジン: 27 台それぞれの音源と、ディスクにある回転数・速度ごとの音程と音量の表を使います。アクセルの開閉で 2 組の音を切り替えます
-- 走行音: スキール、空転、路面(縁石、砂など)、継ぎ目、風切り、沿道の壁の反射音、周囲の音、壁との接触、バックファイア
-- リプレイ: カメラから見た距離、方向、ドップラー効果を元の式で計算します
-- 音源: 48 音、エンベロープ、コースの場所ごとに深さが変わる残響 2 系統
+```text
+ux0:data/RRV/
+├── (disc image).iso or .bin             <- you put this here
+├── save.dat, save2.dat, save3.dat       save data
+├── replay01.dat to replay10.dat         saved replays
+└── log.txt                              log
+```
 
-次の点は元と違います。
+> [!NOTE]
+> There is no autosave. Save your progress with SAVE in SELECT GAME MODE.
 
-- 音の補間の曲線は、元の音源の表の代表値に合わせた近似です。音楽の補間は 3 次式です
-- スタート前の曲は、元のゲームでは複数台のレースだけで流れます。ここでは 1 台でも流し、カウントダウンをその長さ(約 4 秒)に合わせています
-- エンジン音は 2 つのカメラで音量が違いますが、どちらが大きいかは推定です
-- 実況の声、コース固有の環境音、コース紹介の曲、他の車に関わる音はありません
+## Controls
 
-## メニューとセーブ
+### Racing
 
-メインメニューは、元の命令列をインタプリタで動かして描かせた絵と描画命令の記録をもとに、図柄、文字、色、位置、描く順番を合わせました。図柄と文字の形、画面の言葉はディスクから読みます。
-
-- メインメニューの背景: 細い横線と斜めから見た水玉の前で、人物のシルエットが元の 3D モデルとモーション(5 種類、色も 5 色)で動きます。動きと色は順に入れ替わります
-- メインメニュー: [New Entry] [Continue] [VS] [Load] [Option] の 5 項目、選んだ項目の大きな文字と橙の円、下の説明文の流れ方(1 フレームに 1/4 ドット上がり、決まった高さで薄くなる)
-- New Entry: `NEW ENTRY` 選択後、まずイントロダクション(R5.ALL ファイル 908 の Ridge City FM 紹介演出、5880 フレーム、BGM トラック 1、日英字幕と各種オーバーレイ、START でスキップ可)を再生し、その後に SELECT DIFFICULTY へ進みます。SELECT DIFFICULTY、TEAM NAME ENTRY と DRIVER NAME ENTRY(14×8 の文字表、BS / OK / EXIT、最初に打った文字で元の名前が置き換わる)、SELECT TEAM PAINT(TYPE A〜D の 4 種がスライド)、START YOUR TEAM AS:、SAVE DATA?、WELCOME の順に進み、最初の車とコースでモード選択へ。Continue: 前回の車とコースでモード選択へ(チームを作ったかロードしたときだけ選べます)
-- SELECT GAME MODE と SELECT RACE MODE: 元の画面を解読して移しました。選べるのは RACE と OPTION、レースは GRAND PRIX、DUEL、TIME ATTACK、FREE RUN、99 TRIAL、PAC-MAN です(PYLON CHALLENGE は一覧に出しません)。ほかは選ぶと注意音が鳴ります。VS も同じです
-- タイムアタックとフリーランの SELECT COURSE: 元の画面(F_277cd8、F_2791b8 ほか)を解読して移しました。タイムアタックではコースの一覧、コースの絵と図、レコードの表示、動き方が元と同じです。フリーランでは周長だけを出します
-- タイムアタックの時間帯の選択(この移植が足したもの): コースを選んだあと、フリーランと同じ SELECT Time of Day の画面で、そのコースにある時間帯(昼・夕方・夜)から選びます。`×` でコースの選択へ、SELECT YOUR CAR の `×` で時間帯の選択へ戻ります。レコードは時間帯で分けません
-- フリーランの終わり: ポーズの EXIT で、レースの画面が黒くなってから走行距離の画面が出ます(F_2705a8)。`FR MENU` は、走ったコースを選んだ状態で SELECT COURSE へ戻ります(F_282d78。走ったコースを選んだ状態にするのはこの移植が決めたもの)
-- 結果画面の MENU: `TA MENU` はクラスを保ったまま SELECT COURSE へ(F_2827f8)、`DUEL MENU` は SELECT DUEL へ(F_2824a8)戻ります。99 TRIAL と PAC-MAN の結果には、元のゲームと同じく MENU がなく、RETRY と EXIT だけです
-- 近接した面のちらつき防止: 窓と壁、看板やガードレールの表と裏は 1cm 弱しか離れておらず、遠くでは深度バッファの刻みに埋もれて前後が入れ替わります。読み込み時に外側の面へ印を付け、描くときに距離の 1/2000 だけ外へ離します(この移植が決めたもの)
-- グランプリの SELECT GRAND PRIX: 元の画面(F_265800、F_262508)を解読して移しました。クラスの選択、GP のカード(EXTRA は 4 つのシリーズが回る)、スポンサーの言葉、輪が縮んでラウンドが並ぶ動き、各ラウンドのコースと周回数と予選の順位、下の説明文(この画面だけが使うメッセージの束)まで、フレームごとの数え方を元に合わせ、元の命令列をインタプリタで動かした絵とフレームごとに比べて確かめました
-- 車選択の SELECT YOUR CAR: 元の画面(F_2693e0、F_266ef0、F_268b88)を解読して移しました。俯瞰の題字から始まり、光るアーチと床の反射・スポットライトの中の車の選択、メーカーエンブレムとスペック・3本バー、3D エンジン選択、AT/MT の選択、確認画面(OK)、専用 BGM、各段階の案内文、塗装の変更(`□`)までを 960×544 のワイド画面で再現しています
-- ワイド表示: 元の真ん中にあるものは 960x544 の真ん中に置き、帯、線、背景、下のパネルは画面の両端まで延ばし、題の文字は左端からの距離を保ちます
-- Option: 元の画面(F_290750、F_2902f8 ほか)を解読して移しました。項目は Vita に合わせて CONTROLLER / SOUND SETUP / BRIGHTNESS / MUSIC PLAYER / REPLAY / EXIT です
-  - CONTROLLER(この移植の作り): AT / MT、アクセル・ブレーキ・シフトアップ・シフトダウン・視点のボタン(同じボタンを選ぶと入れ替わる)、スティックの遊び。変更はその場で効きます
-  - SOUND SETUP: BGM / SE / VOICE の音量(1 段 1 dB、0 で無音)、STEREO / MONO、レースの曲。`○` で決定、`×` で元に戻します
-  - BRIGHTNESS: 元の調整用の絵と、ゲーム全体の明るさ
-  - 設定は使用中のセーブファイルにだけ書き足します(レースの記録などは書きません)。セーブが無いときはその回だけ有効です
-- MUSIC PLAYER(RIDGE CITY FM): 時間帯の選択と演奏中の画面を元の描画(F_291cf8、F_2a50d8)から移し、DJ と 18 曲を流します。左右で選曲、上下で表示の切り替え、START でリピート、`×` で終了、L / R で追う車の切り替え、20 秒ごとに自動でも次の車へ移ります(この移植が足したもの)。コースは、選んだ時間帯があるものから毎回違うものを選びます(元は 1 コースに固定)。元と同じく、最初は 14 曲、通算 765 km で 3 曲、3,000 km と GP の順番どおりの 2 勝で最後の 1 曲が開きます。レースで選べる曲も同じ条件で 10 曲から 13 曲、14 曲と増えます
-- リプレイの保存と管理(この移植が足したもの): レース後のリプレイ中に `□` で保存します。`ux0:data/RRV/replay01.dat`〜`replay10.dat` の 10 個までで、すべて埋まっているときはもう一度 `□` を押すと一番古いものと入れ替えます。OPTION の REPLAY に一覧があり、モード、GP とラウンド、コース、車、順位、周回数、合計と最速のタイムを見て、`○` で再生、`□` で削除(YES / NO で確認)、`×` で戻ります。ファイルに入るのは位置ではなく、レースの条件(コース、時間帯、車と塗装、難易度、ライバルの乱数の種と並び)とフレームごとの操作で、再生時に同じ計算をやり直します。車やライバルの計算を変えたら古いファイルは同じ走りにならないので、`replayfile.cpp` の `kReplayVersion` を上げてください
-- Load: セーブを読み直し、元の言葉で結果を出します
-- セーブ: 元と同じく 3 ファイル（FILE 1 が `ux0:data/RRV/save.dat`、FILE 2・3 が `save2.dat`・`save3.dat`）。NEW ENTRY の最後の SAVE DATA?、SELECT GAME MODE の SAVE、メインメニューの LOAD から読み書きします。オートセーブはしません。中身は難易度、チーム名とドライバー名とペイント、元のレコードより速いラップと区間のタイム、コースごとの最速合計タイム、走り終えた回数、最後の車とコースと設定です。起動時は最後に書いたファイルを読み、CONTINUE で続けられます。以前の形式の save.dat は FILE 1 として EASY、元のチーム名で読みます。どのファイルも無いときは、元のメモリーカードと同じく先にデータ領域を作るかを聞き(CREATE NEW DATA AREA… / NOW CREATING…)、上書き確認、NOW SAVING…、SAVE COMPLETE. も元の位置と大きな YES / NO で出します。3 つのファイルは元と同じ 3 つの回る立方体でも示し(使っているものは金色、空は灰色)、選んだものが手前に来ます。書き込みの途中で電源が切れても前のものか新しいものが残るよう、別名で書いてから置き換えます
-
-次の点は元と違います。
-
-- 説明文が最後まで流れたあと、また最初から流しています(元は 1400 フレームより先を確かめていません)
-- タイトルのプレートは元の図柄より長いので、左の丸い端を残して真ん中を引き延ばしています
-- オプションとロード結果の画面は、元の画面を動かせなかったので、メインメニューの部品と元の言葉でこの移植が組んだものです
-- グランプリの GP を選んだあとの時間帯の選択、タイムアタック・フリーランのクラスの選択はまだありません。タイムアタック・フリーランでは全 27 台(Extra ボディは 2 種類のエンジンを選択)をそのまま選べます。元のゲームでは PAC-MAN と 4 台のゴースト(AKABEI、AOSUKE、PINKY、GUZUTA)は条件を満たすと DUEL クラスに加わりますが、ここでは最初から DUEL クラスに並びます
-- メモリーカードではなくファイルにセーブします。カードの抜き差しや容量不足、フォーマットの画面はありません。セーブ画面で回る 3D の立方体はまだ描きません
-- スタート時に自動で流れる 3D デモムービー(R5.ALL 896/897)はまだありません
-
-## ライバルカーとグランプリ
-
-ライバルの運転は元のコードを解読して移しました。走る場所の選び方、追い越し、プレイヤーの前をふさぐ動き、ペダル、ハンドル、よけ、グリッドでの空ぶかし、スリップストリーム、車どうしの接触を移しています。車体の計算(エンジン、ギア、サスペンション、壁)はプレイヤーと同じで、タイヤだけはライバル用の式です。
-
-- グランプリ: 実行ファイルの表から、GP ごとのコース、周回数、次へ進むのに必要な順位を読みます。GP は 6 つあり、1 つは 1 戦、ほかは 4 戦です。必要な順位に入れば次のレースへ進み、入れなければそこで終わります。全戦を勝ち抜いて GP 優勝するとエンディング(R5.ALL ファイル 900、14674 フレームの背景スライド・オーバーレイ演出と 198 行のスタッフロール、BGM トラック 22「Fogbound」非ループ、START でスキップ可)を再生し、SELECT GRAND PRIX へ戻ります
-- ライバル: 13 台です。ディスクにある難易度・GP・コースごとの表から、車種、塗装、ホイール、色、重さとトルクの補正、スタートの加速を読みます。プレイヤーはグリッドの最後尾から出ます。プレイヤーと同じ車種のライバルの塗装は、元と同じ規則で置き換えます
-- 難易度: 元と同じく、ライバルの表、スリップストリームの強さ、持ち時間の表は NEW ENTRY で選んだ難易度(EASY / NORMAL / HARD)で決まります。元のレースの設定 0x1dbe528 に書き込むのは難易度の選択とロードだけで、プレイヤーの車のグレードは使いません
-- 逆走: EXTRA の 3 つ目のシリーズ(EASY では KNIGHT GP)は、元と同じくコースを逆に走ります。グリッド、スタートライン、区間の境目、ライバルの走行ライン、リプレイのカメラ、コーナーのナレーションの表は、ディスクにある逆走用のものを読みます
-- 順位: 元と同じく、コース上で進んだ距離の順です。右上のラップ数の場所に、元の「POSITION」の絵と順位(14 / 14 の形)を出します
-- 区間: グランプリではセクタータイムを出さず、区間の終わりを通るたびに、トップとの差を左下に大きな文字で出し、その下にプレイヤーの名前を出します。後ろにいるときはトップが通ってからの時間(赤)、トップのときは 2 位が通るまでの時間(緑)です。セクタータイムはタイムアタックとフリーランだけです
-- 名前: 名前の入力はまだ無いので、元のゲームが名前の無いときに使うチーム名をディスクから読んで出します
-- マップ: プレイヤーの印の下に、トップの車(トップのときは 2 位)を黄色の印で出します
-- リプレイ: カウントダウンが始まったときのプレイヤーとライバルの状態(コース紹介の間のグリッドでの空ぶかしや乱数も含む)を残しておき、そこから同じレースを再計算します。レース全体で位置の差が 0 になることを確認しています
-- 保存したリプレイ: Mac で GP、デュエル、BATTLE ROYAL、タイムアタック、PAC-MAN を 1 レースずつ走って保存し、別に起動した本体で読み込んで再生したところ、全車の位置と向きの差は全フレームで 0 でした
-
-元の計算と比べた結果(同じ状態から 1 フレームずつ、13 台で 3000 フレーム):
-
-- 運転の判断と車の動きは約 1 mm の差で一致します。例外は、追いつくまでの時間が判定の境目(1.5 秒)のちょうど上にある 1 フレームです
-- 接触は、同じ状態から計算した 32 回すべてで、位置、速度、向き、フラグが一致します
-- 元と同じ状態から自由に走らせると、PS2 の FPU の丸め(切り捨て)との違いが積もり、約 1000 フレームで 1 m ずれます
-
-次の点は元と違います。
-
-- 乱数の種: 元は前に遊んだことすべてで進む乱数から取ります。ここではレースごとに同じ形の乱数から取るので、同じ並びにはなりません
-- 時間帯: 元の GP はレースごとに昼・夕・夜を変えますが、ここではコースの通常の見た目で走ります
-- GP を選ぶ画面、トップとの差の位置と大きさ(元のこの表示は解読しきれていません)、元が差と名前の間に出すアイコンを出さないこと、レース後の「NEXT RACE / GP OVER / GP WON」は、元の画面を解読していないので、この移植が作ったものです。レース結果の表やポイントもありません
-- プレイヤーの塗装の値を元の「車の色の組」として使っています(元の値の意味は推定です)
-- ライバルの表で、名前やナンバーに使うらしい値は解読していないので使っていません
-- 最終ラップでのボス車の動き、グリッドで 360 フレームを過ぎたときの動き、ライバルのエンジン音、ライバルのタイヤの煙はありません
-- ライバルは、カメラの後ろと霧の外にいるときは描きません
-
-## 制限時間
-
-元のレースの時間制限(F_213d60、F_212120、F_218068)を移しました。フリーラン以外のレースにはすべて制限時間があります。
-
-- グランプリ、デュエル、タイムアタック、パックマンは 10 分(35999 フレーム)です。残りが 1 分を切ると、左下に元と同じ「WARNING! / COUNTDOWN TO GAME OVER」と残り時間を出します(F_254c68 の種類 2)。グランプリでは表示中は区間の表示が止まり、タイムアタックでは SECTOR TIME の表示が先に出ます
-- 99 トライアルと元の GP 番号 2 のグランプリは、区間の線ごとに時間が足される持ち時間です(下の「99 トライアル」を参照。グランプリ 2 はファイル 244、3 周で 9 区間)
-- 0 になるとレースが終わり、「TIME IS UP」を出して、暗くなってからリプレイなしで戻ります。グランプリはそこで終わりです
-
-## デュエル、99 トライアル、パックマン
-
-元のモードごとの準備(F_2824a8、F_283130、F_283418)、ライバルの表と並び(F_217680、F_213d60)、車の一覧(F_2693e0)を解読して移しました。
-
-- デュエル: 元の SELECT DUEL の画面(F_27f8e8、F_27fc00)を移しました。PLUTO(ABOVE THE CITY、昼)、DEVIL(GREEN FIELD、昼)、SPIRIT(BAYSIDE LINE、夕方)、ANGEL(SUNNY BEACH、夜)、BATTLE ROYAL(OUTER PASS、夕方)の 5 つで、コースと時間帯は実行ファイルの表から読みます。1 対 1 のデュエルは SELECT Car Class で STANDARD か EXTRA を選び(EXTRA はエンジン 1 種類の車)、相手 1 台はプレイヤーの隣から出ます。BATTLE ROYAL はクラスの選択がなく DUEL クラスの車で走り、相手 4 台です。どれも 3 周です
-- 99 トライアル: SUNNY BEACH を 99 周、EXTRA クラスの車で、13 台のライバルと走ります。区間ごとの差の表示はグランプリと同じです
-- 99 トライアルの持ち時間: 元の仕組み(F_213d60、F_2149e8、F_212120)を移しました。難易度ごとの 297 個の時間(ファイル 245)から、最初の時間で始まり、区間の線を通るたびに次の時間が足されます(上限 5939 フレーム、足すときの音も元と同じ)。左の 3 枚目の板(TIME LIMIT)に残りの秒を出します。0 になるとレースが終わり、元と同じ「TIME IS UP」(F_256900)を出し、240 フレーム待って最後の 120 フレームで暗くなり、リプレイなしで SELECT GAME MODE へ戻ります
-- パックマン: PARK TOWN を 3 周、PAC-MAN で、4 台のゴーストと走ります。ゴーストの並びは元と同じく 4 回の入れ替えで決めます(乱数の列は元と違います)
-- レースモードの解放: 元と同じ条件です(F_2751a8、F_26f480、F_26d6c0、F_24d458)。最初に選べるのは GRAND PRIX、TIME ATTACK、FREE RUN です。タイムアタックで「R」の付いたコースの総合記録を抜くと「R」が消え、同じライバルを STANDARD と EXTRA の両方で抜くと、そのライバルとの DUEL が開きます。4 人に勝つと BATTLE ROYAL、それに勝つか走行距離が 999 km に達すると 99 TRIAL、3,000 km と順番どおりのグランプリ 2 勝で PAC-MAN が開きます。以前のセーブデータも、この条件を満たした分だけが開いた状態で読み込みます
-- 待つ相手: デュエルとパックマンの相手は、元と同じくプレイヤーを待ちます(F_205e90、F_205d38、F_206c98)。ファイル 212 + 難易度の表で、相手ごとに「何 m 前に出たら待つか」「何 m 後ろになったらやめるか」が決まっています。待つ間は時速 50 km までに落とし、先のカーブの外側へ寄ります。デュエルの最終ラップでは待ちません。4 台目のゴーストは横に寄らず、元は後輪から時々煙を出します(煙はまだ描きません)
-- コース紹介: 上のロゴ、下の言葉(「vs DEVIL」「endurance racing」「Eat them up! Yum! Yum!」など)、曲の選び方を元の表から読みます
-
-次の点はまだ元と違います。
-
-- 時間切れの後、元は結果の画面に進みますが、ここでは SELECT GAME MODE(グランプリは SELECT CLASS)へ戻ります。ふつうに完走したときの白い暗転もまだありません
-- 完走の後の待ちの間に時間が切れたときの TIME IS UP は出しません
-- 99 トライアルとパックマンの、車を選ぶ前の説明とレコードの画面はまだありません
-- 元はデュエルに勝つと相手の車が、パックマンで 1 位になるとパックマンとゴーストが手に入り、モード自体も条件(走った距離、タイムアタックの記録)で現れます。ここでは最初からすべて選べ、勝っても何も増えません。デュエルの一覧の「勝った」印も出しません
-- レース後は、デュエルとパックマンも結果の画面なしに SELECT GAME MODE へ戻ります
-
-## まだ無いもの
-
-- パイロンチャレンジ、VS
-- ファクトリーメニュー、チーム名の入力、車のデザイン
-- 太陽のレンズフレア、灯火の残像
-- 後方確認の視点
-
-## 確認の状況
-
-| 項目 | 結果 |
+| Button | Action |
 |---|---|
-| 元の車両計算との比較 | 上記のとおり |
-| Mac 上での描画と自動運転(全 7 コース) | 確認済み |
-| Mac 上でのグランプリ(13 台、完走、リプレイで同じ順位、次のレース) | 確認済み |
-| Mac 上でのデュエル(PLUTO〜ANGEL、BATTLE ROYAL)、99 トライアル、パックマン(画面の流れ、コース紹介、ライバルの台数、走行) | 確認済み。完走までは未確認。Vita はビルドのみ |
-| 制限時間(グランプリ、デュエル、タイムアタック、パックマンの 10 分と COUNTDOWN TO GAME OVER) | 表示は、インタプリタで動かした元の絵と 360 フレーム、4 つの残り時間で比べて違いなし。レースでの動きは、試験用に 65 秒にしたビルドで、グランプリ、デュエル、タイムアタックを Mac で確認済み。グランプリ 2 の区間ごとの持ち時間(ファイル 244)は未確認。Vita はビルドのみ |
-| Mac 上での 99 トライアルの持ち時間(残り秒の表示、区間での加算、時間切れ、暗転、メニューへ戻る) | 自動運転で確認済み。元の画面とのフレームごとの比較はしていません。Vita はビルドのみ |
-| Vita 実機と Vita3K でのグランプリ | 未確認 |
-| SELECT GRAND PRIX(STANDARD、EXTRA、MAXIMUM)と元の絵の比較 | Mac で、インタプリタで動かした元の絵とフレームごとに比べて確認済み。Vita3K ではメインメニューの表示まで |
-| VPK のビルド | 確認済み |
-| Vita3K でのシェーダのコンパイル、メニューと走行の表示 | 確認済み |
-| Vita3K での全コースの切り替え(2 巡)と自動走行 | 確認済み。走行中は約 60FPS(Intel Mac) |
-| Vita3K での夜コースの 3 周とリプレイ | 確認済み。約 58〜60FPS(その後、街灯の見え方の判定を軽くした版では、リプレイを未確認) |
-| レース中の処理の軽量化(区間までの距離、街灯の見え方の判定、画面外のライバル) | 夜 2 コースのグランプリの 28 場面で、軽くする前と画像が完全に一致。Vita3K での夜のグランプリ(13 台)は、走行中の更新が 1 フレーム約 4ms から約 0.6ms に。**実機では未計測** |
-| 遠くの窓・看板・ガードレールのちらつき | Mac で、深度の丸めだけを変えて色が変わる画素を数えて比較。SUNNY BEACH の第 1 チェックポイント手前の夕方で 2146 から 83 に減少。Vita3K ではシェーダのコンパイルと走行を確認。**実機では未確認** |
-| 近くの車の描画の軽量化(リプレイで車が通り過ぎるとき) | 車体のうち不透明な部分(面積の 8〜9 割台)を `discard` とブレンドなしで描画。Mac で全 18 車種の画像を比べ、違う画素は 1 枚あたり最大 303(約 52 万画素中)。Vita3K でリプレイの開始後も 60FPS。**実機では未計測** |
-| Vita3K での煙・火花・街灯のにじみ(最新版) | 表示を確認済み。連続撮影をしながらの計測で約 50〜60FPS |
-| Vita3K でのレース画面の表示とポーズメニュー | 表示を確認済み。走行中とポーズ中は約 56〜60FPS(Intel Mac) |
-| ポーズメニューの音 | Mac で録音した波形で、開く・動かす・やり直すの各操作で鳴ることを確認。**耳では未確認** |
-| 音楽のデコード(ディスクの全 41 本の先頭 30 秒) | 継ぎ目の不連続なし |
-| 効果音(Mac で録音した波形) | 回転数とともに音程が上がること(波形の周期がはっきりした車)と、種類ごとに鳴ることを確認。**耳では未確認**、元のゲームの録音との比較もなし |
-| Vita3K での音 | 出力の初期化と約 2 分半の自動走行を確認済み。約 60FPS のまま(1 度 50FPS)。音の計算は 10.67ms ごとに約 1.4ms。リプレイの音は Mac だけで確認 |
-| メニューの移動、オプション、セーブとロード、フリーラン | Mac でキー入力を与えて確認済み。Vita3K ではメインメニューの表示まで |
-| オープニング (NEW ENTRY イントロダクション) | Mac の `rrv_headless` で複数フレーム(100, 950, 3200, 4200, 5550)・BGM 再生(`RRV_PCM`)・`NEW ENTRY` からの遷移と START スキップを確認済み、PS2 インタプリタの参照画像・GS ログと比較済み。Vita は VPK ビルド確認済み |
-| エンディング (GP 優勝スタッフロール) | Mac の `rrv_headless` で複数フレーム(200, 1350, 2000, 2600, 6700)とフレーム 14100 の BGM 停止(`RRV_PCM`)を確認済み、PS2 インタプリタの GS ログと比較済み。Vita は VPK ビルド確認済み |
-| 人の手での操作 | **未確認** |
-| **実機での動作と 60FPS** | **未確認**(エミュレータの速度は実機の速度を示しません) |
+| Left stick / D-pad left and right | Steer |
+| `×` | Accelerate |
+| `□` | Brake |
+| `R` / `L` | MT: shift up / shift down<br>AT: accelerate / brake |
+| `△` | Change the view |
+| `START` | Pause |
 
-1 画面の負荷は、自動運転で計測した最大値で約 67,500 三角形・約 89 ドローコールです。
+Everything except steering and `START` can be reassigned in CONTROLLER under OPTION.
 
-## Vita での遊び方
+### Menus
 
-1. Henkaku導入済みの PSVita に、`libshacccg.suprx` を導入。未導入の方は[こちらのガイド](https://cimmerian.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx)から。 (Vita3Kでは `libshacccg.suprx` を `ur0:data/` へ置く ※`ux0:data/` や `ux0:data/RRV/` でも可。)
-2. `RidgeRacerV-Revival.vpk` をインストールする
-3. 自分のディスクから作ったイメージ(`.bin` の MODE2/2352 か `.iso`)を `ux0:data/RRV/` へ置く
-4. 起動する。失敗したときの内容は `ux0:data/RRV/log.txt` に残る
-
-| 操作 | 走行中 | メニュー | コースと車の選択 |
-|---|---|---|---|
-| 左スティック / 左右 | ハンドル | オプションの値の変更 | コース(左右キー) |
-| 上下 | ポーズメニューの選択 | 項目の選択 | 車 |
-| ○ | ポーズメニューの決定 | 決定 | 決定 |
-| □ | ブレーキ(リプレイ中は保存) | REPLAY でファイルの削除 | 塗装の変更 |
-| R / L | AT: アクセル / ブレーキ、MT: シフトアップ / ダウン | - | R: AT / MT の切り替え |
-| △ | カメラ(リプレイ中は 2 系統のカメラと追従視点の切り替え) | - | - |
-| × | アクセル | 戻る | モード選択へ戻る |
-| START | ポーズと再開(リプレイ中は START で終了) | 決定 | 決定 |
-| SELECT を押しながら △ | FPS などの表示 | 同左 |
-
-走行中のアクセル、ブレーキ、シフト、カメラのボタンは初期の割り当てで、OPTION の CONTROLLER で変えられます。
-
-時速 120km 以上でアクセルを抜く(またはブレーキを踏む)と同時にハンドルを切ると滑り出します。滑ったらアクセルを踏み直し、逆にハンドルを当てて戻します。滑りやすさは車ごとに違い、ほとんど滑らない車もあります。スタートは合図の約 0.5 秒前からアクセルを踏むと速く、早くから踏んで回転を上げすぎると最大 3 秒間空転して遅れます。
-
-## ビルド
-
-Vita 版(vitasdk と、そのパッケージの vitaGL・libmathneon・SceShaccCgExt・taihen が必要):
-
-```sh
-cmake -S . -B build-vita -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake
-cmake --build build-vita
-```
-
-vitaShaRK は使いません。vitaGL が求める同名の関数は `src/platform/shark` にあります。
-
-`-DCMAKE_CXX_FLAGS=-DRRV_SELFTEST` を付けると、全コースを切り替えてから自動走行し(途中で 15 秒間ポーズします)、8 秒ごとの FPS と処理時間を `log.txt` に書く検証版になります。
-
-Mac の検証用プログラム(画面外に描画し、自動運転で PPM 画像を保存):
-
-```sh
-cmake -S . -B build && cmake --build build
-./build/rrv_headless disc.bin out/shot 0 0 60 5   # コース 0〜6、車 0〜21、秒数、撮影間隔(RRV_BOOT=1 で namco ロゴ〜オープニング〜タイトルから開始、RRV_NAMCO=1 / RRV_OPENING=1 / RRV_TITLE=1 で各画面を単独テスト、RRV_MENU=1 でメインメニューから開始、RRV_SLIDE=1 で時々滑らせる、RRV_PCM=ファイル名 で音を 48kHz 16bit ステレオで保存、RRV_SONG=1〜15 で曲を選択、RRV_KEYS=600s,700d,820a のように、指定したフレームでキーを押す。s: START、a: ○(決定)、b: ×(戻る)、c: △、q: □、u/d/l/r: 上下左右、Q/E: L/R。RRV_SAVE=ファイル名 でセーブを読み書き)
-```
-
-## リリース
-
-GitHub Actions([release.yml](.github/workflows/release.yml))が VPK をビルドします。
-
-| きっかけ | 結果 |
+| Button | Action |
 |---|---|
-| `main` か `beta/…` へのプルリクエストを作成・更新 | ビルドのみ(VPK は Actions の成果物) |
-| 通常のブランチを `main` へマージ | 正式リリース。直前のベータと同じ番号(`v0.30-beta` の次なら `v0.30`)。その番号が正式リリース済みなら 0.10 上げる |
-| `beta/` で始まるブランチ(例: `beta/features-sound`)をマージ、または `beta/…` へマージ | ベータ(プレリリース)。0.10 ずつ上がる(`v0.20-beta`、`v0.30-beta`…) |
+| D-pad | Select |
+| `○` | Confirm |
+| `×` | Back |
+| `□` | Change the paint (car select screen) |
 
-番号は既存のタグから自動で決まります。`main` への直接のプッシュや、マージせずに閉じたプルリクエストではリリースしません。
+### Replays
 
-## 構成
+| Button | Action |
+|---|---|
+| `△` | Change the camera |
+| `□` | Save the replay |
+| `START` | Exit |
 
-- `src/data` ディスク、圧縮、GS メモリ、コース、車、路面と壁、レース画面の図柄(`hudart`)、オープニング/エンディング素材(`sequence`)の読み込み
-- `src/audio` 音源(ADPCM、エンベロープ、残響)と音楽の読み込み
-- `src/render` 描画(GLSL。Vita では vitaGL が変換)
-- `src/game` 車の性能値、車両挙動、車の音、レース画面の表示(`hud`)、オープニング/エンディング演出(`sequence`)、進行
-- `src/platform` Vita 本体と Mac の検証用プログラム
+Saved replays can be played back and deleted in REPLAY under OPTION. If all 10 slots are full, pressing `□` again replaces the oldest one.
 
-## 開発に関する情報
+Hold `SELECT` and press `△` to toggle the display of FPS and other information.
 
-agentsの最適化にrtkを使用しています。  
-先にインストールすることをお勧めします。  
-```sh
-sudo port install rtk
-````
-```sh
-brew install rtk
-```
+### Driving tips
 
-コードは MIT ライセンスです。vitaGL は LGPL-3.0 です。ゲームとその素材の権利は各権利者にあります。本プロジェクトは権利者と無関係です。
+- **Drifting**: At 120 km/h or more, release the accelerator (or brake) and steer at the same time to start a slide. Once sliding, get back on the accelerator and countersteer to straighten out. How easily a car slides differs from car to car.
+- **Starting**: Press the accelerator about 0.5 seconds before the signal for a quick start. Too early and the wheels spin, slowing you down.
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| `Shaders could not be compiled.` appears | Is `libshacccg.suprx` in `ur0:data/`? |
+| `No disc image found.` appears | Is there an `.iso` or `.bin` in `ux0:data/RRV/`? |
+| `not a PlayStation 2 disc image` or similar appears | Is the image intact, and is it the Japanese version? |
+
+If that does not solve the problem, please report it in [Issues](https://github.com/kanikama0601/RidgeRacerV-Revival/issues) with the contents of `ux0:data/RRV/log.txt`. Do not attach disc images or any other game data.
+
+## Known limitations
+
+- VS (versus) mode is not playable.
+- Discs other than the Japanese version (SLPS-20001) have not been tested.
+- Testing during development is done mainly on a Mac and Vita3K.
+- Some graphics and sounds differ slightly from the original game.
+
+## Development
+
+Build instructions, the test programs and the release process are described in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (in Japanese).
+
+## License and rights
+
+The code in this repository is under the [MIT License](LICENSE). [vitaGL](https://github.com/Rinnegatamante/vitaGL), used for rendering, is under LGPL-3.0.
+
+*Ridge Racer V* and its assets belong to their respective rights holders. This is an unofficial project and is not affiliated with them.

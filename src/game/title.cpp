@@ -22,14 +22,14 @@ constexpr int kFileVab = 909;
 constexpr int kTimeoutFrames = 900;
 
 // The original's 640 x 448 frame (the GS draws a 224-line field, so its y are doubled here),
-// as tall as the screen and centred; what lies past its sides shows on a wider screen.
+// laid out as the opening's: as wide as the screen, with the pixel aspect of a 4:3 display and
+// centred. On a 16:9 screen the black bands above and below the picture fall outside.
 struct ScreenMap {
-    float s = 1, x0 = 0;
-    explicit ScreenMap(const Renderer& r) : s(float(r.height()) / 448.f), x0((float(r.width()) - 640.f * s) * 0.5f) {}
-    float x(float v) const { return x0 + v * s; }
-    float y(float v) const { return v * s; }
-    float left() const { return -x0 / s; }
-    float right(const Renderer& r) const { return (float(r.width()) - x0) / s; }
+    float sx, sy, y0;
+    explicit ScreenMap(const Renderer& r)
+        : sx(float(r.width()) / 640.f), sy(sx * (480.f / 448.f)), y0((float(r.height()) - 448.f * sy) * 0.5f) {}
+    float x(float v) const { return v * sx; }
+    float y(float v) const { return y0 + v * sy; }
 };
 
 constexpr float kOpen[4] = {-1e9f, -1e9f, 1e9f, 1e9f};
@@ -47,8 +47,8 @@ void quad(Renderer& r, const ScreenMap& m, Renderer::HudPage page, Renderer::Hud
 
 // Black from `aTop` to `aBottom` (0x80 = opaque), from y0 to y1 of the frame, across the screen.
 void band(Renderer& r, const ScreenMap& m, float y0, float y1, int aTop, int aBottom) {
-    const float l = m.left(), rt = m.right(r);
-    const Vec3 at[4] = {{m.x(l), m.y(y0), 0}, {m.x(rt), m.y(y0), 0}, {m.x(rt), m.y(y1), 0}, {m.x(l), m.y(y1), 0}};
+    const float w = float(r.width());
+    const Vec3 at[4] = {{0, m.y(y0), 0}, {w, m.y(y0), 0}, {w, m.y(y1), 0}, {0, m.y(y1), 0}};
     const uint32_t ct = uint32_t(aTop), cb = uint32_t(aBottom);
     const uint32_t cols[4] = {ct, ct, cb, cb};
     r.hudFan(at, cols, 4);
@@ -349,12 +349,11 @@ void TitleScreen::draw(Renderer& r) const {
     band(r, m, 46, 58, 0x80, 0);
     band(r, m, 406, 448, 0x80, 0x80);
     band(r, m, 394, 406, 0, 0x80);
-    band(r, m, 448, fh / m.s, 0x80, 0x80);
 
     // F_21e9b0: the first 180 frames fade in from black.
-    if (s3 < 180) band(r, m, 0, fh / m.s, 128 - (s3 << 7) / 180, 128 - (s3 << 7) / 180);
+    if (s3 < 180) band(r, m, 0, 448, 128 - (s3 << 7) / 180, 128 - (s3 << 7) / 180);
     // F_25a210: the fade out, drawn after the rest.
-    if (fade_ > 0) band(r, m, 0, fh / m.s, fade_, fade_);
+    if (fade_ > 0) band(r, m, 0, 448, fade_, fade_);
     r.endHud();
 }
 
