@@ -109,11 +109,6 @@ Saved replays can be played back and deleted in REPLAY under OPTION. If all 10 s
 
 Hold `SELECT` and press `△` to toggle the display of FPS and other information.
 
-### Driving tips
-
-- **Drifting**: At 120 km/h or more, release the accelerator (or brake) and steer at the same time to start a slide. Once sliding, get back on the accelerator and countersteer to straighten out. How easily a car slides differs from car to car.
-- **Starting**: Press the accelerator about 0.5 seconds before the signal for a quick start. Too early and the wheels spin, slowing you down.
-
 ## Troubleshooting
 
 | Symptom | What to check |
