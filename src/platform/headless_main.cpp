@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
         else if (std::getenv("RRV_MENU")) g.skipBoot();
         else g.skipMenus();
     }
-    if (const char* fm = std::getenv("RRV_FM")) g.startRadio(std::atoi(fm));  // RIDGE CITY FM at that time of day
+    if (const char* fm = std::getenv("RRV_FM")) g.startRadio(std::atoi(fm), std::strchr(fm, ',') ? std::atoi(std::strchr(fm, ',') + 1) : -1);  // RIDGE CITY FM at that time of day[,course]
     const float seconds = float(std::atof(argv[5])), every = argc > 6 ? float(std::atof(argv[6])) : 5;
     const int cam = argc > 7 ? std::atoi(argv[7]) : 0;
 

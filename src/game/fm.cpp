@@ -1,5 +1,5 @@
 // RIDGE CITY FM: OPTIONS' radio, the original's screen 11 (F_291ef8). Its time of day is
-// chosen (F_291cf8), then the rivals run course 2 on their own (race type 8 with 0x1dbe52c
+// chosen (F_291cf8), then the rivals run a course on their own (race type 8 with 0x1dbe52c
 // set: F_218fb0, F_219200) while the DJ (F_2a5378) plays the disc's songs and talks between
 // them. Each function below keeps the original's order of what it does.
 #include <algorithm>
@@ -35,6 +35,7 @@ constexpr int kTalkVolume = int(65535.0 * 0x8e23 * 0.8 / 0xb17b);
 constexpr int kPairPitch = 0x3b44;           // F_29fb80's
 constexpr int kStreamNote = 62 << 8 | 68;    // 0xeb3 (F_2a0568): 44.1 kHz
 constexpr int kTalkFile = 1131, kFirstTalk = 8015, kTalks = 70;
+constexpr int kFollowFrames = 20 * 60;       // a car is followed so long, then the next (this port's own)
 constexpr int kMusicLevelOf = 0xb53b;        // the music group's own level, the port's 1
 
 // F_2a39d0 and F_2a3a08: the next and the one before, over those open.
@@ -103,14 +104,34 @@ void Game::fmTimeFrame() {
 
 // ---- The run ----
 
-// F_291ef8: 0x1dbe53c the time chosen, race type 8, 0x1dbe52c 1. Course 2 (F_213c20), no
-// laps to end it, its rivals from file 141, no player's car.
-void Game::startFm() {
+// The original's run is always on course 2 (F_213c20). This port's goes to any that has the
+// time of day chosen, another each time where there is another, as the original's
+// demonstrations go round the courses (F_218e70).
+int Game::pickFmCourse() const {
+    std::vector<int> can;
+    for (int c = 0; c < SaveData::kCourses; ++c)
+        if (c != fmCourse_ && Ambience::validTime(c, fmTime_)) can.push_back(c);
+    if (can.empty()) return Ambience::validTime(fmCourse_, fmTime_) ? fmCourse_ : kFmCourse;
+    return can[size_t(uint32_t(frame_ * 1103515245u + 12345u) >> 16) % can.size()];
+}
+
+// Race type 8's table for the course (35 + course on from 104). Two courses' have but one
+// car: course 2's eleven run there.
+bool Game::readFmRivals(std::vector<uint8_t>& f) {
+    auto read = [&](int course) { return disc_.load(kFmRivals + course, f) && f.size() >= 4 + 276 * size_t(kFmCars) && int(u32(f.data())) >= kFmCars; };
+    return read(fmCourse_) || read(kFmCourse);
+}
+
+// F_291ef8: 0x1dbe53c the time chosen, race type 8, 0x1dbe52c 1. No laps to end it, no
+// player's car.
+void Game::startFm(int course) {
+    if (fmFrom_ < 0) fmFrom_ = courseId_;
+    fmCourse_ = Ambience::validTime(course, fmTime_) ? course : pickFmCourse();
     fmMode_ = mode_;
     mode_ = kFreeRun;  // no laps to finish, no time, no records
     radio_ = true;
     for (auto& b : djBanks_) b.reset();
-    loadRaceThen(kFmCourse, carId_, fmTime_, true, [this] { fmRun(); });
+    loadRaceThen(fmCourse_, carId_, fmTime_, true, [this] { fmRun(); });
     // The DJ's (F_2a35b8, read in the show's states 0 to 2): the opening's pair by the time
     // of day, 52-55, 56-59; and the 70 talks of file 1131, 8015 on (F_2a0170).
     auto banks = std::make_shared<std::array<std::shared_ptr<Bank>, 5>>();
@@ -134,8 +155,8 @@ void Game::startFm() {
                      (*banks)[4] = s;
                      // The car the camera follows is heard, and it may be any: all their engines.
                      std::vector<uint8_t> r;
-                     if (disc_.load(kFmRivalFile, r) && r.size() >= 4)
-                         for (size_t k = 0, n = std::min<size_t>(u32(r.data()), kRivals + 1); k < n && r.size() >= 4 + 276 * (k + 1); ++k) {
+                     if (readFmRivals(r))
+                         for (size_t k = 0; k < size_t(kFmCars); ++k) {
                              Rival::Entry e;
                              engines->emplace_back();
                              if (!e.load(&r[4 + 276 * k], 276)) continue;
@@ -171,6 +192,7 @@ void Game::fmRun() {
 void Game::fmFollow(int car) {
     const int n = int(rivals_.size());
     fmCar_ = (car + n) % n;
+    fmHeld_ = 0;
     v_ = rivals_[size_t(fmCar_)].car;
     view_ = {v_.rot.x, v_.rot.y, 0};
     follow();
@@ -182,7 +204,11 @@ void Game::fmFollow(int car) {
 void Game::fmFrame() {
     const Input in = fmKeys_;
     fmKeys_ = {};
-    if (dj_.state == 10 && dj_.out < 0 && (in.key == Settings::kL || in.key == Settings::kR)) fmFollow(fmCar_ + (in.key == Settings::kR ? 1 : -1));
+    // L and R, or the time being up, until the DJ says goodbye.
+    if (dj_.show != 6 && dj_.out < 0) {
+        const int by = in.key == Settings::kR ? 1 : in.key == Settings::kL ? -1 : ++fmHeld_ >= kFollowFrames ? 1 : 0;
+        if (by) fmFollow(fmCar_ + by);
+    }
     djFrame(in);
     for (DjGroup& g : djGroups_) {
         if (g.at >= g.frames) { g.level = g.to; continue; }

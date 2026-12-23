@@ -59,10 +59,10 @@ public:
     void startTitle();
     void startIntro();
     // RIDGE CITY FM, as from its screen; below 0, its SELECT TIME OF DAY.
-    void startRadio(int time) {
+    void startRadio(int time, int course = -1) {
         if (time < 0) { toFmTime(); return; }
         fmTime_ = time;
-        startFm();
+        startFm(course);
     }
     bool loading() const { return state_ == Menu && screen_ == kLoading; }
     void stopLoading() { loader_.finish(); }  // the read open() began behind the logo
@@ -230,7 +230,9 @@ private:
     // type 8, F_218fb0) and the DJ over it (F_2a5378) ----
     void toFmTime();          // SELECT TIME OF DAY, from its start
     void fmTimeFrame();       // what it does each frame
-    void startFm();           // the run, read behind NOW LOADING
+    void startFm(int course = -1);  // -1: one that has the time of day
+    int pickFmCourse() const;
+    bool readFmRivals(std::vector<uint8_t>& f);           // the run, read behind NOW LOADING
     void fmRun();             // then begun
     void fmFrame();           // the run's frame, after the cars
     void leaveFm();
@@ -439,7 +441,7 @@ private:
     void drawRivals(const Camera& view);
     static constexpr int kGps = 6, kGpRaces = 4, kRivals = 13;
     // RIDGE CITY FM's run: course 2 (F_213c20), its rivals' table 35 + course + 104 (F_21a3b0).
-    static constexpr int kFmCourse = 2, kFmRivalFile = 104 + 35 + kFmCourse;
+    static constexpr int kFmCourse = 2, kFmRivals = 104 + 35, kFmCars = 11;
     GpRace gpRace_[kGps][kGpRaces];
     // The tables' seventh row (courses and times only): EXTRA's first three GPs' once five are
     // won in turn (F_281f58, F_262508: row 6 when 0x1e2b9be >= 5 and 0 < GP < 4).
@@ -842,6 +844,9 @@ private:
     bool radio_ = false;      // the run is the radio's
     int fmTime_ = 0, fmMode_ = 0;  // the time chosen (0x1e2f06c); the mode it was before
     int fmState_ = 0, fmCount_ = 0, fmFade_ = 0, fmIn_ = 0, fmPressed_ = -1;
+    int fmCourse_ = -1;  // the run's, and the last one's until the next
+    int fmFrom_ = -1;    // the player's own course, kept in the save till a race is read
+    int fmHeld_ = 0;     // frames the car has been followed
     int fmCar_ = 0;                          // the rival the camera and the ear follow (this port's own)
     std::vector<CarSound::Engine> fmEngines_;  // the rivals'
     void fmFollow(int car);

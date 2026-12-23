@@ -658,7 +658,7 @@ void Game::keep() {
                     for (int i = 0; i < SaveData::kSectors; ++i) saved_.sector[c][k][i] = fastest_[c][k][i];
                 }
     }
-    saved_.course = courseId_;
+    saved_.course = fmFrom_ >= 0 ? fmFrom_ : courseId_;  // not the radio's
     saved_.car = carId_;
     saved_.song = song_;
     saved_.camera = cam_;
@@ -1330,10 +1330,9 @@ bool Game::readRivals(RivalsRead& r) {
         count = mode_ == kPacMan || duel_ == 4 ? 4 : 1;
     }
     // RIDGE CITY FM's run (race type 8): no player, as many rivals as the table's first word.
-    if (radio_) file = kFmRivalFile;
     std::vector<uint8_t> f;
-    if (!disc_.load(file, f) || f.size() < 4) return false;
-    if (radio_) count = std::clamp(int(u32(f.data())), 1, kRivals + 1);
+    if (!(radio_ ? readFmRivals(f) : disc_.load(file, f)) || f.size() < 4) return false;
+    if (radio_) count = kFmCars;
     if (f.size() < 4 + 276 * size_t(first + count)) return false;
     std::vector<Rival::Entry>& e = r.entries;
     e.assign(static_cast<size_t>(count), {});
@@ -3756,6 +3755,7 @@ void Game::loadRaceThen(int course, int car, int time, bool rivals, std::functio
     // heard; the race itself is set up once all is read.
     state_ = Menu;
     replay_ = false;
+    if (!radio_) fmFrom_ = -1;
     rivals_.clear();
     sound_.reset(audio_.voices);
     echo(kRaceEcho);  // F_299ca0, as the race is read
