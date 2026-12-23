@@ -451,13 +451,10 @@ void Menus::picture(int clip, int frame, bool swap) {
             picture_.px[i] = part(0) | part(1) << 8 | part(2) << 16 | a << 24;
         }
         // A wider screen than the original's goes on with the picture's first and last columns,
-        // which drew out whatever ran off its sides: that melts into the ground (the colour
-        // most of it has) before it gets there.
+        // which drew out whatever ran off its sides: that melts into the pictures' white
+        // ground before it gets there.
         if (screenLeft() < -1) {
-            size_t many[256] = {};
-            for (uint8_t k : index) ++many[k];
-            const size_t most = size_t(std::max_element(many, many + 256) - many);
-            const uint32_t ground = picture_.px[size_t(std::find(index.begin(), index.end(), uint8_t(most)) - index.begin())];
+            constexpr uint32_t ground = 0xffe5e5e5;
             for (int y = 0; y < kPictureH; ++y)
                 for (int x = 0; x < kPictureMelt; ++x)
                     for (int at : {x, kPictureW - 1 - x}) {
