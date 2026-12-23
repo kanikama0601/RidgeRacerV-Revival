@@ -284,9 +284,6 @@ void Game::useRaceVoices(RaceVoices& v) {
     std::copy(v.streams, v.streams + 15, streams_);
 }
 
-// Two places divide each lap in three.
-static const int kPoints[7][2] = {{765, 160}, {1469, 548}, {915, 422}, {856, 251}, {1445, 422}, {2174, 1174}, {829, 450}};
-
 // The race's own: the countdown's four (F_256f68, on its frames 40, 110, 170 and 240, each
 // after the last), 240 frames into the race the mode's greeting (F_212120's state 3), going
 // the wrong way (F_204170), in a Grand Prix each place won or lost, the car ahead come near,
@@ -345,7 +342,7 @@ void Game::sayHome() {
     const int n = int(road_.points.size());
     if (homeSaid_ || mode_ == kFreeRun || n <= 0) return;
     if (laps() != lapsDone() + 1 || section_ != 2) return;
-    if (!passed(v_, (road_.startLine + 200) % n)) return;  // numbers fall on the way: 200 before the line
+    if (!passed(v_, road_.wrap(road_.startLine - 200 * road_.onward()))) return;
     say(313);
     homeSaid_ = true;
     if (lastGpRace()) {
@@ -361,12 +358,11 @@ static int pointsFrom(int a, int b, int n) {
 }
 
 // F_2138f8: whether the car passed point `at` this frame the course's way (forwards the numbers
-// fall), both its points within a quarter of the course of it. Courses are not raced backwards
-// here; the original's other way is before < 0 and now >= 0.
+// fall, backwards they rise), both its points within a quarter of the course of it.
 bool Game::passed(const Vehicle& v, int at) const {
     const int n = int(road_.points.size());
     const int before = pointsFrom(v.pointBefore, at, n), now = pointsFrom(v.point, at, n), q = n / 4;
-    return std::abs(before) < q && std::abs(now) < q && before >= 0 && now < 0;
+    return std::abs(before) < q && std::abs(now) < q && (road_.reverse ? before < 0 && now >= 0 : before >= 0 && now < 0);
 }
 
 // The car's lap from its distance (car 218: 1e8 over the lap, truncated).
@@ -376,7 +372,7 @@ int Game::lapsDone() const {
 }
 
 // F_204170, each frame for the player: the frames going the wrong way, its path and its nose
-// both along the points' heading (which runs against the course) while the time limit runs;
+// both along the points' heading (which runs against the course, but backwards) while the time limit runs;
 // 300 frames on, then every 600, 8001 and 8002 in turn. None in a free run.
 void Game::sayWrongWay() {
     const int count = wrongCount_;
@@ -384,7 +380,7 @@ void Game::sayWrongWay() {
     if (mode_ == kFreeRun || timeLeft_ <= 0 || road_.points.empty()) return;
     const float roadHeading = road_.points[size_t(v_.point)].heading;
     const bool nose = std::fabs(angleBetween(wrapOnce(v_.rot.y + kHalfPi), roadHeading)) < kHalfPi;  // car 1e0
-    if (v_.alongRoad && nose && (state_ == Countdown || state_ == Race)) wrongCount_ = count + 1;
+    if (v_.alongRoad == nose && nose != road_.reverse && (state_ == Countdown || state_ == Race)) wrongCount_ = count + 1;
     if (state_ != Race) return;
     if (wrongCount_ % 600 == 300) {
         say(wrongSaid_ ? 8002 : 8001);
@@ -397,7 +393,8 @@ void Game::sayWrongWay() {
 // (part 5, 16 bytes a car, ms) is praised with 8000. Touching a car or a wall ends the timing.
 void Game::sayCorners() {
     if (line_.size() < 0x18) return;
-    const uint32_t corners = u32(line_.data() + 0x10), times = u32(line_.data() + 0x14);
+    // Backwards: each table's second half (F_215e38, F_215e60).
+    const uint32_t corners = u32(line_.data() + 0x10) + (road_.reverse ? 32 : 0), times = u32(line_.data() + 0x14) + (road_.reverse ? 432 : 0);
     if (size_t(corners) + 32 > line_.size()) return;
     const uint8_t* c = line_.data() + corners;
     auto at = [&](int k, int end) { return int(int32_t(u32(c + 8 * k + 4 * end))); };
@@ -429,7 +426,7 @@ void Game::passSections() {
     sectionWas_ = section_;
     if (lap_ != sectionLap_) { section_ = 0; sectionLap_ = lap_; }
     if (courseId_ < 0 || courseId_ >= 7 || road_.points.empty()) return;
-    if (section_ < 2 && lap_ - 1 == lapsDone() && passed(v_, kPoints[courseId_][section_])) ++section_;
+    if (section_ < 2 && lap_ - 1 == lapsDone() && passed(v_, road_.section[section_])) ++section_;
 }
 
 // F_214d38, as the car crosses the line (`line` its count of crossings): at the finish, a Grand
@@ -541,8 +538,12 @@ bool Game::select(int course, int car, int time) {
     if (!Ambience::validTime(course, time)) time = Ambience::defaultTime(course);
     if (course != courseId_ || time != courseTime_) {
         CourseRead c;
-        if (!readCourse(c, course, time)) return false;
+        if (!readCourse(c, course, time, backwards())) return false;
         useCourse(c);
+    } else if (road_.reverse != backwards()) {
+        CourseRead c;
+        if (!readWay(c, course, time, backwards())) return false;
+        useWay(c);
     }
     CarRead k;
     if (!readCar(k, car, lookOf(car)) || !useCar(k)) return false;
@@ -552,11 +553,11 @@ bool Game::select(int course, int car, int time) {
 
 // Reads nothing the main thread uses meanwhile but the race display's art and the course's
 // sounds, which are not used in the menus.
-bool Game::readCourse(CourseRead& c, int course, int time) {
+bool Game::readCourse(CourseRead& c, int course, int time, bool reverse) {
     c.course = course;
     c.time = time;
-    bool ok = disc_.load(kCourses[course].line, c.line) && c.road.load(c.line, course) && c.ambience.load(disc_, course, int(c.road.points.size()), time) &&
-              c.cameras.load(disc_, course, time);
+    bool ok = disc_.load(kCourses[course].line, c.line) && c.road.load(c.line, course, reverse) && c.ambience.load(disc_, course, int(c.road.points.size()), time) &&
+              c.cameras.load(disc_, course, time, reverse);
     if (ok) {
         // The course's file (some 13 MB) goes as soon as it is read: what is read after it
         // would not fit beside it in the Vita's heap.
@@ -572,6 +573,20 @@ bool Game::readCourse(CourseRead& c, int course, int time) {
     // Without its pictures the plain display does.
     c.artRead = display_.readCourse(disc_, course, c.art);
     return true;
+}
+
+// The course there is, to be raced the other way: its road and its replay's cameras alone.
+bool Game::readWay(CourseRead& c, int course, int time, bool reverse) {
+    if (disc_.load(kCourses[course].line, c.line) && c.road.load(c.line, course, reverse) && c.cameras.load(disc_, course, time, reverse)) return true;
+    error_ = std::string("cannot load ") + kCourses[course].name;
+    return false;
+}
+
+void Game::useWay(CourseRead& c) {
+    road_ = std::move(c.road);
+    cameras_ = std::move(c.cameras);
+    v_.point = v_.pointBefore = 0;
+    rivals_.clear();
 }
 
 void Game::useCourse(CourseRead& c, bool pagesLater) {
@@ -705,7 +720,7 @@ void Game::discRecords() {
     std::copy(&a.sector[0][0][0], &a.sector[0][0][0] + 63, &fastest_[0][0][0]);
 }
 
-void Game::resetRace() {
+void Game::resetRace(bool quiet) {
     countDriven();
     // A lap's record counts once its race is finished.
     if (recordsRead_) {
@@ -769,8 +784,10 @@ void Game::resetRace() {
     lapLog_.clear();
     sectorAt_ = sectorFrom_ = replayFrame_ = countdownFrame_ = 0;
     sectorFrame_ = leadFrame_ = wrongFrame_ = -1;
-    said_.clear();
-    stopVoice();
+    if (quiet) {
+        said_.clear();
+        stopVoice();
+    }
     countSaid_ = raceFrame_ = 0;
     nearSaid_[0] = nearSaid_[1] = false;
     placeWas_ = place_;
@@ -786,9 +803,9 @@ void Game::resetRace() {
 
 int Game::sectorEnd(int k) const {
     // As the car counts its way: forwards the numbers fall.
-    const int to = kPoints[courseId_][k];
-    int cm = -road_.points[size_t(road_.startLine)].lengthCm;
-    for (int i = road_.startLine; i != to; i = road_.wrap(i - 1)) cm += road_.points[size_t(i)].lengthCm;
+    const int to = road_.section[k];
+    int cm = road_.reverse ? 0 : -road_.points[size_t(road_.startLine)].lengthCm;
+    for (int i = road_.startLine; i != to; i = road_.wrap(i + road_.onward())) cm += road_.points[size_t(i)].lengthCm;
     return (cm % road_.lengthCm + road_.lengthCm) % road_.lengthCm;
 }
 
@@ -890,7 +907,7 @@ void Game::clockSectors() {
     if (mode_ == kFreeRun) return;
     if (!rivals_.empty()) { clockGaps(); return; }
     if (lap_ < 1 || sectorAt_ > 1) return;
-    const int n = int(road_.points.size()), past = kPoints[courseId_][sectorAt_] - v_.point;  // numbers fall on the way
+    const int n = int(road_.points.size()), past = road_.section[sectorAt_] - v_.point;  // numbers fall on the way: never raced alone backwards
     if (past < 0 || past > n / 8 || v_.alongRoad) return;
     const int now = milliseconds(time_);
     sectorMs_[sectorAt_] = now - sectorFrom_;
@@ -1006,7 +1023,8 @@ void Game::startReplay(bool again) {
     const int place = finishPlace_;
     const DjGroup music = raceMusic_;
     const int said = lastSaid_;
-    resetRace();
+    // F_216410 ends no narration: the finish's words go on into the race's own replay.
+    resetRace(again);
     // The music's group goes on as it was, but for a GP's last race, whose replay brings it
     // back over 31 frames (F_216410 calls F_298b58(2, 30) when 0x1dbe884 is set).
     raceMusic_ = music;
@@ -1180,7 +1198,7 @@ void Game::step(const Controls& given) {
     countOver();
     if (state_ == Race && countdownFrame_ > 0 && countdownFrame_ < Hud::kCountdownFrames) ++countdownFrame_;
     if (wrongFrame_ >= 0 && ++wrongFrame_ >= Hud::kWrongWayFrames) wrongFrame_ = -1;
-    if (wrongFrame_ < 0 && state_ == Race && v_.alongRoad && v_.speed > 5) wrongFrame_ = 0;
+    if (wrongFrame_ < 0 && state_ == Race && v_.alongRoad != road_.reverse && v_.speed > 5) wrongFrame_ = 0;
     drive(c, go_ ? Vehicle::Go : Vehicle::Racing);
     go_ = false;
     follow();
@@ -1287,8 +1305,10 @@ int Game::gpRaces(int gp) const {
     return n;
 }
 
-// The original runs one GP's courses backwards, which this game cannot yet.
-bool Game::gpPlayable(int gp) const { return gpRead_ && gpRaces(gp) > 0 && (gp ^ 3) != 0; }
+bool Game::gpPlayable(int gp) const { return gpRead_ && gpRaces(gp) > 0; }
+
+// F_281f58: the fourth Grand Prix (0x1dbe530 set) runs its courses backwards.
+bool Game::backwards() const { return mode_ == kGrandPrix && gp_ == 3; }
 
 // The original draws its rivals' seeds from a second sequence of its own, which runs on
 // through everything played before; this one starts afresh.
@@ -3323,7 +3343,7 @@ Camera Game::camera() const {
         return viewFrom(w.eye, w.at, down * -std::cos(w.roll) + right * std::sin(w.roll), w.zoom);
     }
     // Going the wrong way, the original's replay stays behind the car.
-    if ((replay_ || radio_) && replayView_ < 2 && !(v_.alongRoad && v_.speed > 5)) {
+    if ((replay_ || radio_) && replayView_ < 2 && !(v_.alongRoad != road_.reverse && v_.speed > 5)) {
         const View w = cameras_.view(replayView_, v_, road_);
         if (w.zoom > 1) {
             const Vec3 f = norm(w.at - w.eye), right = norm(cross({0, 1, 0}, f)), down = cross(f, right);
@@ -3401,7 +3421,7 @@ CarPose Game::poseOf(const Vehicle& v, int model, const float* lamps, float popu
                           {0, rise - rear - w[0].top.y, 0});
     p.shadowDepth = road_.ground(v.pos, {0, 1, 0}, v.point).distance + 0.7f;
     p.light = ambience_.light(road_, v.point, v.place);
-    p.reflection = ambience_.reflection(road_, v.point, v.place, v.metres);
+    p.reflection = ambience_.reflection(road_, v.point, v.place, road_.reverse ? -v.metres : v.metres);
     return p;
 }
 
@@ -3734,10 +3754,15 @@ int Game::introDefaultBgm() const {
 void Game::loadCourseStep(int course, int time) {
     course = (course + kCourseCount) % kCourseCount;
     if (!Ambience::validTime(course, time)) time = Ambience::defaultTime(course);
-    if (course == courseId_ && time == courseTime_) return;
-    // Its pictures go to the GPU a few a frame, after the rest.
+    const bool reverse = backwards();
+    if (course == courseId_ && time == courseTime_ && reverse == road_.reverse) return;
     auto c = std::make_shared<CourseRead>();
-    loader_.add({[=] { return readCourse(*c, course, time); }, [=] {
+    if (course == courseId_ && time == courseTime_) {
+        loader_.add({[=] { return readWay(*c, course, time, reverse); }, [=] { useWay(*c); return true; }});
+        return;
+    }
+    // Its pictures go to the GPU a few a frame, after the rest.
+    loader_.add({[=] { return readCourse(*c, course, time, reverse); }, [=] {
                      useCourse(*c, true);
                      for (size_t i = 0; i < course_.textures.pages.size(); i += kPagesAFrame) loader_.add({{}, [this] { r_.addCoursePages(kPagesAFrame); return true; }});
                      loader_.add({{}, [this] {
@@ -3862,7 +3887,7 @@ void Game::toCourseIntro(int course, int time) {
     ciBgmCount_ = 12;
     ciBgmBar_ = 0;
     ciStarting_ = false;
-    ciReverse_ = (mode_ == kGrandPrix && gp_ == 3);
+    ciReverse_ = backwards();
     ciKeys_ = {};
 
     if (courseIntro_.load(disc_, ciCourse_, ciReverse_)) r_.setCourseIntro(courseIntro_);

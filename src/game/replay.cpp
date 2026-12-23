@@ -113,7 +113,8 @@ void ReplayCameras::step(const Vehicle& v, const Road& road, int lap) {
             from += n;
         }
         if (at < ch.shot->to || from < at) start();
-        else if (ch.shot->moves && !ch.moving && float(at) + v.place.part < float(from) - ch.shot->start) { ch.moving = true; ch.frames = 0; }
+        else if (ch.shot->moves && !ch.moving && (road.reverse ? float(ch.shot->to) + ch.shot->start < float(at) + v.place.part  // F_241e48
+                                                                 : float(at) + v.place.part < float(from) - ch.shot->start)) { ch.moving = true; ch.frames = 0; }
         if (ch.moving) ch.part = ease(float(++ch.frames) / 60 / ch.shot->seconds, ch.shot->easeIn, ch.shot->easeOut);
     }
     // An unsteady hand.

@@ -311,7 +311,9 @@ private:
         Page logo;
         bool ok = false, hasLogo = false;
     };
-    bool readCourse(CourseRead& c, int course, int time);
+    bool readCourse(CourseRead& c, int course, int time, bool reverse);
+    bool readWay(CourseRead& c, int course, int time, bool reverse);
+    void useWay(CourseRead& c);
     void useCourse(CourseRead& c, bool pagesLater = false);  // later: by Renderer::addCoursePages
     bool readCar(CarRead& k, int car, const Look& look);
     bool useCar(CarRead& k);
@@ -338,7 +340,7 @@ private:
     static constexpr int kRaceLaps = 3;
     void step(const Controls& c);
     void drive(const Controls& c, Vehicle::Phase phase);  // all the cars, a frame
-    void resetRace();
+    void resetRace(bool quiet = true);  // quiet: what is being said ends, and what waits to be is dropped
     void startReplay(bool again = false);  // `again`: from the result, out of black
     void startDrive();
     // music: switch to the menu tune. Loading a race keeps what plays (the car select's tune runs on into the course intro).
@@ -418,6 +420,7 @@ private:
     bool gpTables();                  // false: this disc keeps them elsewhere
     int gpRaces(int gp) const;
     bool gpPlayable(int gp) const;
+    bool backwards() const;  // whether the race chosen runs its course backwards
     bool startGp();                   // its first race
     bool loadRace(bool drive = true);  // the course and rivals of race gpRace_
     bool loadRivals();
@@ -509,8 +512,7 @@ private:
     // 0 while its black lifts by 4 of 0x80 a frame (0x332688), 1, 2 while it falls again
     // (0x332684); the information's message. Kept from one time to the next, as the original
     // keeps them: the way EXTRA's series last turned (0x3327a8) and the frames since, from
-    // which its message is shown again (0x3327ac). This game has every class and series open,
-    // but for the one that runs its courses backwards.
+    // which its message is shown again (0x3327ac).
     int gpState_ = 0, gpCount_ = 0, gpMoved_ = 0, gpOut_ = 0, gpClass_ = 0, gpSeries_ = 0;
     int gpFadeState_ = 0, gpIn_ = 0x80, gpGoing_ = 0, gpInfo_ = 0;
     int gpDir_ = 1, gpTimer_ = 0;

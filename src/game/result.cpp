@@ -15,7 +15,7 @@ constexpr int kGameOverFrames = 461, kQuitFrames = 18, kWhiteFrames = 60;
 void Game::keepTimes(bool finished) {
     rs_ = {};
     rs_.course = courseId_;
-    rs_.reverse = mode_ == kGrandPrix && gp_ == 3;
+    rs_.reverse = backwards();
     rs_.laps = mode_ == kTrial ? 99 : laps();
     rs_.lapMs = lapLog_;
     rs_.finished = finished;

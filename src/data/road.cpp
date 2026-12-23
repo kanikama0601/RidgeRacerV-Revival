@@ -20,9 +20,10 @@ constexpr float kInside = -0.0001f;
 
 }  // namespace
 
-bool Road::load(const std::vector<uint8_t>& f, int course) {
+bool Road::load(const std::vector<uint8_t>& f, int course, bool backwards) {
     if (f.size() < 40) return false;
-    const size_t line = u32(&f[4]), start = u32(&f[8]), zones = u32(&f[32]);
+    // F_215cb0: the start's second half is for the races run backwards.
+    const size_t line = u32(&f[4]), start = u32(&f[8]) + (backwards ? 368 : 0), zones = u32(&f[32]);
     if (line + 16 > f.size() || start + 80 > f.size()) return false;
     const uint32_t n = u32(&f[line]);
     const size_t a = line + u32(&f[line + 8]), b = line + u32(&f[line + 12]);
@@ -56,14 +57,16 @@ bool Road::load(const std::vector<uint8_t>& f, int course) {
         points[151].pos.y -= 0.05f;
     }
     roughKerbs = course != 6;
+    reverse = backwards;
     startLine = wrap(int(u32(&f[start])));
+    for (size_t k = 0; k < 2; ++k) section[k] = wrap(int(u32(&f[start + 4 + k * 4])));
     grid.clear();
     gridPoint.clear();
     this->line.clear();
-    // The racing line, for the direction the races run.
+    // The racing line, for the direction the race runs (F_215cf0).
     const size_t lines = u32(&f[12]);
     if (lines + 16 <= f.size()) {
-        const size_t at = lines + u32(&f[lines + 8]);
+        const size_t at = lines + u32(&f[lines + (backwards ? 12 : 8)]);
         if (at + size_t(n) * 32 <= f.size()) {
             this->line.resize(n);
             for (uint32_t i = 0; i < n; ++i) {

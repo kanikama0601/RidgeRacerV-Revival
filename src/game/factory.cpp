@@ -741,7 +741,7 @@ void Game::pushPast(int kind, int sub, int result, int ms, int best) {
     p.sub = uint8_t(sub);
     const uint8_t* entry = disc_.table(0x303848 + uint32_t(12 * carId_));
     p.car = entry ? uint8_t(u16(entry)) : 0;
-    p.course = uint8_t(courseId_ + (mode_ == kGrandPrix && gp_ == 3 ? kCourseCount : 0));
+    p.course = uint8_t(courseId_ + (backwards() ? kCourseCount : 0));
     p.result = uint8_t(result);
     p.ms = ms;
     p.best = best;

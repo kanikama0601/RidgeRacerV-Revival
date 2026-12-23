@@ -111,8 +111,9 @@ Input readInput(unsigned& held, bool manual, bool driving, const Settings& set) 
     for (int k = 0; k < Settings::kKeys; ++k)
         if (down & kKeyMask[k]) in.key = k;
     in.gearbox = down & SCE_CTRL_RTRIGGER;
-    in.accept = down & SCE_CTRL_CROSS;
-    in.back = down & SCE_CTRL_CIRCLE;
+    // As the original (0x20fc58) and as its guide under the panel says: circle takes, cross goes back.
+    in.accept = down & SCE_CTRL_CIRCLE;
+    in.back = down & SCE_CTRL_CROSS;
     in.start = down & SCE_CTRL_START;
     in.camera = down & (driving ? of(Settings::kView) : unsigned(SCE_CTRL_TRIANGLE));
     in.next = down & SCE_CTRL_SQUARE;

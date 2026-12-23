@@ -70,8 +70,8 @@ void Menus::replays(const Replays& s) {
     release();
     panel();
     const uint32_t ink = 0x0000007f;
-    if (s.ask >= 0) text(6, 80, 380, "LEFT / RIGHT : SELECT     CROSS : OK     CIRCLE : CANCEL", ink);
-    else text(6, 80, 380, f.good ? "CROSS : PLAY     SQUARE : DELETE     CIRCLE : BACK" : f.used ? "SQUARE : DELETE     CIRCLE : BACK" : "CIRCLE : BACK", ink);
+    if (s.ask >= 0) text(6, 80, 380, "LEFT / RIGHT : SELECT     CIRCLE : OK     CROSS : CANCEL", ink);
+    else text(6, 80, 380, f.good ? "CIRCLE : PLAY     SQUARE : DELETE     CROSS : BACK" : f.used ? "SQUARE : DELETE     CROSS : BACK" : "CROSS : BACK", ink);
 }
 
 }  // namespace rrv
