@@ -87,12 +87,11 @@ constexpr int kTeamNameMessage = 9, kDriverNameMessage = 10, kPaintMessage = 11,
 constexpr uint32_t kCreateArea = 0x32e3d8, kOnThisCard = 0x32e408, kNowCreating = 0x32e428, kDoNotTurnOff = 0x32e440,
                    kMemoryCardLine = 0x32e3a8, kOverwrite = 0x32e4a0, kNowSaving = 0x32e200, kSaveFailedWord = 0x32e1f0,
                    kLoadFailed = 0x32e5a0;
-constexpr int kCardCreate = 20;  // its message as the new data area is asked about
 constexpr uint32_t kLoadComplete = 0x32e6a8, kSaveComplete = 0x32e4b0, kDataError = 0x32e590, kSaveFailed = 0x32e1f0;
 // The memory card's messages (part 13 of bundle 526, as F_2ad418 and F_2af120 take them):
-// checking; no data in this file; choose a file to save; save here?; save over it?; saving;
+// checking; no data in this file; choose a file to save; save over it?; saving;
 // saved; not saved; choose a file to load; loaded; not loaded.
-constexpr int kCardChecking = 44, kCardEmpty = 22, kCardPickSave = 23, kCardAskSave = 24, kCardAskOver = 25, kCardSaving = 26,
+constexpr int kCardChecking = 44, kCardEmpty = 22, kCardPickSave = 23, kCardAskOver = 25, kCardSaving = 26,
               kCardSaved = 27, kCardSaveFailed = 28, kCardPickLoad = 34, kCardLoaded = 35, kCardLoadFailed = 36;
 constexpr int kSaveGameDataMessage = 13;  // of the menus' own part: "Save game data?"
 
@@ -1777,6 +1776,7 @@ void Game::sequenceFrame() {
 void Game::toScreen(Screen s) {
     screen_ = s;
     screenFrame_ = 0;
+    if (s == kTop) figureMotion_ = figureClock_ % Figure::kMotions, figureFrame_ = 0;
 }
 
 void Game::toModes(Screen s) {
@@ -1791,6 +1791,12 @@ void Game::toModes(Screen s) {
 // second frame one of its 60.
 void Game::modesFrame() {
     ++menuFrame_;
+    if (screen_ > kTitle) ++figureClock_;
+    // The main menu's figure goes through its motions in turn (F_236538).
+    if (screen_ == kTop && ++figureFrame_ >= menus_.figureFrames(figureMotion_)) {
+        figureMotion_ = (figureMotion_ + 1) % Figure::kMotions;
+        figureFrame_ = 0;
+    }
     if (screen_ != kModes && screen_ != kRaceModes) return;
     if (modeRefusedFor_ > 0 && --modeRefusedFor_ == 0) modeRefused_ = 0;  // 0x1e2f058 from -210
     if (screen_ == kModes && modeState_ == 0) {
@@ -3030,7 +3036,7 @@ void Game::menuHud() {
         menus_.number(num_);
         break;
     case kTop:
-        menus_.top(screenFrame_, topChoice_);
+        menus_.top(screenFrame_, topChoice_, figureMotion_, figureFrame_);
         break;
     case kModes:
     case kRaceModes: {
@@ -3114,14 +3120,16 @@ void Game::menuHud() {
         v.at = sfAt_;
         v.count = sfCount_;
         v.fade = sfFade_;
-        v.busy = sfState_ >= 3 && sfState_ <= 4;
+        v.busy = sfState_ == 3;
+        v.shown = filesShown();
+        v.dim = v.shown && (sfState_ == 2 || (sfState_ == 3 && !sfLoad_) || sfState_ == 4 || sfState_ == 6);
         v.ask = sfAsk_;
         v.promptCount = sfPrompt_;
         const std::string spin(1, "|\\-/"[sfTimer_ / 4 % 4]);
         auto spun = [&](uint32_t a) { std::string t = disc_.text(a); const size_t at = t.find("%c"); if (at != std::string::npos) t.replace(at, 2, spin); return t; };
         if (sfState_ == 7) v.prompt = {{disc_.text(kCreateArea), -1, 89}, {disc_.text(kOnThisCard), -1, 109}};
         else if (sfState_ == 8) v.prompt = {{spun(kNowCreating), 200, 69}, {disc_.text(kDoNotTurnOff), -1, 89}, {disc_.text(kMemoryCardLine), -1, 109}};
-        else if (sfState_ == 2 && slots_[sfAt_].used) v.prompt = {{disc_.text(kOverwrite), -1, 109}};
+        else if (sfState_ == 2) v.prompt = {{disc_.text(kOverwrite), -1, 109}};
         else if (sfState_ == 3 && !sfLoad_) v.prompt = {{spun(kNowSaving), 200, 109}};
         else if (sfState_ >= 4 && sfState_ != 5 && sfState_ <= 6)
             v.prompt = {{disc_.text(sfOk_ ? (sfLoad_ ? kLoadComplete : kSaveComplete) : (sfLoad_ ? kLoadFailed : kSaveFailedWord)), -1, 109}};
@@ -3571,9 +3579,11 @@ void Game::drawFrame() {
         return;
     }
     const bool alone = state_ == Menu && screen_ != kSetup;
-    r_.begin(view, frame_, alone);
+    const bool cubes = state_ == Menu && screen_ == kSaveFiles && filesShown();
+    if (cubes) drawCubes();
+    else r_.begin(view, frame_, alone);
     if (alone) {
-        r_.endEffects();
+        if (!cubes) r_.endEffects();
         r_.beginHud();
         hud();
         r_.endHud();
@@ -4405,6 +4415,7 @@ void Game::toSaveFiles(bool load, Screen back, Screen done) {
     sfAsk_ = -1;
     sfOk_ = false;
     sfInfo_ = kCardChecking;
+    readCubes();
     readSlots();
     nkKeys_ = {};
 }
@@ -4415,11 +4426,14 @@ void Game::saveFilesFrame() {
     nkKeys_ = {};
     const bool ok = in.accept || in.start;
     if (sfCount_ < 0x7fff) ++sfCount_;
+    loader_.poll();  // the cubes
+    if (filesShown()) turnCubes();
     if (sfPrompt_ < 0x7fff && sfState_ != 3) ++sfPrompt_;
     if (sfState_ == 8) ++sfTimer_;
     sfFade_ = 0;
     switch (sfState_) {
     case 0:
+        if (loader_.busy()) { sfFade_ = 0x80; break; }
         sfIn_ -= 4;
         sfFade_ = sfIn_;
         if (sfIn_ > 0) break;
@@ -4451,7 +4465,8 @@ void Game::saveFilesFrame() {
         } else if (ok) {
             beep(kChoose);
             if (sfLoad_) { sfState_ = 3; sfTimer_ = 0; sfInfo_ = kCardChecking; }
-            else { sfState_ = 2; sfAsk_ = 0; sfPrompt_ = 0; sfInfo_ = slots_[sfAt_].used ? kCardAskOver : kCardAskSave; }
+            else if (slots_[sfAt_].used) { sfState_ = 2; sfAsk_ = 0; sfPrompt_ = 0; sfInfo_ = kCardAskOver; }
+            else { sfState_ = 3; sfTimer_ = sfPrompt_ = 0; sfInfo_ = kCardSaving; }
         } else if (in.back) {
             beep(kBack);
             sfState_ = 5;
@@ -4464,8 +4479,9 @@ void Game::saveFilesFrame() {
         break;
     case 3:
         ++sfPrompt_;
-        // Written (or read) after a second, as the original's card takes its time.
-        if (++sfTimer_ < 60) break;
+        // Written after a second, as the original's card takes its time; it has all three
+        // files read before it shows them.
+        if (++sfTimer_ < (sfLoad_ ? 1 : 60)) break;
         if (sfLoad_) {
             SaveData s;
             sfOk_ = saveSlot(sfAt_).load(s);

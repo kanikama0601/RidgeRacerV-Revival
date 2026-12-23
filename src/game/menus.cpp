@@ -199,6 +199,10 @@ bool Menus::load(Disc& disc) {
             loadingReady_ = true;
         }
     }
+    if (figure_.load(disc)) {
+        r_.setFigure(figure_.page, figure_.index);
+        figure_.page = {};
+    }
     slot_[0] = slot_[1] = -1;
     resetPanel();
     return true;
@@ -358,8 +362,45 @@ void Menus::quiet(const std::string& s, float x, float y8, int alpha) {
 }
 
 void Menus::backdrop() {
-    // The original's moving picture behind the menus is not drawn here.
-    r_.rect(0, 0, float(r_.width()), float(r_.height()), 0x808080ff);
+    side(Centre);
+    const float left = screenLeft(), across = screenRight() - left;
+    // F_276268: rows of two, a lighter and a darker.
+    rect(left, 0, across, 448, colour(126));
+    for (int y = 0; y < 448; y += 4) rect(left, float(y), across, 2, colour(127));
+    // F_2755d8: a board of dots seen aslant, fading to its far side. The original's starts four
+    // squares left of its middle; here two more fill a wider screen. Halves of a square, as
+    // these corners have no depth to draw the picture by.
+    newCall();
+    constexpr float pw = MenuArt::kW, ph = MenuArt::kH;
+    const uint32_t ink = colour(125) & 0xffffff00;
+    std::vector<Renderer::HudCorner> c;
+    for (int j = -4; j < 4; ++j)
+        for (int i = -12; i < 8; ++i) {
+            const float u = float(art_.dotU + (i & 1 ? 64 : 0)), v = float(art_.dotV);
+            auto corner = [&](bool right, bool low) {
+                const float x = float(i + right) * 64, y = float(j + low) * 102;
+                const float w = x * 0.0005623728f + 1.128418f, z = (x * -0.0008773015f + 281.1607f) / w;
+                const float sx = (x * 2.094494f + 2518.531f) / w - 1728, sy = ((x * 1.151739f + y * 0.46f + 2263.16f) / w - 1936) * 2;
+                const uint32_t alpha = uint32_t(std::clamp(int(z) - 220, 0, 128));
+                return Renderer::HudCorner{x_ + sx * scaleX_, sy * scaleY_, (u + (right ? 64.f : 0.f)) / pw, (v + (low ? MenuArt::kDotH : 0.f)) / ph, ink | alpha,
+                                           {(u + 0.5f) / pw, (v + 0.5f) / ph, (u + 64.5f) / pw, (v + MenuArt::kDotH) / ph}};
+            };
+            const Renderer::HudCorner a = corner(false, false), b = corner(true, false), d = corner(false, true), e = corner(true, true);
+            c.insert(c.end(), {a, b, d, d, b, e});
+        }
+    put(Renderer::kMenu, c.data(), int(c.size()));
+}
+
+void Menus::figure(int motion, int frame) {
+    if (!figure_.ready()) return;
+    const int fade = Figure::fade(frame, figure_.frames(motion));
+    if (fade <= 0) return;
+    side(Centre);
+    figure_.pose(motion, frame, figurePoints_);
+    std::vector<float> corners;
+    corners.reserve(figurePoints_.size() * 4);
+    for (const Figure::Point& p : figurePoints_) corners.insert(corners.end(), {x_ + p.x * scaleX_, p.y * scaleY_, p.u, p.v});
+    r_.hudFigure(std::move(corners), Figure::colour(motion), float(fade) / 128);
 }
 
 void Menus::header(const std::string& label) {
@@ -374,9 +415,10 @@ void Menus::header(const std::string& label) {
 
 // ---- The main menu, in the original's order of drawing ----
 
-void Menus::top(int frame, int chosen) {
+void Menus::top(int frame, int chosen, int motion, int pose) {
     if (!ready()) return;
     backdrop();
+    figure(motion, pose);
     side(Right);
     const float chosenY = float(128 + 60 * chosen);
     sprite(164, 528, chosenY, kBlack);
@@ -2289,7 +2331,6 @@ void Menus::saveFiles(const SaveFiles& s) {
     if (!ready()) return;
     side(Centre);
     const float left = screenLeft(), right = screenRight();
-    const int dim = s.busy ? 80 : 0;
     hold();
     if (s.fade > 0) rect(left, 0, right - left, 448, uint32_t(s.fade));
     if (!s.prompt.empty()) {
@@ -2303,23 +2344,24 @@ void Menus::saveFiles(const SaveFiles& s) {
         vectorText(y, 125, 188, 1.3f, colour(243), s.ask == 0 ? 0xb0 : 0xb5);
         vectorText(n, 420, 188, 1.3f, colour(243), s.ask == 1 ? 0xb0 : 0xb5);
     }
-    if (s.prompt.empty()) {
+    if (s.shown) {
     // F_2ad418: the title and its line, fading out to the right.
     text(0, 14, 39, word(s.load ? kSelectLoadFile : kSelectSaveFile), colour(251));
     line(8, 55, 210, 55, colour(243), colour(243));
     line(210, 55, 310, 55, colour(243), colour(243) & 0xffffff00u);
+    if (s.dim) rect(left, 0, right - left, 448, 0x01010160);
     // F_2a9510: the three files, the one chosen orange on a pill that widens as it is chosen.
     char b[64];
     for (int i = 0; i < 3; ++i) {
         std::string f = word(kFileWord);
         std::snprintf(b, sizeof b, f.c_str(), i + 1);
-        text(0, 40, float(90 + 20 * i), b, less(colour(i == s.at ? 248 : 251), dim));
+        text(0, 40, float(90 + 20 * i), b, colour(i == s.at ? 248 : 251));
     }
-    sprite(95, 10, float(90 + 20 * s.at), less(colour(251), dim));
+    sprite(95, 10, float(90 + 20 * s.at), colour(251));
     {
         std::snprintf(b, sizeof b, word(kFileWord).c_str(), s.at + 1);
         const int half = f2i(ease(s.count, 18, float(width(0, b) / 2)));
-        const uint32_t pill = less(colour(251), std::min(127, f2i(127.f - ease(s.count, 18, 127)) + dim));
+        const uint32_t pill = less(colour(251), f2i(127.f - ease(s.count, 18, 127)));
         const float y = float(86 + 20 * s.at);
         sprite(84, 28, y, pill, float(2 * half + 14));
         sprite(88, float(2 * half + 42), y, pill);

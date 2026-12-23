@@ -30,6 +30,8 @@ bool loadPage(Disc& disc, int file, uint64_t tex0, int w, int h, Page& out) {
 
 }  // namespace
 
+bool ShowroomArt::loadMirror(Disc& disc, int file, Page& out) { return loadPage(disc, file, kEnvTex0, 256, 256, out); }
+
 bool ShowroomArt::load(Disc& disc) {
     arches.clear();
     if (!loadPage(disc, kCarEnvFile, kEnvTex0, 256, 256, carEnv)) return false;

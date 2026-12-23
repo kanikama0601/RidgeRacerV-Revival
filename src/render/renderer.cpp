@@ -70,6 +70,19 @@ void main() {
 const char* kHudFs = GLSL R"(
 uniform sampler2D uTex; varying vec2 vUv; varying vec4 vIn; varying vec4 vCol;
 void main() { gl_FragColor = texture2D(uTex, clamp(vUv, vIn.xy, vIn.zw)) * vec4(vCol.rgb * vCol.a, vCol.a); })";
+// The main menu's figure: the GS keeps the top bit of how solid it is set (FBA), so it is half
+// or more wherever its picture is not clear.
+const char* kFigureVs = GLSL R"(
+attribute vec2 aPos; attribute vec2 aUv; uniform vec2 uScreen; varying vec2 vUv;
+void main() { gl_Position = vec4(aPos.x * uScreen.x - 1.0, 1.0 - aPos.y * uScreen.y, 0.0, 1.0); vUv = aUv; })";
+const char* kFigureFs = GLSL R"(
+uniform sampler2D uTex; uniform vec4 uColour; varying vec2 vUv;
+void main() {
+    float a = texture2D(uTex, vUv).a;
+    if (a < 0.0079) discard;
+    a = (1.0 + a * 0.992) * uColour.a;
+    gl_FragColor = vec4(uColour.rgb * a, a);
+})";
 // A rev counter's bar: each place has the number from which it is lit as its alpha.
 const char* kBarFs = GLSL R"(
 uniform sampler2D uTex; uniform float uMost; varying vec2 vUv; varying vec4 vIn; varying vec4 vCol;
@@ -284,7 +297,9 @@ unsigned Renderer::compile(const char* vs, const char* fs) {
         glAttachShader(p, s);
     }
     glBindAttribLocation(p, aPos, "aPos");
-    if (vs == kIntroMeshVs || vs == kIntroBlitVs) {
+    if (vs == kFigureVs) {
+        glBindAttribLocation(p, aUv, "aUv");
+    } else if (vs == kIntroMeshVs || vs == kIntroBlitVs) {
         glBindAttribLocation(p, 1, "aCol");
     } else if (vs != kShadowVs && vs != kFbVs) {
         glBindAttribLocation(p, aUv, "aUv");
@@ -348,6 +363,12 @@ bool Renderer::init(int width, int height) {
     uMost_ = glGetUniformLocation(bar_, "uMost");
     glUseProgram(bar_);
     glUniform1i(glGetUniformLocation(bar_, "uTex"), 0);
+    figure_ = compile(kFigureVs, kFigureFs);
+    if (!figure_) return false;
+    uFigureScreen_ = glGetUniformLocation(figure_, "uScreen");
+    uFigureColour_ = glGetUniformLocation(figure_, "uColour");
+    glUseProgram(figure_);
+    glUniform1i(glGetUniformLocation(figure_, "uTex"), 0);
     shadow_ = compile(kShadowVs, kShadowFs);
     if (!shadow_) return false;
     shade_ = compile(kShadeVs, kShadeFs);
@@ -825,6 +846,11 @@ void Renderer::setEngine(const Car::Part& part, const Page& tex, int slot) {
     e.tex = makeTexture(tex, false);
 }
 
+void Renderer::setModelMirror(const Page& p) {
+    if (showroomEnv_[3]) glDeleteTextures(1, &showroomEnv_[3]);
+    showroomEnv_[3] = makeTexture(p, false);
+}
+
 void Renderer::clearEngines() {
     for (EngineGpu& e : engines_) {
         if (e.part.vbo) { glDeleteBuffers(1, &e.part.vbo); glDeleteBuffers(1, &e.part.ibo); e.part = {}; }
@@ -886,7 +912,7 @@ void Renderer::drawEngine(const Mat4& world, const Mat4& rot, const CarLight& li
     if (shade) mirrorView(nullptr);
     glUniform3f(carNow_->tint, 1, 1, 1);
     glUniform1f(carNow_->mirrorByAlpha, 0);
-    glUniform2f(carNow_->cut, env == 2 ? 1 / 255.f : 0.1f, 1);  // the 99 Trial's shield is all but clear glass
+    glUniform2f(carNow_->cut, env >= 2 ? 1 / 255.f : 0.1f, 1);  // the 99 Trial's shield is all but clear glass
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_CULL_FACE);
@@ -1573,6 +1599,51 @@ void Renderer::hudTriangles(HudPage page, HudBlend blend, const HudCorner* c, in
         hudVerts_.push_back({c->x, c->y, c->u, c->v, {c->in[0], c->in[1], c->in[2], c->in[3]}, {uint8_t(c->colour >> 24), uint8_t(c->colour >> 16), uint8_t(c->colour >> 8), uint8_t(c->colour)}});
 }
 
+void Renderer::setFigure(const Page& p, const std::vector<uint16_t>& index) {
+    setHudPage(kMenuFigure, p);
+    if (!figureIbo_) glGenBuffers(1, &figureIbo_);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, figureIbo_);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(index.size() * 2), index.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    figureCount_ = int(index.size());
+}
+
+void Renderer::hudFigure(std::vector<float> corners, uint32_t colour, float solid) {
+    if (!figureCount_ || corners.empty() || solid <= 0) return;
+    figureCorners_ = std::move(corners);
+    figureColour_ = colour;
+    figureSolid_ = solid;
+    hudRuns_.push_back({kMenuFigure, kBlendAlpha, int(hudVerts_.size())});
+}
+
+void Renderer::drawFigure() {
+    if (!figureVbo_) glGenBuffers(1, &figureVbo_);
+    glUseProgram(figure_);
+    glUniform2f(uFigureScreen_, 2.f / float(w_), 2.f / float(h_));
+    // The shader's 1 is the GS's 0x80, the least it has where the figure is.
+    glUniform4f(uFigureColour_, float(figureColour_ >> 16 & 255) / 255, float(figureColour_ >> 8 & 255) / 255, float(figureColour_ & 255) / 255, figureSolid_);
+    glBindBuffer(GL_ARRAY_BUFFER, figureVbo_);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(figureCorners_.size() * sizeof(float)), figureCorners_.data(), GL_STREAM_DRAW);
+    glDisableVertexAttribArray(aCol);
+    glDisableVertexAttribArray(aSide);
+    glVertexAttribPointer(aPos, 2, GL_FLOAT, GL_FALSE, 16, offset(0));
+    glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, 16, offset(8));
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glBindTexture(GL_TEXTURE_2D, hudTex_[kMenuFigure]);
+    glClearStencil(0);
+    glClear(GL_STENCIL_BUFFER_BIT);
+    glEnable(GL_STENCIL_TEST);
+    glStencilFunc(GL_EQUAL, 0, 0xff);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, figureIbo_);
+    glDrawElements(GL_TRIANGLES, figureCount_, GL_UNSIGNED_SHORT, offset(0));
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDisable(GL_STENCIL_TEST);
+    ++stats.draws;
+    stats.triangles += figureCount_ / 3;
+}
+
 void Renderer::hudFan(const Vec3* at, const uint32_t* colours, int count, HudBlend blend) {
     for (int i = 2; i < count; ++i) {
         HudCorner c[3];
@@ -1613,14 +1684,22 @@ void Renderer::endHud() {
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    for (int a : {aPos, aUv, aCol, aSide}) glEnableVertexAttribArray(a);
-    glVertexAttribPointer(aSide, 4, GL_FLOAT, GL_FALSE, sizeof(HudVertex), hudVerts_[0].in);
-    glVertexAttribPointer(aPos, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex), &hudVerts_[0].x);
-    glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex), &hudVerts_[0].u);
-    glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(HudVertex), hudVerts_[0].c);
+    auto corners = [&] {
+        for (int a : {aPos, aUv, aCol, aSide}) glEnableVertexAttribArray(a);
+        glVertexAttribPointer(aSide, 4, GL_FLOAT, GL_FALSE, sizeof(HudVertex), hudVerts_[0].in);
+        glVertexAttribPointer(aPos, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex), &hudVerts_[0].x);
+        glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex), &hudVerts_[0].u);
+        glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(HudVertex), hudVerts_[0].c);
+    };
+    corners();
     for (size_t i = 0; i < hudRuns_.size(); ++i) {
         const HudRun& r = hudRuns_[i];
         const int to = i + 1 < hudRuns_.size() ? hudRuns_[i + 1].from : int(hudVerts_.size());
+        if (r.page == kMenuFigure) {
+            drawFigure();
+            corners();
+            continue;
+        }
         glUseProgram(r.page == kBar ? bar_ : hud_);
         glUniform2f(r.page == kBar ? uBarScreen_ : uScreen_, 2.f / float(w_), 2.f / float(h_));
         if (r.page == kBar) glUniform1f(uMost_, barMost_);

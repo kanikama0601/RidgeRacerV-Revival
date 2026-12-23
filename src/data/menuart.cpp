@@ -32,6 +32,7 @@ const Upload kFmFont[] = {{522, -1}}, kFmSmallFont[] = {{523, -1}};
 const Upload kInfo[] = {{525, -1}};
 // Addresses in the executable.
 constexpr uint32_t kSpriteTable = 0x3044f8, kSecondTable = 0x3061f0, kFontTable = 0x305a20, kAdvances = 0x305b90, kCells = 0x3060d0;
+constexpr uint64_t kDotTexture = 0x2006840621413380;  // F_2755d8
 constexpr int kInfoHeight = 388;  // of file 525's letters
 constexpr int kGap = 2;           // between pictures, so that filtering does not reach the next
 
@@ -121,7 +122,7 @@ bool MenuArt::load(Disc& disc, Page& page) {
     };
 
     // What goes in the page, with where it comes from.
-    struct Piece { const GsMem* gs; uint64_t tex0; int u, v, w, h; Sprite* sprite; Font* font; bool letters; };
+    struct Piece { const GsMem* gs; uint64_t tex0; int u, v, w, h; Sprite* sprite; Font* font; bool letters; bool dot = false; };
     std::vector<Piece> pieces;
     for (size_t i = 0; i < sizeof kFonts / sizeof kFonts[0]; ++i) {
         const uint8_t* p = fonts + size_t(kFonts[i]) * 16;
@@ -146,6 +147,7 @@ bool MenuArt::load(Disc& disc, Page& page) {
     }
     // The letters are drawn with the first sprite's texture, from its corner.
     pieces.push_back({&info, u64(sprites), 0, 0, kGlyph * kGlyphColumns, kInfoHeight, nullptr, nullptr, true});
+    pieces.push_back({&menu, kDotTexture, 0, 0, int(kDotW) + 1, int(kDotH) + 2, nullptr, nullptr, false, true});
     pieces.push_back({nullptr, 0, 0, 0, 4, 4, nullptr, nullptr, false});  // plain
 
     // Rows, tallest first.
@@ -165,6 +167,7 @@ bool MenuArt::load(Disc& disc, Page& page) {
         }
         if (p.sprite) { p.sprite->u = x; p.sprite->v = y; }
         if (p.font) { p.font->u = x; p.font->v = y; }
+        if (p.dot) { dotU = x; dotV = y; }
         if (p.letters) { glyphU = x; glyphV = y; glyphRows = p.h / kGlyph; }
         x += p.w + kGap;
         row = std::max(row, p.h);

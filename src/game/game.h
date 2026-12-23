@@ -407,6 +407,13 @@ private:
     void countDriven();  // F_24d458 as a race is left
     void toSaveAsk();
     void saveAskFrame();
+    // The cubes behind the save files (savecubes.cpp).
+    static constexpr int kCardCreate = 20;  // the information as room on the card is asked about
+    void readCubes();
+    void turnCubes();
+    void drawCubes();
+    bool filesShown() const;
+    float cubeSpin_ = 0, cubeAt_[2][3] = {{0.2532f, 2.88f, -2.53f}, {0.2532f, 2.88f, -2.53f}};  // loading's, saving's
     void toSaveFiles(bool load, Screen back, Screen done);
     void saveFilesFrame();
     void readSlots();
@@ -497,6 +504,9 @@ private:
     // comes in; frames in the menus, for the tiles behind.
     int modeChoice_ = 0, modeState_ = 0, modeCounter_ = 0, modeFade_ = 0, menuFrame_ = 0;
     int modeOut_ = 0;  // SELECT RACE MODE's black while it goes, once a mode is taken
+    // The main menu's figure: which motion (as many frames as the menus have been up, by five,
+    // when it comes up: 0x1e2f054, 2 the first time) and its frame.
+    int figureClock_ = 2, figureMotion_ = 2, figureFrame_ = 0;
     Screen optionsFrom_ = kTop;  // where the options go back to
     // SELECT COURSE, as the original keeps it (0x1e2f040): 0 coming in, 1 choosing, 2 chosen,
     // 3 going back; the course chosen in the list and the one before; the page of information

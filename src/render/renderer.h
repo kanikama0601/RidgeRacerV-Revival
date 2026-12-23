@@ -63,6 +63,7 @@ public:
     void setShowroom(const ShowroomArt& s);
     void setEngine(const Car::Part& part, const Page& tex, int slot);  // any number of slots
     void clearEngines();
+    void setModelMirror(const Page& p);  // what drawEngine's `env` 3 mirrors
 
     // `black`: the screen cleared to black, as the original's menus are, not to the course's haze.
     void begin(const Camera& cam, int frame, bool black = false);
@@ -97,7 +98,7 @@ public:
     void drawCourseIntro();
     void finishCourseIntro(int nextSplineIndex, bool reverse);
 
-    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kMenuLoading,
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kMenuLoading, kMenuFigure,
                    kSeq0, kSeq1, kSeq2, kSeqOverlay, kSeqFont, kHudPages };
     enum HudBlend { kBlendAlpha, kBlendAdd, kBlendMul };
     // `in`: what of the page may show, so that the picture next to it does not.
@@ -110,6 +111,12 @@ public:
     void hudTriangles(HudPage page, HudBlend blend, const HudCorner* c, int count);
     void hudFan(const Vec3* at, const uint32_t* colours, int count, HudBlend blend = kBlendAlpha);  // plain colours, x and y
     void hudBar(const HudCorner* quad, float most) { barMost_ = most; hudTriangles(kBar, quad, 6); }  // adds what has no more alpha
+
+    // The main menu's figure (data/figure.h), in one colour (0xRRGGBB) however many of its
+    // triangles cover a place: `solid` of it (0 to 1) where its picture is solid, half where not
+    // quite clear. Its triangles stay, its corners (x, y on the screen, u, v) come each frame.
+    void setFigure(const Page& p, const std::vector<uint16_t>& index);
+    void hudFigure(std::vector<float> corners, uint32_t colour, float solid);
 
     // Pre-lit dynamic 3D triangles (Namco 3D letters, Opening Ai Fukami) and screen feedback.
     struct DynVertex { float x, y, z, u, v; uint8_t r, g, b, a; };
@@ -201,7 +208,7 @@ private:
     std::vector<CarGpu> cars_;
     struct EngineGpu { CarPart part; unsigned tex = 0; };
     std::vector<EngineGpu> engines_;
-    unsigned showroom_ = 0, showroomEnv_[3] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0;
+    unsigned showroom_ = 0, showroomEnv_[4] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
     const CourseIntroData* intro_ = nullptr;
     CourseIntroView introView_;
@@ -212,6 +219,12 @@ private:
     int uIntroScale_ = -1, uIntroBlitAlpha_ = -1;
     int introW_ = 0, introH_ = 0;
     bool introReady_ = false, introPending_ = false;
+    void drawFigure();
+    unsigned figure_ = 0, figureVbo_ = 0, figureIbo_ = 0;
+    int uFigureScreen_ = -1, uFigureColour_ = -1, figureCount_ = 0;
+    std::vector<float> figureCorners_;
+    uint32_t figureColour_ = 0;
+    float figureSolid_ = 0;
     unsigned dynProg_ = 0, dynVbo_ = 0, fbProg_ = 0, fbVbo_ = 0;
     int uDynMvp_ = -1, uDynAlphaRef_ = -1, uFbOffset_ = -1, uFbTint_ = -1;
     std::vector<unsigned> dynTex_;
