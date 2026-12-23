@@ -269,8 +269,10 @@ bool SaveFile::load(SaveData& out) const {
     if (!ok) return false;
     if (version < 6) s.openAll();
     if (version < 7) s.deriveProgress();
-    // What the distance had already brought.
-    if (version < 8) s.songsOpen = uint32_t(s.metres) > 2999999u && s.gpProgress >= 2 ? 14 : uint32_t(s.metres) > 764999u ? 13 : 10;
+    // What the distance had already brought; the last comes with PAC-MAN's car.
+    if (version < 8 && uint32_t(s.metres) > 764999u) s.songsOpen = 13;
+    if (s.carState[22] >= 2) s.songsOpen = 14;
+    else if (s.songsOpen != 13 && s.songsOpen != 14) s.songsOpen = 10;
     s.settings.tidy();
     out = s;
     return true;

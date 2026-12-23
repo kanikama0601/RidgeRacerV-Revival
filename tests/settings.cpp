@@ -59,6 +59,11 @@ int main(int argc, char** argv) {
     CHECK(f.load(r));
     CHECK(std::memcmp(&r.settings, &s.settings, sizeof s.settings) == 0);
     CHECK(r.gpProgress == 3);
+    CHECK(r.songsOpen == 10);
+    SaveData pac = s;
+    pac.carState[22] = 2;  // had, with fewer songs open than it brings
+    CHECK(f.save(pac) && f.load(r) && r.songsOpen == 14);
+    CHECK(f.save(s));
 
     // The same file as version 7 wrote it: without the last numbers.
     std::ifstream in(path, std::ios::binary);

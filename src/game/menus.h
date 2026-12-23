@@ -185,7 +185,7 @@ public:
 
     // Course Introduction (F_265c50, F_27d7b0, F_24e9c8, F_2b5238).
     struct CourseIntro {
-        int frame = 0, bgm = 2, bgmWas = 2, bgmCount = 12, bgmBarFrame = 0;
+        int frame = 0, bgm = 2, bgmWas = 2, songs = 14, bgmCount = 12, bgmBarFrame = 0;
         int course = 0, time = 0, mode = 0, gp = 0, round = 0, taClass = 0, fade = 0;
         int duel = 0;  // mode 1's: 0..3, 4 BATTLE ROYAL
         bool reverse = false, hasLogo = false;

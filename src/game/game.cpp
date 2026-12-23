@@ -54,6 +54,8 @@ const Tune kSongs[] = {
     {"NIGHTRIDE", 15, 0xee48}, {"POWER SLIDER", 16, 0xa5a8}, {"JUNX", 17, 0xffff}, {"MOTOR PAC CITY 5", 18, 0xee48},
 };
 constexpr int kSongCount = int(sizeof kSongs / sizeof kSongs[0]);
+// The disc's numbers of these (0x311480), by which they open; it goes both ways.
+int songNumber(int song) { return song >= 10 && song <= 13 ? 23 - song : song; }
 const int kCourseSong[] = {4, 5, 8, 5, 2, 0, 0};  // the original's choice for driving alone
 
 constexpr float kRest = 1;  // seconds for a car to settle on its springs
@@ -681,6 +683,7 @@ void Game::useSave(const SaveData& s) {
     saved_ = s;
     savedRead_ = true;
     song_ = saved_.song >= 0 && saved_.song <= kSongCount + 1 ? saved_.song : 0;
+    if (!songOpen()) song_ = 0;
     v_.engine.manual = manual_ = saved_.manual;
     cam_ = saved_.camera & 1;
     difficulty_ = std::clamp(int(saved_.difficulty), 0, 2);
@@ -1502,7 +1505,7 @@ void Game::stepPause() {
     case Pause::kNone: break;
     case Pause::kResume: state_ = resume_; break;
     case Pause::kSound:
-        song_ = (song_ + 1) % (kSongCount + 2);
+        stepSong(1);
         if (resume_ == Race) playSong();
         break;
     case Pause::kRestart:
@@ -2901,7 +2904,16 @@ void Game::menu(const Input& in) {
     }
 }
 
-void Game::stepSong(int by) { song_ = (song_ + by + kSongCount + 2) % (kSongCount + 2); }
+// The next song open.
+void Game::stepSong(int by) {
+    do song_ = (song_ + by + kSongCount + 2) % (kSongCount + 2);
+    while (!songOpen());
+}
+
+bool Game::songOpen() const { return song_ < 1 || song_ > kSongCount || songNumber(song_) <= saved_.songsOpen; }
+
+// The course intro's choice: off, by chance (till then the course's own), or a song.
+void Game::introSong() { song_ = ciBgm_ == 0 ? kSongCount + 1 : ciBgm_ == 1 ? 1 + kCourseSong[ciCourse_] : songNumber(ciBgm_ - 1); }
 
 std::string Game::songName() const {
     return song_ > kSongCount ? "OFF" : song_ ? kSongs[song_ - 1].name : std::string("AUTO");
@@ -3191,6 +3203,7 @@ void Game::menuHud() {
         v.frame = ciFrame_;
         v.bgm = ciBgm_;
         v.bgmWas = ciBgmWas_;
+        v.songs = saved_.songsOpen;
         v.bgmCount = ciBgmCount_;
         v.bgmBarFrame = ciBgmBar_;
         v.course = ciCourse_;
@@ -3859,12 +3872,7 @@ void Game::toCourseIntro(int course, int time) {
 
     ciSpline_ = introDefaultSpline();
     ciBgm_ = ciBgmWas_ = introDefaultBgm();
-    if (ciBgm_ == 0) song_ = kSongCount + 1;
-    else if (ciBgm_ == 1) song_ = 1 + kCourseSong[ciCourse_];
-    else {
-        const int row = Menus::bgmRowForTrack(disc_, ciBgm_ - 1);
-        song_ = row >= 6 ? std::min(kSongCount, std::max(1, row - 5)) : 1;
-    }
+    introSong();
 
     if (audio_.music.file() != kCarTune.file)
         audio_.music.play(kCarTune.file, float(kCarTune.level) / 65536 * kMusicLevel, true, 0);
@@ -3893,19 +3901,17 @@ void Game::courseIntroFrame() {
         if (n > 0) ciSpline_ = (ciSpline_ + n - (ciReverse_ ? -1 : 1)) % n;
         ++ciBgmBar_;
         if (ciBgmCount_ < 60) ++ciBgmCount_;
+        // F_24d868: off, by chance, and the songs open; past those, off.
+        const int songs = saved_.songsOpen + 2;
+        if (ciBgm_ > songs) { ciBgm_ = ciBgmWas_ = 0; introSong(); }
         if (!ciStarting_) {
             const int delta = (in.right || in.down) ? 1 : (in.left || in.up) ? -1 : 0;
             if (delta != 0) {
                 ciBgmWas_ = ciBgm_;
-                ciBgm_ = (ciBgm_ + delta + 16) % 16;
+                ciBgm_ = (ciBgm_ + delta + songs) % songs;
                 ciBgmCount_ = 0;
                 beep(kTick);  // F_27ac28: F_24d868's sound 3
-                if (ciBgm_ == 0) song_ = kSongCount + 1;
-                else if (ciBgm_ == 1) song_ = 1 + kCourseSong[ciCourse_];
-                else {
-                    const int row = Menus::bgmRowForTrack(disc_, ciBgm_ - 1);
-                    song_ = row >= 6 ? std::min(kSongCount, std::max(1, row - 5)) : 1;
-                }
+                introSong();
             }
         }
     }
@@ -3921,7 +3927,7 @@ void Game::courseIntroFrame() {
         ciFade_ = std::min(128, ciFade_ + 4);
         audio_.music.setFade(1.f - float(ciFade_) / 128.f);
         if (ciFade_ >= 128) {
-            if (ciBgm_ == 1) song_ = 1 + int(uint32_t(frame_ * 1103515245u + 12345u) >> 16) % kSongCount;
+            if (ciBgm_ == 1) song_ = songNumber(1 + int(uint32_t(frame_ * 1103515245u + 12345u) >> 16) % saved_.songsOpen);
             r_.clearCourseIntro();
             // F_266440 at its end: the music stops (F_2a0ac0) and so does the recording (F_29fc78).
             stopShowroom();
@@ -4108,6 +4114,7 @@ void Game::entryFrame() {
             const Settings settings = saved_.settings;  // the player's, not the team's
             saved_ = SaveData();
             saved_.settings = settings;
+            if (!songOpen()) song_ = 0;
             saved_.difficulty = difficulty_;
             saved_.paint = teamPaint_;
             fillTeam();

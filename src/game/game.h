@@ -217,6 +217,8 @@ private:
     void useSettings();
     void keepSettings();
     void stepSong(int by);
+    bool songOpen() const;
+    void introSong();
     int opPage_ = 0, opState_ = 0;  // of Menus::Options::Page; 0 coming in, 1 there, 2 and 3 leaving
     int opCount_ = 0, opFade_ = 0, opRow_ = 0, opRowCount_ = 0;
     bool opWaiting_ = false;

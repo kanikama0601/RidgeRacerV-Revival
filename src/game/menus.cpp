@@ -1863,7 +1863,7 @@ void Menus::courseIntro(const CourseIntro& c) {
 
     if (f >= 461) {
         // BGM selector bar (F_24e9c8).
-        const int dir = (c.bgm == c.bgmWas - 1 || c.bgm == c.bgmWas + 15) ? 1 : -1;
+        const int dir = (c.bgm == c.bgmWas - 1 || c.bgm == c.bgmWas + c.songs + 1) ? 1 : -1;
         const int xc = dir == 1 ? f2i(ease(c.bgmCount, 12, 640)) - 320 : f2i(ease(c.bgmCount, 12, -640)) + 960;
         const std::string curLabel = songLabel(c.bgm);
         const int cw = width(6, curLabel);
