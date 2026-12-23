@@ -106,8 +106,9 @@ Pause::Action Pause::step(const Keys& k) {
                 case 5:
                     se_ = 2;
                     if (mode_ == kFreeRun || mode_ == kVs) {
-                        // These go to their own results (F_2705a8), which are not here.
-                        close(kQuit);
+                        // These go to their own results by way of black (F_2705a8's state 11).
+                        state_ = kRetiring;
+                        x_ = 0;
                         break;
                     }
                     state_ = kRetiring;
@@ -126,6 +127,12 @@ Pause::Action Pause::step(const Keys& k) {
         break;
     }
     case kRetiring:
+        if (mode_ == kFreeRun || mode_ == kVs) {
+            // The menu gone, black rises over the race by 4 of 128 a frame (F_25a210).
+            view_.cover = x_ += 4;
+            if (x_ == 128) close(kQuit);
+            break;
+        }
         ++x_;
         mark();
         view_.count = count_, view_.chosen = chosen_, view_.markX = markX_, view_.markY = markY_;

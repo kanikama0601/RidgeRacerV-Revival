@@ -188,12 +188,13 @@ private:
     void resultReplay();            // REPLAY chosen
     void raceAgain();               // RETRY chosen
     void leaveResults();            // to what comes after, the race's cars let go
+    void menuMusic();
     void toRaceModes();
     void withRivals(std::function<void()> then);
     int resultLetters(const Input& in);  // the ranking's name
     void nameRanks();
     Menus::Result rs_;
-    enum { kRsFirst, kRsRace, kRsQuit, kRsOver, kRsName, kRsRanks, kRsLost };
+    enum { kRsRace, kRsQuit, kRsOver, kRsName, kRsRanks, kRsLost };
     int rsState_ = 0, rsPhase_ = 0;  // which of its steps (0x1e2f044); 0 coming in, 1 there, 2 going (0x1e2f068)
     int rsSplits_[3] = {}, rsRecord_[3] = {};  // the sectors of the race's best lap; the record's before it
     int rsHeldFor_ = 0;
