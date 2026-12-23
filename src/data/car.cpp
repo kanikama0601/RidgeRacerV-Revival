@@ -166,6 +166,30 @@ void emitCovers(const Strips& strips, const TexturePool& pool, const Page& page,
     part.covers.count = uint32_t(part.indices.size()) - part.covers.first;
 }
 
+// Puts the triangles whose picture is opaque all over, and a texel around, before the others.
+void opaqueFirst(const Page& page, Car::Part& part) {
+    std::vector<uint16_t> rest;
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i + 2 < part.solid; i += 3) {
+        const uint16_t t[3] = {part.indices[i], part.indices[i + 1], part.indices[i + 2]};
+        float u0 = 1, v0 = 1, u1 = 0, v1 = 0;
+        for (uint16_t k : t) {
+            const CarVertex& v = part.vertices[k];
+            u0 = std::min(u0, v.u); u1 = std::max(u1, v.u);
+            v0 = std::min(v0, v.v); v1 = std::max(v1, v.v);
+        }
+        const int x1 = std::min(int(u1 * page.w + 0.5f), page.w - 1), y1 = std::min(int(v1 * page.h + 0.5f), page.h - 1);
+        bool opaque = true;
+        for (int y = std::max(int(v0 * page.h - 0.5f), 0); y <= y1 && opaque; ++y)
+            for (int x = std::max(int(u0 * page.w - 0.5f), 0); x <= x1 && opaque; ++x) opaque = page.px[size_t(y) * page.w + x] >> 24 == 255;
+        if (!opaque) { rest.insert(rest.end(), t, t + 3); continue; }
+        std::copy(t, t + 3, part.indices.begin() + kept);
+        kept += 3;
+    }
+    std::copy(rest.begin(), rest.end(), part.indices.begin() + kept);
+    part.opaque = kept;
+}
+
 const uint8_t* section(const std::vector<uint8_t>& f, uint32_t index) {
     if (f.size() < 8 + size_t(index) * 4) return nullptr;
     const uint32_t o = u32(&f[4 + index * 4]);
@@ -342,6 +366,7 @@ bool Car::load(Disc& files, int model, int variant, int rims, int colours, const
     layOver(painted.pages[0], decals.pages[0]);
     emitCovers(sBody, painted, painted.pages[0], body);
     for (int i = 0; i < 2; ++i) emitCovers(sMoving[i], painted, painted.pages[0], moving[i].part);
+    opaqueFirst(painted.pages[0], body);
     for (Page* p : {&frame.pages[0], &panes.pages[0], &detail.pages[0], &wheels.pages[0]}) premultiply(*p);
     bodyTex = std::move(painted.pages[0]);
     detailTex = std::move(detail.pages[0]);

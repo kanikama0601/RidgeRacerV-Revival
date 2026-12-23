@@ -71,6 +71,7 @@ public:
                    Vec3 hazeColor = {}, float fogNear = 0, float fogFar = 0);
     void drawCourse(const std::vector<uint16_t>& blocks);
     void drawBoards(const Boards::Show& show);  // over the course
+    bool inView(Vec3 centre, float radius) const;  // whether any of that ball may be on the screen
     void drawCar(const CarPose& pose, int slot = 0);
     // `env`: what it mirrors, 1 the engines' map, 2 the trophies' and medals'.
     void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env = 1,
@@ -147,7 +148,7 @@ public:
     int height() const { return h_; }
 
 private:
-    struct CarPart { unsigned vbo = 0, ibo = 0; int count = 0; Car::Range lamps[kLamps], covers; };
+    struct CarPart { unsigned vbo = 0, ibo = 0; int count = 0; uint32_t opaque = 0; Car::Range lamps[kLamps], covers; };
     struct CarMoving { Car::Moving::Kind kind = Car::Moving::None; Vec3 pivot; float turn = 0, yaw = 0; CarPart part, glass; };
     struct GlowVertex { float p[4]; uint8_t t[4], c[4]; };  // clip space; the product of t colours c
     struct PuffVertex { float p[4], uv[2], scroll[4]; uint8_t c[4]; };
@@ -161,6 +162,8 @@ private:
     void upload(CarPart& out, const Car::Part& p);
     void drawPart(const CarPart& p, const Mat4& world, unsigned tex);
     void drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex, bool mirrored = false);
+    void bindRange(const CarPart& p, const Mat4& world, unsigned tex, bool mirrored);
+    void drawBound(const Car::Range& r);
     void drawLamps(const CarPart& p, const Mat4& world, unsigned tex, const CarPose& pose);
     void placeCar(const Mat4& world, bool mirrored = false, const Mat4* turnMat = nullptr);
     void bindShowroom(const CarLight& light, int envIndex, float mirrorStrength);
@@ -175,7 +178,7 @@ private:
     void drawLayer(Layer layer, const std::vector<uint16_t>& blocks);
 
     int w_ = 0, h_ = 0;
-    struct World { unsigned id = 0; int mvp = -1, right = -1, fog = -1, fogColor = -1, cut = -1, eye = -1, frame = -1; } world_[kLooks];
+    struct World { unsigned id = 0; int mvp = -1, right = -1, fog = -1, fogColor = -1, cut = -1, eye = -1, frame = -1, apart = -1; } world_[kLooks];
     unsigned hud_ = 0, glow_ = 0, puff_ = 0, smokeTex_ = 0;
     int uScreen_ = -1, uBarScreen_ = -1, uMost_ = -1;
     unsigned bar_ = 0, hudTex_[kHudPages] = {};
@@ -246,7 +249,8 @@ private:
     void blitIntro(int picture, float alpha);
     void startIntroPicture(int picture);
     unsigned sky_ = 0, scenery_[3] = {};
-    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, axes; } car_{}, showCar_{};
+    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, axes; } car_{}, carSolid_{}, showCar_{};
+    void useCar(const CarProgram& program, const CarPose& pose);
     const CarProgram* carNow_ = &car_;  // the race's, or the menus' (bindShowroom)
     unsigned shade_ = 0, shadeTex_ = 0;
     int uShadeMvp_ = -1, uShadeMap_ = -1;

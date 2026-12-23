@@ -97,6 +97,143 @@ TexturePool::Bounds uvBounds(const uint8_t* uv, uint32_t n, float w, float h) {
     return b;
 }
 
+// Faces a centimetre from one another (windows on their walls, the two sides of a sign or a
+// guard rail) come out of a 24-bit depth buffer in either order from some 100 m on. One of
+// each such two is marked with the way out, for the shader to hold them apart by the distance.
+class Apart {
+public:
+    void add(uint32_t first, uint32_t count) { strips_.push_back({first, count}); }
+    void mark(std::vector<Vertex>& vertices);
+
+private:
+    static constexpr float kClose = 0.05f, kLeast = 0.0004f;  // metres; places come in 1/256 m
+    struct Strip { uint32_t first, count; float area = 0; bool above = false, below = false; };  // others lie there
+    struct Face { Vec3 at[3], n, lo, hi; uint32_t strip; float sign; };  // sign: n to the strip's own way round
+    struct Pair { uint32_t a, b; bool above; };  // b lies above a, as a's first face with it is turned
+    static bool overlap(const Face& a, const Face& b, float& height);
+    std::vector<Strip> strips_;
+    struct Span { float from, to, left, right, bottom, top; Vec3 n; uint32_t face; };
+    std::vector<Face> faces_;
+    std::vector<Span> order_;
+};
+
+float along(const Vec3& v, int k) { return k == 0 ? v.x : k == 1 ? v.y : v.z; }
+
+// Whether they cover one another seen along a's normal; `height`: how far b is above a there.
+bool Apart::overlap(const Face& a, const Face& b, float& height) {
+    const int drop = std::fabs(a.n.x) > std::fabs(a.n.y) ? (std::fabs(a.n.x) > std::fabs(a.n.z) ? 0 : 2) : std::fabs(a.n.y) > std::fabs(a.n.z) ? 1 : 2;
+    const int u = (drop + 1) % 3, v = (drop + 2) % 3;
+    Vec3 poly[8], next[8];
+    int n = 3;
+    std::copy(b.at, b.at + 3, poly);
+    const float turn = along(a.n, drop) > 0 ? 1.f : -1.f;
+    for (int e = 0; e < 3 && n; ++e) {
+        const Vec3 p = a.at[e], d = a.at[(e + 1) % 3] - p;
+        const float per = turn / std::sqrt(along(d, u) * along(d, u) + along(d, v) * along(d, v) + 1e-12f);
+        auto inside = [&](const Vec3& q) { return (along(d, u) * (along(q, v) - along(p, v)) - along(d, v) * (along(q, u) - along(p, u))) * per - 0.01f; };
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const Vec3 &q = poly[i], &r = poly[(i + 1) % n];
+            const float s = inside(q), t = inside(r);
+            if (s >= 0) next[m++] = q;
+            if ((s >= 0) != (t >= 0)) next[m++] = q + (r - q) * (s / (s - t));
+        }
+        std::copy(next, next + m, poly);
+        n = m;
+    }
+    if (n < 3) return false;
+    Vec3 mid{};
+    for (int i = 0; i < n; ++i) mid = mid + poly[i];
+    height = dot(mid * (1.f / float(n)) - a.at[0], a.n);
+    return true;
+}
+
+void Apart::mark(std::vector<Vertex>& vertices) {
+    faces_.clear();
+    auto place = [&](uint32_t i) { const Vertex& v = vertices[i]; return Vec3{v.x, v.y, v.z}; };
+    for (uint32_t s = 0; s < strips_.size(); ++s)
+        for (uint32_t i = 2; i < strips_[s].count; ++i) {
+            Face f;
+            const uint32_t at = strips_[s].first + i;
+            f.at[0] = place(at - 2); f.at[1] = place(at - 1); f.at[2] = place(at);
+            const Vec3 n = cross(f.at[1] - f.at[0], f.at[2] - f.at[0]);
+            const float twice = std::sqrt(dot(n, n));
+            if (twice < 1e-4f) continue;
+            strips_[s].area += twice;
+            f.n = n * (1 / twice);
+            f.sign = i & 1 ? -1.f : 1.f;
+            f.strip = s;
+            f.lo = {std::min({f.at[0].x, f.at[1].x, f.at[2].x}), std::min({f.at[0].y, f.at[1].y, f.at[2].y}), std::min({f.at[0].z, f.at[1].z, f.at[2].z})};
+            f.hi = {std::max({f.at[0].x, f.at[1].x, f.at[2].x}), std::max({f.at[0].y, f.at[1].y, f.at[2].y}), std::max({f.at[0].z, f.at[1].z, f.at[2].z})};
+            faces_.push_back(f);
+        }
+    // Only faces near one another along the block's longer side are compared, by little at first.
+    Vec3 lo{1e9f, 0, 1e9f}, hi{-1e9f, 0, -1e9f};
+    for (const Face& f : faces_) {
+        lo = {std::min(lo.x, f.lo.x), 0, std::min(lo.z, f.lo.z)};
+        hi = {std::max(hi.x, f.hi.x), 0, std::max(hi.z, f.hi.z)};
+    }
+    const int longer = hi.x - lo.x > hi.z - lo.z ? 0 : 2, other = 2 - longer;
+    order_.clear();
+    for (uint32_t i = 0; i < faces_.size(); ++i) {
+        const Face& f = faces_[i];
+        order_.push_back({along(f.lo, longer), along(f.hi, longer) + kClose, along(f.lo, other), along(f.hi, other) + kClose, f.lo.y, f.hi.y + kClose, f.n, i});
+    }
+    std::sort(order_.begin(), order_.end(), [](const Span& a, const Span& b) { return a.from < b.from; });
+    std::vector<Pair> pairs;
+    for (size_t i = 0; i < order_.size(); ++i) {
+        const Span& s = order_[i];
+        for (size_t j = i + 1; j < order_.size() && order_[j].from <= s.to; ++j) {
+            const Span& t = order_[j];
+            if (int(t.left > s.right) | int(s.left > t.right) | int(t.bottom > s.top) | int(s.bottom > t.top)) continue;
+            const float facing = dot(s.n, t.n);
+            if (std::fabs(facing) < 0.995f) continue;
+            // Side by side they only touch: to cover one another they share two directions.
+            constexpr float kShared = kClose + 0.01f;
+            if (int(std::min(s.to, t.to) - t.from < kShared) + int(std::min(s.right, t.right) - std::max(s.left, t.left) < kShared) +
+                    int(std::min(s.top, t.top) - std::max(s.bottom, t.bottom) < kShared) > 1) continue;
+            const Face &a = faces_[s.face], &b = faces_[t.face];
+            if (a.strip == b.strip) continue;
+            float height;
+            if (!overlap(a, b, height) || std::fabs(height) > kClose || std::fabs(height) < kLeast) continue;
+            const bool above = height * a.sign > 0;            // b, over a
+            const bool under = height * a.sign > 0 == facing * a.sign * b.sign > 0;  // a, under b as b is turned
+            (above ? strips_[a.strip].above : strips_[a.strip].below) = true;
+            (under ? strips_[b.strip].below : strips_[b.strip].above) = true;
+            pairs.push_back({a.strip, b.strip, above});
+        }
+    }
+    // Between two others a strip stays. Of two outer ones the smaller goes: what shows past the
+    // edge of the one that went is then the other, never a gap.
+    std::vector<uint8_t> goes(strips_.size(), 0);
+    auto outer = [&](const Strip& s) { return s.above != s.below; };
+    for (const Pair& p : pairs) {
+        const Strip &a = strips_[p.a], &b = strips_[p.b];
+        const bool first = a.area < b.area || (a.area == b.area && p.a > p.b);
+        if (outer(a) && (!outer(b) || first)) goes[p.a] = 1;
+        if (outer(b) && (!outer(a) || !first)) goes[p.b] = 1;
+    }
+    std::vector<Vec3> out;
+    for (size_t s = 0; s < strips_.size(); ++s) {
+        if (!goes[s]) continue;
+        const Strip& t = strips_[s];
+        out.assign(t.count, Vec3{});
+        for (uint32_t i = 2; i < t.count; ++i) {
+            const Vec3 a = place(t.first + i - 2);
+            const Vec3 n = norm(cross(place(t.first + i - 1) - a, place(t.first + i) - a) + Vec3{0, 1e-9f, 0}) * ((i & 1 ? -1.f : 1.f) * (t.above ? -1.f : 1.f));
+            for (uint32_t k = i - 2; k <= i; ++k) out[k] = out[k] + n;
+        }
+        for (uint32_t i = 0; i < t.count; ++i) {
+            const Vec3 o = out[i];
+            const float most = std::max({std::fabs(o.x), std::fabs(o.y), std::fabs(o.z)});
+            if (most <= 0) continue;
+            auto digit = [&](float k) { return int(std::lround(k / most * 2)) + 2; };
+            vertices[t.first + i].a = uint8_t(Course::kOutwards + digit(o.x) + 5 * digit(o.y) + 25 * digit(o.z));
+        }
+    }
+    strips_.clear();
+}
+
 }  // namespace
 
 bool Course::load(const std::vector<uint8_t>& file, const Boards::Source* signs) {
@@ -273,7 +410,9 @@ bool Course::loadParts(const uint8_t* g, size_t gsize, const uint8_t* s, size_t 
     std::vector<std::vector<uint32_t>> bucket(size_t(pages()) * kLayers);
     uint32_t current = 0;
     uint32_t blockFirstVertex = 0;
+    Apart apart;
     auto closeBlock = [&](uint32_t b) {
+        apart.mark(vertices);
         Block& bl = blocks[b];
         bl.ranges.resize(bucket.size());
         for (size_t i = 0; i < bucket.size(); ++i) {
@@ -376,6 +515,7 @@ bool Course::loadParts(const uint8_t* g, size_t gsize, const uint8_t* s, size_t 
                 }
                 if (wall) walls[k.side].push_back({f, n, base});
                 addStrip(at.page, pass == 3 ? kGlow : wall ? kMirror : at.layer, base, n);
+                if (pass != 3) apart.add(base, n);
                 ++strip;
                 ++stats.strips;
             });
@@ -444,7 +584,7 @@ bool Course::loadParts(const uint8_t* g, size_t gsize, const uint8_t* s, size_t 
         solid_.reserve(vertices.size());
         for (const Vertex& v : vertices) solid_.push_back({v.x, v.y, v.z});
         boxes_.assign(blocks.size(), {});
-        constexpr uint32_t kPiece = 64 * 3;
+        constexpr uint32_t kPiece = 16 * 3;
         for (size_t b = 0; b < blocks.size(); ++b)
             for (size_t r = 0; r < blocks[b].ranges.size(); ++r) {
                 const size_t layer = r % kLayers;
@@ -464,38 +604,52 @@ bool Course::loadParts(const uint8_t* g, size_t gsize, const uint8_t* s, size_t 
     return !vertices.empty();
 }
 
-float Course::clearView(Vec3 from, Vec3 to, const std::vector<uint16_t>& in) const {
+// Whether the way from `from` along `d`, all of it, meets the triangle of the indices from `i` on.
+inline bool Course::crosses(Vec3 from, Vec3 d, uint32_t i) const {
+    const Vec3 a = solid_[indices[i]], e = solid_[indices[i + 1]] - a, f = solid_[indices[i + 2]] - a;
+    const Vec3 p = cross(d, f);
+    const float det = dot(e, p);
+    if (std::fabs(det) < 1e-6f) return false;
+    const Vec3 t = from - a;
+    const float u = dot(t, p) / det;
+    if (u < 0 || u > 1) return false;
+    const Vec3 q = cross(t, e);
+    const float v = dot(d, q) / det, s = dot(f, q) / det;
+    return v >= 0 && u + v <= 1 && s > 0 && s < 1;
+}
+
+float Course::clearView(Vec3 from, Vec3 to, const std::vector<uint16_t>& in, Glare& g) const {
     const Vec3 d = to - from;
-    const float length2 = dot(d, d);
+    // What hid it the last time mostly still does, and one such triangle is enough.
+    if (g.hidBlock >= 0) {
+        if (crosses(from, d, g.hidAt) && std::find(in.begin(), in.end(), uint16_t(g.hidBlock)) != in.end()) return 0;
+        g.hidBlock = -1;
+    }
+    const float perLength2 = 1 / dot(d, d);
+    auto inverse = [](float k) { return 1 / (std::fabs(k) < 1e-6f ? 1e-6f : k); };
+    const Vec3 r{inverse(d.x), inverse(d.y), inverse(d.z)};
     float clear = 1;
     for (uint16_t b : in) {
         const Block& bl = blocks[b];
         if (bl.radius <= 0) continue;
-        const Vec3 c = bl.centre - from, off = c - d * clampf(dot(c, d) / length2, 0, 1);
+        const Vec3 c = bl.centre - from, off = c - d * clampf(dot(c, d) * perLength2, 0, 1);
         if (dot(off, off) > bl.radius * bl.radius) continue;
         for (const Box& box : boxes_[b]) {
             float in0 = 0, in1 = 1;
-            auto slab = [&](float o, float k, float lo, float hi) {
-                const float r = 1 / (std::fabs(k) < 1e-6f ? 1e-6f : k), x = (lo - o) * r, y = (hi - o) * r;
+            auto misses = [&](float o, float k, float lo, float hi) {
+                const float x = (lo - o) * k, y = (hi - o) * k;
                 in0 = std::max(in0, std::min(x, y));
                 in1 = std::min(in1, std::max(x, y));
+                return in0 > in1;
             };
-            slab(from.x, d.x, box.lo.x, box.hi.x);
-            slab(from.y, d.y, box.lo.y, box.hi.y);
-            slab(from.z, d.z, box.lo.z, box.hi.z);
-            if (in0 > in1) continue;
+            if (misses(from.x, r.x, box.lo.x, box.hi.x) || misses(from.z, r.z, box.lo.z, box.hi.z) || misses(from.y, r.y, box.lo.y, box.hi.y)) continue;
             for (uint32_t i = box.first, end = i + box.count; i < end; i += 3) {
-                const Vec3 a = solid_[indices[i]], e = solid_[indices[i + 1]] - a, f = solid_[indices[i + 2]] - a;
-                const Vec3 p = cross(d, f);
-                const float det = dot(e, p);
-                if (std::fabs(det) < 1e-6f) continue;
-                const Vec3 t = from - a;
-                const float u = dot(t, p) / det;
-                if (u < 0 || u > 1) continue;
-                const Vec3 q = cross(t, e);
-                const float v = dot(d, q) / det, s = dot(f, q) / det;
-                if (v < 0 || u + v > 1 || s <= 0 || s >= 1) continue;
-                if (!box.holes) return 0;
+                if (!crosses(from, d, i)) continue;
+                if (!box.holes) {
+                    g.hidBlock = b;
+                    g.hidAt = i;
+                    return 0;
+                }
                 clear *= 0.5f;  // through leaves or a fence
             }
         }
@@ -525,7 +679,7 @@ void Course::watchGlares(Vec3 eye, Vec3 ahead, float reach, const std::vector<ui
                 const size_t i = near++;
                 if (left <= 0 || (pass ? i >= turn_ : i < turn_)) continue;
                 --left;
-                const float now = clearView(eye, g.at - d * (kGlareNearer / far), seenBlocks);
+                const float now = clearView(eye, g.at - d * (kGlareNearer / far), seenBlocks, g);
                 g.seen = sinceCut_ < kNew ? now : lerp(g.seen, now, 0.7f);
             }
     }

@@ -334,13 +334,15 @@ void Game::resultFrame() {
     }
     if (rsState_ == kRsRanks && mode_ == kTrial && r.finished) { toQuestion(); return; }
     if (row == 0) raceAgain();
-    else if (row == 1 && mode_ == kFreeRun) {
-        // FR MENU: SELECT COURSE again, at the course just driven.
+    else if (row == 1) {
+        // Back into the mode's own screens (F_2824a8, F_2827f8, F_282d78 at 0x1e2f040 + 0x70 = 1):
+        // DUEL MENU goes to SELECT DUEL, TA MENU to SELECT COURSE with the class kept, and
+        // FR MENU to SELECT COURSE; the courses at the one just driven.
         entries_.clear();
-        toCourses(false);
+        if (mode_ == kDuel) toDuel();
+        else toCourses(false);
         menuMusic();
-    } else if (row == 1) toRaceModes();
-    else toQuestion();
+    } else toQuestion();
 }
 
 void Game::resultHud() {
@@ -394,12 +396,6 @@ void Game::leaveResults() {
         return;
     }
     toAward(kReport);
-}
-
-void Game::toRaceModes() {
-    entries_.clear();
-    toModes(kRaceModes);
-    menuMusic();
 }
 
 // The menus' tune (track 4), for the results leave it silent.

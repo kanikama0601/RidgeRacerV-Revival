@@ -757,7 +757,7 @@ void Game::resetRace(bool quiet) {
     if (racing && showsGaps())
         for (int lap = 0; lap < laps(); ++lap) {
             const int from = lap * road_.lengthCm;
-            for (int cm : {from + sectorEnd(0), from + sectorEnd(1), from + road_.lengthCm}) gates_.push_back({cm});
+            for (int cm : {from + road_.sectorCm[0], from + road_.sectorCm[1], from + road_.lengthCm}) gates_.push_back({cm});
         }
     // No time limit until the race starts (startCountdown).
     timeLeft_ = -1;
@@ -822,14 +822,6 @@ void Game::stepBoards() {
     // The song as in the race alone: the radio, a replay and a free run have the radio's sign.
     const int song = song_ ? song_ - 1 : courseId_ >= 0 ? kCourseSong[courseId_] : -1;
     boards_.show.song = n.plain || replay_ || song >= kSongCount ? -1 : song;
-}
-
-int Game::sectorEnd(int k) const {
-    // As the car counts its way: forwards the numbers fall.
-    const int to = road_.section[k];
-    int cm = road_.reverse ? 0 : -road_.points[size_t(road_.startLine)].lengthCm;
-    for (int i = road_.startLine; i != to; i = road_.wrap(i + road_.onward())) cm += road_.points[size_t(i)].lengthCm;
-    return (cm % road_.lengthCm + road_.lengthCm) % road_.lengthCm;
 }
 
 // With rivals, as the original keeps its section records (F_2149e8 for the player, F_2153f0
@@ -1492,7 +1484,7 @@ void Game::stepRivals(Vehicle::Phase phase) {
         // F_214790 counts them.
         r.laps = laps();
         r.lap = r.car.distCm >= 0 && road_.lengthCm > 0 ? r.car.distCm / road_.lengthCm + 1 : 0;
-        r.sections = r.lap > 0 ? int(r.car.lapCm >= sectorEnd(0)) + int(r.car.lapCm >= sectorEnd(1)) : 0;
+        r.sections = r.lap > 0 ? int(r.car.lapCm >= road_.sectorCm[0]) + int(r.car.lapCm >= road_.sectorCm[1]) : 0;
         r.car.draft[0] = near_[1 + i].ahead[0].car;
         r.car.draft[1] = near_[1 + i].ahead[1].car;
         r.step(road_, near_[1 + i], v_, phase, gridFrame_);
@@ -3485,7 +3477,7 @@ CarPose Game::poseOf(const Vehicle& v, int model, const float* lamps, float popu
     return p;
 }
 
-// Only those in front of the camera and inside the haze are drawn.
+// Only those that may be on the screen and inside the haze are drawn.
 void Game::drawRivals(const Camera& view) {
     const Vec3 look = norm(view.at - view.eye);
     const float far = ambience_.fogFar + 10;
@@ -3494,7 +3486,8 @@ void Game::drawRivals(const Camera& view) {
         const Vec3 d = toView(v.pos) - view.eye;
         const float ahead = dot(d, look);
         if (ahead < -6 || dot(d, d) > far * far) continue;
-        r_.drawCar(poseOf(v, rivals_[i].model, rivalLamps_[i].data(), rivalPopup_[i]), 1 + rivalCar_[i]);
+        const CarPose p = poseOf(v, rivals_[i].model, rivalLamps_[i].data(), rivalPopup_[i]);
+        if (r_.inView(toView(v.pos), 5 + p.shadowDepth)) r_.drawCar(p, 1 + rivalCar_[i]);  // no car reaches 5 m from its middle
     }
 }
 

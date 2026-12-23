@@ -189,7 +189,6 @@ private:
     void raceAgain();               // RETRY chosen
     void leaveResults();            // to what comes after, the race's cars let go
     void menuMusic();
-    void toRaceModes();
     void withRivals(std::function<void()> then);
     int resultLetters(const Input& in);  // the ranking's name
     void nameRanks();
@@ -385,7 +384,6 @@ private:
     void hud();
     void raceHud();
     void clockSectors();
-    int sectorEnd(int k) const;  // from the start line, cm: k = 0, 1
     void keep();          // the records and choices, into what a save writes (nothing is saved unasked)
     // The three save files, FILE 1 the one this game wrote before there were three.
     static constexpr int kSaveSlots = 3;
