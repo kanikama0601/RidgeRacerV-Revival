@@ -14,6 +14,7 @@
 #include "data/opening.h"
 #include "data/road.h"
 #include "data/showroom.h"
+#include "game/boardclock.h"
 #include "game/carsound.h"
 #include "game/effects.h"
 #include "game/hud.h"
@@ -366,6 +367,7 @@ private:
     // too long is dropped (F_2a03b0, each frame).
     void say(int id);
     void sayFrame();
+    void stepBoards();         // the course's boards, each frame (F_221570)
     void sayRace();            // what the race says each frame (F_212120, F_216cd0)
     void sayLap(int lap);      // on crossing the line (F_214d38)
     bool voiceOf(int id, std::shared_ptr<const Bank>& bank, int& wave) const;
@@ -760,6 +762,7 @@ private:
     float fade_ = 1;      // of everything, around the start and the finish
     int hearView_ = -1;
     Course course_;
+    BoardClock boards_;
     Road road_;
     Ambience ambience_;
     Car car_;

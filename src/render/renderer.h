@@ -70,6 +70,7 @@ public:
     void beginView(const Mat4& view, const Mat4& proj, Vec3 eye, int frame, bool black = false,
                    Vec3 hazeColor = {}, float fogNear = 0, float fogFar = 0);
     void drawCourse(const std::vector<uint16_t>& blocks);
+    void drawBoards(const Boards::Show& show);  // over the course
     void drawCar(const CarPose& pose, int slot = 0);
     // `env`: what it mirrors, 1 the engines' map, 2 the trophies' and medals'.
     void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env = 1,
@@ -184,6 +185,8 @@ private:
     int uShadowMvp_ = -1;
     unsigned courseVbo_ = 0, mirrorVbo_ = 0, mirrorTex_ = 0, skyVbo_ = 0;
     std::vector<unsigned> pageTex_;
+    unsigned boardTex_ = 0;
+    std::vector<Vertex> boardSolid_, boardBlended_;
     const Course* course_ = nullptr;
     struct StagedCourse {
         unsigned vbo = 0, mirrorVbo = 0, mirrorTex = 0, skyVbo = 0;

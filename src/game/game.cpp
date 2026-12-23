@@ -558,7 +558,9 @@ bool Game::readCourse(CourseRead& c, int course, int time, bool reverse) {
         // The course's file (some 13 MB) goes as soon as it is read: what is read after it
         // would not fit beside it in the Vita's heap.
         std::vector<uint8_t> buf;
-        ok = disc_.load(41 + course * 3 + time, buf) && c.data.load(buf);
+        Boards::Source signs;
+        const bool has = Boards::read(disc_, course, time, signs);
+        ok = disc_.load(41 + course * 3 + time, buf) && c.data.load(buf, has ? &signs : nullptr);
     }
     if (!ok) {
         error_ = std::string("cannot load ") + kCourses[course].name;
@@ -602,7 +604,7 @@ void Game::useCourse(CourseRead& c, bool pagesLater) {
     if (!pagesLater)
         for (Page& p : course_.textures.pages) std::vector<uint32_t>().swap(p.px);
     std::vector<Vertex>().swap(course_.vertices);
-    for (Page* p : {&ambience_.sky, &ambience_.scenery[0], &ambience_.scenery[1], &ambience_.scenery[2], &course_.mirrorTex}) std::vector<uint32_t>().swap(p->px);
+    for (Page* p : {&ambience_.sky, &ambience_.scenery[0], &ambience_.scenery[1], &ambience_.scenery[2], &course_.mirrorTex, &course_.boards.page}) std::vector<uint32_t>().swap(p->px);
     mark_.assign(course_.blocks.size(), 0);
     if (c.artRead) {
         display_.useCourse(c.course, c.art);
@@ -794,8 +796,33 @@ void Game::resetRace(bool quiet) {
     raceMusic_ = {1, 1, 1, 0, 0};
     musicOut_ = false;
     lastSaid_ = -1;
+    boards_.reset();
+    stepBoards();
 }
 
+// What F_221110 and F_2217b8 go by. The original's clock starts 181 frames before the
+// countdown the port shows, and is at 420 as the race starts.
+void Game::stepBoards() {
+    BoardClock::Now n;
+    const bool counting = state_ == Countdown;
+    const bool racing = state_ == Race || state_ == Finished;
+    n.state = counting ? BoardClock::Now::kCounting : !racing ? BoardClock::Now::kWaiting : go_ ? BoardClock::Now::kGo : BoardClock::Now::kRacing;
+    n.clock = counting ? 181 + countdownFrame_ : 420;
+    n.plain = radio_ || mode_ == kFreeRun;
+    n.mode = mode_ == kGrandPrix ? 0 : 1;
+    n.lap = lap_;
+    n.done = lapsDone();
+    n.laps = laps();
+    n.points = int(road_.points.size());
+    n.along = (v_.point - road_.startLine) * road_.onward();
+    if (n.along < 0) n.along += n.points;
+    n.place = place_ - 1;
+    boards_.step(n);
+    boards_.show.reverse = road_.reverse;
+    // The song as in the race alone: the radio, a replay and a free run have the radio's sign.
+    const int song = song_ ? song_ - 1 : courseId_ >= 0 ? kCourseSong[courseId_] : -1;
+    boards_.show.song = n.plain || replay_ || song >= kSongCount ? -1 : song;
+}
 
 int Game::sectorEnd(int k) const {
     // As the car counts its way: forwards the numbers fall.
@@ -1142,6 +1169,7 @@ void Game::step(const Controls& given) {
         if (replay_) ++replayFrame_;
         ++countdownFrame_;
         drive(c, Vehicle::Grid);
+        stepBoards();
         countdown_ -= kStep;
         if (countdown_ <= 0) {
             state_ = Race;
@@ -1164,6 +1192,7 @@ void Game::step(const Controls& given) {
         cameras_.stepIntro();
         c = {};
         drive(c, Vehicle::Grid);
+        stepBoards();
         ++gridSteps_;
         if (!preRaceSkipping_ && cameras_.introEndFrame() > 0 && preRaceFrame_ > cameras_.introEndFrame() - 120) {
             preRaceSkipping_ = true;
@@ -1196,6 +1225,7 @@ void Game::step(const Controls& given) {
     if (wrongFrame_ >= 0 && ++wrongFrame_ >= Hud::kWrongWayFrames) wrongFrame_ = -1;
     if (wrongFrame_ < 0 && state_ == Race && v_.alongRoad != road_.reverse && v_.speed > 5) wrongFrame_ = 0;
     drive(c, go_ ? Vehicle::Go : Vehicle::Racing);
+    stepBoards();
     go_ = false;
     follow();
     const CarLight l = ambience_.light(road_, v_.point, v_.place);
@@ -3591,6 +3621,7 @@ void Game::drawFrame() {
     }
     visibleBlocks();
     r_.drawCourse(blocks_);
+    r_.drawBoards(boards_.show);
     if (!radio_ && (cam_ == 0 || state_ == Menu || state_ == PreRace || replay_)) {
         r_.drawCar(poseOf(v_, model_, lamps_, popup_));
         drawHeadlights(view);

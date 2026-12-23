@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "data/boards.h"
 #include "data/mesh.h"
 
 namespace rrv {
@@ -30,6 +31,7 @@ struct Course {
     std::vector<uint32_t> indices;
     std::vector<Block> blocks;
     TexturePool textures;
+    Boards boards;  // none where the course is only looked at
     int sections = 0;
     int firstPoint = 0;  // driving-line point where section 0 begins
     int sectionOf(int point, int points) const {
@@ -48,7 +50,7 @@ struct Course {
 
     struct Stats { uint32_t strips = 0, instances = 0, skipped = 0, badUv = 0; } stats;
 
-    bool load(const std::vector<uint8_t>& file);
+    bool load(const std::vector<uint8_t>& file, const Boards::Source* signs = nullptr);
     bool loadParts(const uint8_t* geo, size_t geoSize, const uint8_t* skyData, size_t skySize, const GsMem& gs);
     int pages() const { return int(textures.pages.size()); }
 

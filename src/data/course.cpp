@@ -99,13 +99,15 @@ TexturePool::Bounds uvBounds(const uint8_t* uv, uint32_t n, float w, float h) {
 
 }  // namespace
 
-bool Course::load(const std::vector<uint8_t>& file) {
+bool Course::load(const std::vector<uint8_t>& file, const Boards::Source* signs) {
     const uint8_t* d = file.data();
     if (file.size() < 64 || u32(d) != 3) return false;
     const size_t geo = u32(d + 4), skyOff = u32(d + 8), tex = u32(d + 12);
     if (geo >= skyOff || skyOff >= tex || tex >= file.size()) return false;
     auto gs = std::make_unique<GsMem>();
     gs->upload(d + tex, file.size() - tex);
+    // Without its boards the course can still be driven.
+    if (!signs || !boards.load(*signs, *gs)) boards = Boards{};
     return loadParts(d + geo, skyOff - geo, d + skyOff, tex - skyOff, *gs);
 }
 
@@ -191,6 +193,7 @@ bool Course::loadParts(const uint8_t* g, size_t gsize, const uint8_t* s, size_t 
             vertexCount += 4;
             indexCount += 6;
         } else if (isStrip(prog, k)) {
+            if (boards.panel(k.tex0) >= 0) return;
             strips(k, [&](uint32_t f, uint32_t n) {
                 textures.add(k.texture(), uvBounds(k.uv.p + f * 4, n, w, h));
                 vertexCount += n;
@@ -343,6 +346,17 @@ bool Course::loadParts(const uint8_t* g, size_t gsize, const uint8_t* s, size_t 
                 vertices.push_back(blinking(v, phase, mode < 0 ? 0 : mode ? 120 : 90, 90));
             }
             addStrip(tp.page, kGlow, base, 4);
+        } else if (isStrip(prog, k) && boards.panel(k.tex0) >= 0) {
+            strips(k, [&](uint32_t f, uint32_t n) {
+                std::vector<Vertex> strip;
+                for (uint32_t i = f; i < f + n; ++i) {
+                    const Vec3 p = toWorld(k.origin, k.pos.p + i * 6);
+                    Vertex v{p.x, p.y, p.z, s16(k.uv.p + i * 4) * w / 4096.f, s16(k.uv.p + i * 4 + 2) * h / 4096.f, 0x80, 0x80, 0x80, 0x80, 0};
+                    if (k.col.p && i < k.col.num) { v.r = k.col.p[i * 3]; v.g = k.col.p[i * 3 + 1]; v.b = k.col.p[i * 3 + 2]; }
+                    strip.push_back(v);
+                }
+                boards.addPanel(boards.panel(k.tex0), strip);
+            });
         } else if (isStrip(prog, k)) {
             const bool wall = k.alpha == kPlain && prog == 0x12;
             const uint8_t* phases = pass == 3 && prog == 0x0c ? k.phases.p : nullptr;

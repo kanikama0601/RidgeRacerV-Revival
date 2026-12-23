@@ -439,6 +439,7 @@ void Renderer::clearCourse() {
     if (mirrorTex_) { glDeleteTextures(1, &mirrorTex_); mirrorTex_ = 0; }
     if (!pageTex_.empty()) glDeleteTextures(GLsizei(pageTex_.size()), pageTex_.data());
     pageTex_.clear();
+    if (boardTex_) { glDeleteTextures(1, &boardTex_); boardTex_ = 0; }
     course_ = nullptr;
 }
 
@@ -460,6 +461,7 @@ void Renderer::setCourse(const Course& c, bool pages) {
     clearCourse();
     course_ = &c;
     courseBuffers(c, courseVbo_, mirrorVbo_, mirrorTex_, skyVbo_);
+    if (!c.boards.page.px.empty()) boardTex_ = makeTexture(c.boards.page, false);
     if (pages) addCoursePages(int(c.textures.pages.size()));
 }
 
@@ -780,6 +782,32 @@ void Renderer::drawCourse(const std::vector<uint16_t>& blocks) {
     useWorld(kGlowLook, Mat4{}, right_, false);
     glBlendFunc(GL_ONE, GL_ONE);
     drawLayer(kGlow, seen_);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+}
+
+void Renderer::drawBoards(const Boards::Show& show) {
+    if (!course_ || !boardTex_) return;
+    course_->boards.build(show, eye_, boardSolid_, boardBlended_);
+    useWorld(kSolidLook, Mat4{}, right_, true);
+    glBindTexture(GL_TEXTURE_2D, boardTex_);
+    auto draw = [&](const std::vector<Vertex>& v) {
+        if (v.empty()) return;
+        glVertexAttribPointer(aPos, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), &v[0].x);
+        glVertexAttribPointer(aUv, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), &v[0].u);
+        glVertexAttribPointer(aCol, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), &v[0].r);
+        glVertexAttribPointer(aSide, 1, GL_FLOAT, GL_FALSE, sizeof(Vertex), &v[0].side);
+        glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size()));
+        ++stats.draws;
+        stats.triangles += int(v.size() / 3);
+    };
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    for (int a : {int(aPos), int(aUv), int(aCol), int(aSide)}) glEnableVertexAttribArray(GLuint(a));
+    draw(boardSolid_);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    draw(boardBlended_);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 }
