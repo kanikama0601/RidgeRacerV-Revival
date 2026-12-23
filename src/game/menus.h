@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "data/figure.h"
 #include "data/menuart.h"
 #include "game/save.h"
 #include "render/renderer.h"
@@ -22,7 +23,9 @@ public:
 
     enum { kNewEntry, kContinue, kVs, kLoad, kOption, kTopItems };
     // `frame`: since the menu came up, for the words that run up its foot.
-    void top(int frame, int chosen);
+    // `motion`, `pose`: the figure's, and its frame.
+    void top(int frame, int chosen, int motion, int pose);
+    int figureFrames(int motion) const { return figure_.ready() ? figure_.frames(motion) : 0; }
 
     // SELECT GAME MODE and SELECT RACE MODE: a moving picture of the choice between two
     // arrows, with the team above and the information panel below.
@@ -54,7 +57,8 @@ public:
         bool freeRun = false;               // F_2791b8: lap length only, no records or pages
         // The records of the course chosen, in its class; the sectors of the fastest lap.
         Rank laps[5], totals[5];
-        int recordClass = 0, sectors[3] = {};
+        int sectors[3] = {};
+        bool rival = false;                 // a duel's rival still holds the first place: the R
     };
     void courses(const Courses& c);
 
@@ -96,7 +100,7 @@ public:
     };
     void taClass(const TaClass& ta, const Team& t);
 
-    // Free Run's SELECT Time of Day (F_2792a0): DAY, EVENING, NIGHT.
+    // Free Run's and Time Attack's SELECT Time of Day (F_2792a0): DAY, EVENING, NIGHT.
     struct TimeOfDay {
         int course = 0;   // 0..6
         int at = 0;       // index into course's available times (0..count-1)
@@ -157,7 +161,9 @@ public:
 
     // DUEL's SELECT DUEL (F_27fc00).
     struct DuelSelect {
-        int at = 0, was = 0;  // the duel chosen and the one before: 0..3, 4 BATTLE ROYAL
+        std::vector<int> list;  // those open: 0..3, 4 BATTLE ROYAL
+        int at = 0, was = 0;    // in the list: the one chosen and the one before
+        bool won = false;       // the one chosen, before
         int count = 18;       // frames since the choice changed
         int frame = 0;        // of the menus, for the tiles behind
         int fade = 0;         // black over it all but panel and team, 0x80 = all
@@ -270,7 +276,9 @@ public:
         int at = 0;         // the file chosen
         int count = 18;     // frames since the choice moved
         int fade = 0;
-        bool busy = false;  // saving or loading: the files dimmed
+        bool busy = false;  // saving: no button does anything
+        bool shown = true;  // the files; without them, only the card's words
+        bool dim = false;   // the files (and the cubes behind) darkened under the card's words
         int ask = -1;       // YES (0) or NO (1) chosen, large (F_2a9fc8); -1 not asked
         // The card's words in place of the files (F_2ac8b0, F_2acb40, F_2ad418): each at its
         // place, x -1 centred, over a line that opens out from the middle in 18 frames.
@@ -432,6 +440,7 @@ private:
     void plate(int body, int end, float x, float y, float to);
     void header(const std::string& label);
     void backdrop();
+    void figure(int motion, int frame);
     void quiet(const std::string& s, float x, float y8, int alpha);  // the small grey words, on eighths
     // Plain shapes, coloured at each corner.
     void triangle(const float* xy, const uint32_t* colours);
@@ -514,6 +523,8 @@ private:
     std::vector<Renderer::HudCorner> heldCorners_;
     struct Held { Renderer::HudPage page; size_t from; };
     std::vector<Held> held_;
+    Figure figure_;                         // the main menu's
+    std::vector<Figure::Point> figurePoints_;
     bool holding_ = false, newCall_ = false;
     const Disc* words_ = nullptr;           // the executable's words and tables
     const uint8_t* cells_ = nullptr;        // every font's sizes

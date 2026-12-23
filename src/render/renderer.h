@@ -63,12 +63,15 @@ public:
     void setShowroom(const ShowroomArt& s);
     void setEngine(const Car::Part& part, const Page& tex, int slot);  // any number of slots
     void clearEngines();
+    void setModelMirror(const Page& p);  // what drawEngine's `env` 3 mirrors
 
     // `black`: the screen cleared to black, as the original's menus are, not to the course's haze.
     void begin(const Camera& cam, int frame, bool black = false);
     void beginView(const Mat4& view, const Mat4& proj, Vec3 eye, int frame, bool black = false,
                    Vec3 hazeColor = {}, float fogNear = 0, float fogFar = 0);
     void drawCourse(const std::vector<uint16_t>& blocks);
+    void drawBoards(const Boards::Show& show);  // over the course
+    bool inView(Vec3 centre, float radius) const;  // whether any of that ball may be on the screen
     void drawCar(const CarPose& pose, int slot = 0);
     // `env`: what it mirrors, 1 the engines' map, 2 the trophies' and medals'.
     void drawEngine(const Mat4& world, const Mat4& rot, const CarLight& light, float mirrorStrength, int slot, int env = 1,
@@ -97,7 +100,7 @@ public:
     void drawCourseIntro();
     void finishCourseIntro(int nextSplineIndex, bool reverse);
 
-    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kMenuLoading,
+    enum HudPage { kArt, kMeter, kBar, kMenu, kMenuPicture, kMenuCourse, kMenuLogo, kMenuLoading, kMenuFigure,
                    kSeq0, kSeq1, kSeq2, kSeqOverlay, kSeqFont, kHudPages };
     enum HudBlend { kBlendAlpha, kBlendAdd, kBlendMul };
     // `in`: what of the page may show, so that the picture next to it does not.
@@ -110,6 +113,12 @@ public:
     void hudTriangles(HudPage page, HudBlend blend, const HudCorner* c, int count);
     void hudFan(const Vec3* at, const uint32_t* colours, int count, HudBlend blend = kBlendAlpha);  // plain colours, x and y
     void hudBar(const HudCorner* quad, float most) { barMost_ = most; hudTriangles(kBar, quad, 6); }  // adds what has no more alpha
+
+    // The main menu's figure (data/figure.h), in one colour (0xRRGGBB) however many of its
+    // triangles cover a place: `solid` of it (0 to 1) where its picture is solid, half where not
+    // quite clear. Its triangles stay, its corners (x, y on the screen, u, v) come each frame.
+    void setFigure(const Page& p, const std::vector<uint16_t>& index);
+    void hudFigure(std::vector<float> corners, uint32_t colour, float solid);
 
     // Pre-lit dynamic 3D triangles (Namco 3D letters, Opening Ai Fukami) and screen feedback.
     struct DynVertex { float x, y, z, u, v; uint8_t r, g, b, a; };
@@ -139,7 +148,7 @@ public:
     int height() const { return h_; }
 
 private:
-    struct CarPart { unsigned vbo = 0, ibo = 0; int count = 0; Car::Range lamps[kLamps], covers; };
+    struct CarPart { unsigned vbo = 0, ibo = 0; int count = 0; uint32_t opaque = 0; Car::Range lamps[kLamps], covers; };
     struct CarMoving { Car::Moving::Kind kind = Car::Moving::None; Vec3 pivot; float turn = 0, yaw = 0; CarPart part, glass; };
     struct GlowVertex { float p[4]; uint8_t t[4], c[4]; };  // clip space; the product of t colours c
     struct PuffVertex { float p[4], uv[2], scroll[4]; uint8_t c[4]; };
@@ -153,6 +162,8 @@ private:
     void upload(CarPart& out, const Car::Part& p);
     void drawPart(const CarPart& p, const Mat4& world, unsigned tex);
     void drawRange(const CarPart& p, const Car::Range& r, const Mat4& world, unsigned tex, bool mirrored = false);
+    void bindRange(const CarPart& p, const Mat4& world, unsigned tex, bool mirrored);
+    void drawBound(const Car::Range& r);
     void drawLamps(const CarPart& p, const Mat4& world, unsigned tex, const CarPose& pose);
     void placeCar(const Mat4& world, bool mirrored = false, const Mat4* turnMat = nullptr);
     void bindShowroom(const CarLight& light, int envIndex, float mirrorStrength);
@@ -167,7 +178,7 @@ private:
     void drawLayer(Layer layer, const std::vector<uint16_t>& blocks);
 
     int w_ = 0, h_ = 0;
-    struct World { unsigned id = 0; int mvp = -1, right = -1, fog = -1, fogColor = -1, cut = -1, eye = -1, frame = -1; } world_[kLooks];
+    struct World { unsigned id = 0; int mvp = -1, right = -1, fog = -1, fogColor = -1, cut = -1, eye = -1, frame = -1, apart = -1; } world_[kLooks];
     unsigned hud_ = 0, glow_ = 0, puff_ = 0, smokeTex_ = 0;
     int uScreen_ = -1, uBarScreen_ = -1, uMost_ = -1;
     unsigned bar_ = 0, hudTex_[kHudPages] = {};
@@ -177,6 +188,8 @@ private:
     int uShadowMvp_ = -1;
     unsigned courseVbo_ = 0, mirrorVbo_ = 0, mirrorTex_ = 0, skyVbo_ = 0;
     std::vector<unsigned> pageTex_;
+    unsigned boardTex_ = 0;
+    std::vector<Vertex> boardSolid_, boardBlended_;
     const Course* course_ = nullptr;
     struct StagedCourse {
         unsigned vbo = 0, mirrorVbo = 0, mirrorTex = 0, skyVbo = 0;
@@ -201,7 +214,7 @@ private:
     std::vector<CarGpu> cars_;
     struct EngineGpu { CarPart part; unsigned tex = 0; };
     std::vector<EngineGpu> engines_;
-    unsigned showroom_ = 0, showroomEnv_[3] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0;
+    unsigned showroom_ = 0, showroomEnv_[4] = {}, spotlightTex_ = 0, archVbo_ = 0, whiteTex_ = 0;
     int uShowMvp_ = -1, uShowFade_ = -1, uShowTint_ = -1, archCount_ = 0;
     const CourseIntroData* intro_ = nullptr;
     CourseIntroView introView_;
@@ -212,6 +225,12 @@ private:
     int uIntroScale_ = -1, uIntroBlitAlpha_ = -1;
     int introW_ = 0, introH_ = 0;
     bool introReady_ = false, introPending_ = false;
+    void drawFigure();
+    unsigned figure_ = 0, figureVbo_ = 0, figureIbo_ = 0;
+    int uFigureScreen_ = -1, uFigureColour_ = -1, figureCount_ = 0;
+    std::vector<float> figureCorners_;
+    uint32_t figureColour_ = 0;
+    float figureSolid_ = 0;
     unsigned dynProg_ = 0, dynVbo_ = 0, fbProg_ = 0, fbVbo_ = 0;
     int uDynMvp_ = -1, uDynAlphaRef_ = -1, uFbOffset_ = -1, uFbTint_ = -1;
     std::vector<unsigned> dynTex_;
@@ -230,7 +249,8 @@ private:
     void blitIntro(int picture, float alpha);
     void startIntroPicture(int picture);
     unsigned sky_ = 0, scenery_[3] = {};
-    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, axes; } car_{}, showCar_{};
+    struct CarProgram { unsigned id = 0; int mvp, turn, to, light, tint, cut, strength, mirrorByAlpha, road, band, glow, axes; } car_{}, carSolid_{}, showCar_{};
+    void useCar(const CarProgram& program, const CarPose& pose);
     const CarProgram* carNow_ = &car_;  // the race's, or the menus' (bindShowroom)
     unsigned shade_ = 0, shadeTex_ = 0;
     int uShadeMvp_ = -1, uShadeMap_ = -1;

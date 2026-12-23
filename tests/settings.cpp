@@ -1,4 +1,5 @@
-// What OPTION sets: kept and read back, files from before it, and what it does to the sound.
+// What OPTION sets: kept and read back, files from before it, and what it does to the sound;
+// what opens the race modes and the duels, and takes the R from a course.
 //   clang++ -std=c++17 -Isrc tests/settings.cpp src/game/save.cpp src/audio/{audio,mixer,music,bank}.cpp \
 //     src/data/{disc,lzss}.cpp -o settings_test && ./settings_test <a writable folder>
 #include <cstdio>
@@ -69,7 +70,7 @@ int main(int argc, char** argv) {
     std::ifstream in(path, std::ios::binary);
     std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
     in.close();
-    const size_t extra = sizeof(Settings) + 4, body = d.size() - 16 - extra;
+    const size_t extra = sizeof(Settings) + 4 + 4 * (SaveData::kDuels + 1), body = d.size() - 16 - extra;
     d.resize(12 + body);
     auto put = [&](size_t at, uint32_t v) { for (int k = 0; k < 4; ++k) d[at + size_t(k)] = uint8_t(v >> (8 * k)); };
     put(4, 7);
@@ -100,6 +101,42 @@ int main(int argc, char** argv) {
     const int events = km.eventCount;
     km.drive(1000);
     CHECK(km.songsOpen == 14 && km.eventCount == events);
+
+    // The 99 TRIAL opens at 999 km (event 55), PAC-MAN with its car (56).
+    SaveData far;
+    far.drive(998999);
+    CHECK(!far.trialOpen);
+    far.drive(1);
+    CHECK(far.trialOpen && !far.pacOpen && km.pacOpen);
+    // The R goes with a rival's first place; both classes' open that rival's duel (41).
+    SaveData du;
+    CHECK(du.duelsOpen() == 0 && !du.trialOpen && !du.pacOpen);
+    CHECK(du.rivalLeads(0, 3) && !du.rivalLeads(0, 4) && !du.rivalLeads(2, 3) && !du.rivalLeads(0, 10));
+    du.taFirst[0][3] = 1;
+    du.beatRival(0);
+    CHECK(!du.rivalLeads(0, 3) && du.rivalLeads(1, 4) && du.duelsOpen() == 0 && du.eventCount == 0);
+    du.taFirst[1][4] = 1;
+    du.beatRival(0);
+    CHECK(du.duelsOpen() == 1 && du.duelState[0] == 2 && du.events[0].type == 41);
+    // The four won open the BATTLE ROYAL (42), and that the 99 TRIAL (43).
+    for (int k = 0; k < 4; ++k) { CHECK(du.duelState[4] == 0); du.winDuel(k); }
+    CHECK(du.duelState[4] == 2 && du.duelsOpen() == 5 && !du.trialOpen);
+    du.winDuel(4);
+    CHECK(du.duelState[4] == 3 && du.trialOpen);
+    int told = 0;
+    for (const SaveData::Event& e : du.events) told += e.type == 42 || e.type == 43;
+    CHECK(told == 2);
+    CHECK(f.save(du) && f.load(r) && std::memcmp(r.duelState, du.duelState, sizeof du.duelState) == 0 && r.trialOpen);
+    std::remove(path.c_str());
+    // From before they were kept: by what was won.
+    SaveData was;
+    was.taFirst[0][0] = was.taFirst[1][1] = was.taFirst[0][2] = was.medal[3] = was.pacWins = 1;
+    was.deriveOpen();
+    CHECK(was.duelState[0] == 0 && was.duelState[1] == 2 && was.duelState[2] == 1 && was.duelState[3] == 0 && was.duelState[4] == 0);
+    CHECK(!was.pacOpen && !was.trialOpen);
+    was.medal[4] = 1;
+    was.deriveOpen();
+    CHECK(was.duelState[1] == 3);
 
     // A button given twice changes places; none is lost.
     Settings b;

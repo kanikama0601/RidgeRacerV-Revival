@@ -35,6 +35,7 @@ struct Road {
     int lengthCm = 0;
     int startLine = 0;
     int section[2] = {};     // the two places that divide a lap in three
+    int sectorCm[2] = {};    // how far they are from the start line, the way it is raced
     bool reverse = false;    // raced towards rising point numbers, as one Grand Prix is
     int onward() const { return reverse ? 1 : -1; }  // from a point to the next one raced over
     bool roughKerbs = true;  // surface 3 shakes the car on all courses but the oval

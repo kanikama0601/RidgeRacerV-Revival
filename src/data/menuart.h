@@ -54,6 +54,9 @@ struct MenuArt {
     const Font& font(int id) const;      // one of kFonts
     float width(int font, const char* s) const;
     int glyphU = 0, glyphV = 0, glyphRows = 0;  // where those letters are
+    // The dot of the pattern behind the main menu, and how much of the texture it repeats.
+    static constexpr float kDotW = 128, kDotH = 153.6f;
+    int dotU = 0, dotV = 0;
     float whiteU = 0, whiteV = 0;               // a plain place, for what has no picture
 
 private:

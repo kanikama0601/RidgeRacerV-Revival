@@ -409,6 +409,15 @@ bool loadFzPart(const uint8_t* p, size_t size, OpeningData::FzPart& out) {
 
 }  // namespace
 
+bool OpeningData::readSkeleton(const uint8_t* parents, size_t parentsSize, const uint8_t* rest, size_t restSize,
+                               const uint8_t* bound, size_t boundSize, Skeleton& out) {
+    return loadSkeleton(parents, parentsSize, rest, restSize, bound, boundSize, out);
+}
+
+bool OpeningData::readAnim(const uint8_t* rot, size_t rotSize, const uint8_t* trans, size_t transSize, Anim& out) {
+    return loadAnim(rot, rotSize, trans, transSize, out);
+}
+
 bool OpeningData::load(Disc& disc) {
     if (loaded) return true;
     if (!disc.load(kFileCity, raw0896) || !parseTableNoEnd(raw0896, offs0896) ||
@@ -619,7 +628,7 @@ bool OpeningData::loadChunk(int chunkIdx, Course& outCourse) const {
 
 void OpeningData::evalSkeleton(const Skeleton& skel, const Anim& anim, int frame,
                                const Vec3& rootPos, const Vec3& rootRot,
-                               std::vector<Mat4>& outSkins) const {
+                               std::vector<Mat4>& outSkins) {
     const int n = skel.nBones;
     outSkins.resize(size_t(n));
     if (n <= 0) return;

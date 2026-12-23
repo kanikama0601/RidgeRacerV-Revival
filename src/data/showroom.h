@@ -25,6 +25,8 @@ struct ShowroomArt {
     std::vector<ArchVertex> arches;  // triangle list in metres (disc / 16, negated Y and Z)
 
     bool load(Disc& disc);
+    // A map that things mirror, on its own.
+    static bool loadMirror(Disc& disc, int file, Page& out);
 };
 
 }  // namespace rrv

@@ -118,9 +118,12 @@ struct OpeningData {
 
     bool load(Disc& disc);
     bool loadChunk(int chunkIdx, Course& outCourse) const;
-    void evalSkeleton(const Skeleton& skel, const Anim& anim, int frame,
-                      const Vec3& rootPos, const Vec3& rootRot,
-                      std::vector<Mat4>& outSkins) const;
+    static bool readSkeleton(const uint8_t* parents, size_t parentsSize, const uint8_t* rest, size_t restSize,
+                             const uint8_t* bound, size_t boundSize, Skeleton& out);
+    static bool readAnim(const uint8_t* rot, size_t rotSize, const uint8_t* trans, size_t transSize, Anim& out);
+    static void evalSkeleton(const Skeleton& skel, const Anim& anim, int frame,
+                             const Vec3& rootPos, const Vec3& rootRot,
+                             std::vector<Mat4>& outSkins);
     void buildAiSubmesh(int subIdx, const std::vector<Mat4>& skins, const Vec3& rootPosGl,
                         const FzPart* morphA, const FzPart* morphB, float morphT,
                         const FzPart* clothFz, int clothFrame,

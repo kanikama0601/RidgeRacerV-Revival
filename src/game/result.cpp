@@ -53,7 +53,8 @@ void Game::toResult() {
     rs_.subtitle = menus_.raceSubtitle(originalMode(), gp_, duel_, taClass_);
     toScreen(kResult);
     if (mode_ == kDuel && rs_.passed) { leaveResults(); return; }
-    resultState(mode_ == kDuel ? kRsLost : mode_ == kFreeRun ? kRsFirst : kRsRace);
+    resultState(mode_ == kDuel || mode_ == kFreeRun ? kRsLost : kRsRace);
+    rs_.fade = 128;  // it comes out of black, from its first frame drawn
 }
 
 void Game::resultState(int state) {
@@ -134,7 +135,6 @@ void Game::resultState(int state) {
             r.info = 33;
         }
         break;
-    case kRsFirst:
     case kRsLost:
         r.page = mode_ == kFreeRun ? R::kDistance : R::kLost;
         item(0, kRetryWord);
@@ -212,12 +212,6 @@ void Game::resultFrame() {
         awNext_ = kReport;
         toAwardAsk();
     };
-    if (rsState_ == kRsFirst) {  // F_2705a8's state 11: it goes to black before it comes
-        const bool gone = fa_.gone();
-        r.fade = fa_.fade;
-        if (gone) { resultState(kRsLost); r.fade = 128; }
-        return;
-    }
     if (rsState_ == kRsOver) {
         if (rsPhase_ < 2 && ((ok && r.glow > 1) || r.glow >= kGameOverFrames)) {
             if (ok) beep(kChoose);
@@ -340,8 +334,15 @@ void Game::resultFrame() {
     }
     if (rsState_ == kRsRanks && mode_ == kTrial && r.finished) { toQuestion(); return; }
     if (row == 0) raceAgain();
-    else if (row == 1) toRaceModes();
-    else toQuestion();
+    else if (row == 1) {
+        // Back into the mode's own screens (F_2824a8, F_2827f8, F_282d78 at 0x1e2f040 + 0x70 = 1):
+        // DUEL MENU goes to SELECT DUEL, TA MENU to SELECT COURSE with the class kept, and
+        // FR MENU to SELECT COURSE; the courses at the one just driven.
+        entries_.clear();
+        if (mode_ == kDuel) toDuel();
+        else toCourses(false);
+        menuMusic();
+    } else toQuestion();
 }
 
 void Game::resultHud() {
@@ -397,9 +398,8 @@ void Game::leaveResults() {
     toAward(kReport);
 }
 
-void Game::toRaceModes() {
-    entries_.clear();
-    toModes(kRaceModes);
+// The menus' tune (track 4), for the results leave it silent.
+void Game::menuMusic() {
     if (audio_.music.file() != 3) audio_.music.play(3, float(0xcb66) / 65536 * (0xb53b / 65536.f));
 }
 

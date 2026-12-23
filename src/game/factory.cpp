@@ -24,14 +24,9 @@ constexpr int kPacLap = 0xd9d5, kPacTotal = 0x2a6c5;
 // The 99 Trial's five: 99 laps and 11 fewer each, of 4108 m, and
 // their times, ten minutes apart.
 constexpr int kTrialMs = 0x5b907d, kTrialStep = 0x927c0, kTrialLapMetres = 0x100c;
-constexpr int kRival[2][4] = {{3, 0, 2, 1}, {4, 1, 5, 0}};  // the courses whose first is a duel's rival
 constexpr int kAwardTune = 20, kAwardBank = 983;  // R5.ALL's: its track 21; the fanfare
 constexpr float kAwardLevel = 0xb53b / 65536.f;
 }  // namespace
-
-bool Game::rivalsCourse(int cls, int course) {
-    return cls < 2 && std::find(kRival[cls], kRival[cls] + 4, course) != kRival[cls] + 4;
-}
 
 void Game::fillTeam() {
     if (saved_.ranked) return;
@@ -56,8 +51,7 @@ void Game::fillTeam() {
                 name(lap.name, i);
                 name(total.name, i);
             }
-            for (int j = 0; c < 2 && j < 4; ++j)
-                if (kRival[c][j] == k) name(saved_.lapRank[c][k][0].name, 5 + j), name(saved_.totalRank[c][k][0].name, 5 + j);
+            if (const int j = SaveData::rivalOf(c, k); j >= 0) name(saved_.lapRank[c][k][0].name, 5 + j), name(saved_.totalRank[c][k][0].name, 5 + j);
             // The bests an earlier version kept take their places.
             if (saved_.lap[c][k] >= 0) placeRank(saved_.lapRank[c][k], saved_.lap[c][k]);
             if (saved_.total[c][k] >= 0) {
@@ -80,6 +74,7 @@ void Game::fillTeam() {
         name(r.name, i);
     }
     saved_.ranked = 1;
+    saved_.deriveOpen();
 }
 
 // The driver's name, as the rankings take it (0x1e2b9b4).
@@ -371,7 +366,7 @@ void Game::toRecord() {
             ++rec_.engines;
             rec_.cars += i % 3 != 2;
         }
-    const int sheets[Menus::kRecordPages] = {1, std::min(int(saved_.raced), SaveData::kHistory), 1, SaveData::kDuels, kCourseCount, kCourseCount, kCourseCount, 1, 1, 1};
+    const int sheets[Menus::kRecordPages] = {1, std::min(int(saved_.raced), SaveData::kHistory), 1, saved_.duelsOpen(), kCourseCount, kCourseCount, kCourseCount, saved_.trialOpen, saved_.pacOpen, 1};
     for (int k = 0; k < Menus::kRecordPages; ++k)
         if (sheets[k] > 0) rec_.pages.push_back({k, sheets[k]});
     nkKeys_ = {};
@@ -830,10 +825,9 @@ void Game::keepResult(bool finished) {
         saved_.addEvent(last ? (won ? 26 : 27) : won ? 11 : 12, last ? 0 : k, 0, 0);
         if (won) {
             if (saved_.duelWins[k] < 99) ++saved_.duelWins[k];
-            if (!saved_.medal[3 + k]) {
+            if (saved_.duelState[k] == 2) {
                 saved_.medal[3 + k] = 1;
-                saved_.lowerNumber(5);
-                if (last) saved_.lowerNumber(15);
+                saved_.winDuel(k);
                 // The first win of the first four gives the rival's car, 18 on (event 50).
                 if (!last) {
                     saved_.newCarFlag = 1;
@@ -855,9 +849,11 @@ void Game::keepResult(bool finished) {
             while (place < SaveData::kTop && total >= ranks[place].ms) ++place;
             rs_.totalPlace = place < SaveData::kTop ? place : -1;
             pushPast(2, cls, place, total, best);
-            if (first && rivalsCourse(cls, k) && !saved_.taFirst[cls][k]) {
-                saved_.addEvent(15, cls, k, int(std::find(kRival[cls], kRival[cls] + 4, k) - kRival[cls]));
+            if (first && saved_.rivalLeads(cls, k)) {
+                const int rival = SaveData::rivalOf(cls, k);
+                saved_.addEvent(15, cls, k, rival);
                 saved_.lowerNumber(2);
+                saved_.beatRival(rival);
             }
             if (first) saved_.taFirst[cls][k] = 1;
             if (placeRank(ranks, total) < SaveData::kTop) saved_.addEvent(14, cls, k, place + 1);

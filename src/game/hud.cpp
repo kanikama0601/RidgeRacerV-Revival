@@ -713,7 +713,10 @@ void Hud::pause(const Pause& p) {
     switch (p.view().state) {
     case Pause::kMenu:
     case Pause::kRestarting: pauseMenu(p); break;
-    case Pause::kRetiring: retiring(p); break;
+    case Pause::kRetiring:
+        if (p.view().cover >= 0) cover(uint32_t(p.view().cover));
+        else retiring(p);
+        break;
     case Pause::kAsking: asking(p); break;
     case Pause::kOver: gpOver(p.view().count); break;
     default: break;

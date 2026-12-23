@@ -59,7 +59,14 @@ bool Road::load(const std::vector<uint8_t>& f, int course, bool backwards) {
     roughKerbs = course != 6;
     reverse = backwards;
     startLine = wrap(int(u32(&f[start])));
-    for (size_t k = 0; k < 2; ++k) section[k] = wrap(int(u32(&f[start + 4 + k * 4])));
+    if (lengthCm <= 0) return false;
+    for (size_t k = 0; k < 2; ++k) {
+        section[k] = wrap(int(u32(&f[start + 4 + k * 4])));
+        // As the car counts its way: forwards the numbers fall.
+        int cm = reverse ? 0 : -points[size_t(startLine)].lengthCm;
+        for (int i = startLine; i != section[k]; i = wrap(i + onward())) cm += points[size_t(i)].lengthCm;
+        sectorCm[k] = (cm % lengthCm + lengthCm) % lengthCm;
+    }
     grid.clear();
     gridPoint.clear();
     this->line.clear();

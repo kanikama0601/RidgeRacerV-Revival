@@ -194,7 +194,7 @@ void Menus::radio(const Radio& r) {
         const int x = (640 - width(17, way)) >> 1, colon = x + width(17, way.substr(0, way.find(':')));
         say(17, float(x), 275, way, face, shade);
         say(17, float(colon - width(17, "START BUTTON ")), 287, "START BUTTON : REPEAT", face, shade);
-        say(17, float(colon - width(17, "O BUTTON ")), 299, "O BUTTON : EXIT", face, shade);
+        say(17, float(colon - width(17, "X BUTTON ")), 299, "X BUTTON : EXIT", face, shade);
         say(17, float(colon - width(17, "L R BUTTON ")), 311, "L R BUTTON : CHANGE CAR", face, shade);  // and this
         for (int k = 0; k < 2; ++k) {
             pointer(float(x + (k ? 13 : 4)), 280, 8, k ? 3 : 2, white);

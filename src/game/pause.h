@@ -30,7 +30,7 @@ public:
     struct View {
         int state = -1;  // -1: nothing
         int count = 0, chosen = 0, x = 0, markX = 0, markY = 0, chances = 0, lapTimer = 0;
-        int cover = -1;  // state 20: the black over it, of 127
+        int cover = -1;  // state 20, or 2 of a free run: the black over it, of 127 or 128
     };
     const View& view() const { return view_; }
     bool open() const { return open_; }

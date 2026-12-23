@@ -14,6 +14,7 @@
 #include "data/opening.h"
 #include "data/road.h"
 #include "data/showroom.h"
+#include "game/boardclock.h"
 #include "game/carsound.h"
 #include "game/effects.h"
 #include "game/hud.h"
@@ -187,12 +188,12 @@ private:
     void resultReplay();            // REPLAY chosen
     void raceAgain();               // RETRY chosen
     void leaveResults();            // to what comes after, the race's cars let go
-    void toRaceModes();
+    void menuMusic();
     void withRivals(std::function<void()> then);
     int resultLetters(const Input& in);  // the ranking's name
     void nameRanks();
     Menus::Result rs_;
-    enum { kRsFirst, kRsRace, kRsQuit, kRsOver, kRsName, kRsRanks, kRsLost };
+    enum { kRsRace, kRsQuit, kRsOver, kRsName, kRsRanks, kRsLost };
     int rsState_ = 0, rsPhase_ = 0;  // which of its steps (0x1e2f044); 0 coming in, 1 there, 2 going (0x1e2f068)
     int rsSplits_[3] = {}, rsRecord_[3] = {};  // the sectors of the race's best lap; the record's before it
     int rsHeldFor_ = 0;
@@ -276,7 +277,6 @@ private:
         bool operator!=(const Look& o) const { return !(*this == o); }
     };
     Look lookOf(int car) const;
-    static bool rivalsCourse(int cls, int course);  // its first record a rival's, in the first two classes
     std::string driverName() const;
     // Into the five best, if it is better than one of them: its place, 0 to 4; 5: none.
     int placeRank(SaveData::Rank (&r)[SaveData::kTop], int ms) const;
@@ -330,6 +330,8 @@ private:
     void toLoading(std::function<void()> then);
     void loadingFrame();
     static void strip(Car& c);  // what the GPU holds need not be kept twice
+    std::vector<Mode> raceModes() const;  // those SELECT RACE MODE offers, EXIT last
+    void toRaceMode(Mode mode);
     Mode raceMode() const;   // the one chosen in SELECT RACE MODE; kModeExit: its EXIT
     void notice(uint32_t words, Screen after);
     std::string songName() const;
@@ -365,6 +367,7 @@ private:
     // too long is dropped (F_2a03b0, each frame).
     void say(int id);
     void sayFrame();
+    void stepBoards();         // the course's boards, each frame (F_221570)
     void sayRace();            // what the race says each frame (F_212120, F_216cd0)
     void sayLap(int lap);      // on crossing the line (F_214d38)
     bool voiceOf(int id, std::shared_ptr<const Bank>& bank, int& wave) const;
@@ -381,7 +384,6 @@ private:
     void hud();
     void raceHud();
     void clockSectors();
-    int sectorEnd(int k) const;  // from the start line, cm: k = 0, 1
     void keep();          // the records and choices, into what a save writes (nothing is saved unasked)
     // The three save files, FILE 1 the one this game wrote before there were three.
     static constexpr int kSaveSlots = 3;
@@ -406,6 +408,13 @@ private:
     void countDriven();  // F_24d458 as a race is left
     void toSaveAsk();
     void saveAskFrame();
+    // The cubes behind the save files (savecubes.cpp).
+    static constexpr int kCardCreate = 20;  // the information as room on the card is asked about
+    void readCubes();
+    void turnCubes();
+    void drawCubes();
+    bool filesShown() const;
+    float cubeSpin_ = 0, cubeAt_[2][3] = {{0.2532f, 2.88f, -2.53f}, {0.2532f, 2.88f, -2.53f}};  // loading's, saving's
     void toSaveFiles(bool load, Screen back, Screen done);
     void saveFilesFrame();
     void readSlots();
@@ -496,6 +505,9 @@ private:
     // comes in; frames in the menus, for the tiles behind.
     int modeChoice_ = 0, modeState_ = 0, modeCounter_ = 0, modeFade_ = 0, menuFrame_ = 0;
     int modeOut_ = 0;  // SELECT RACE MODE's black while it goes, once a mode is taken
+    // The main menu's figure: which motion (as many frames as the menus have been up, by five,
+    // when it comes up: 0x1e2f054, 2 the first time) and its frame.
+    int figureClock_ = 2, figureMotion_ = 2, figureFrame_ = 0;
     Screen optionsFrom_ = kTop;  // where the options go back to
     // SELECT COURSE, as the original keeps it (0x1e2f040): 0 coming in, 1 choosing, 2 chosen,
     // 3 going back; the course chosen in the list and the one before; the page of information
@@ -534,6 +546,7 @@ private:
     Input ccKeys_;
     // DUEL's SELECT DUEL (F_27f8e8, drawn by F_27fc00): 0 fading in, 1 choosing, 2 fading out to
     // the race, 3 back. duel_: the original's duel number, 0..3 against one car, 4 BATTLE ROYAL.
+    std::vector<int> dsList_;  // the duels open
     int dsState_ = 0, dsAt_ = 0, dsWas_ = 0, dsCount_ = 18, dsIn_ = 0x80, dsOut_ = 0, dsFade_ = 0x80;
     int duel_ = 0, duelClass_ = 0;
     Input dsKeys_;
@@ -748,6 +761,7 @@ private:
     float fade_ = 1;      // of everything, around the start and the finish
     int hearView_ = -1;
     Course course_;
+    BoardClock boards_;
     Road road_;
     Ambience ambience_;
     Car car_;

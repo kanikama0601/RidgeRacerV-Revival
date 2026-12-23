@@ -41,7 +41,7 @@ constexpr uint32_t kTaWords = 0x32c2a0, kSelectCourse = 0x32c2a0, kSelectInfo = 
                    kTotalRecord = 0x32c2f0, kSpeed = 0x32c300, kLapRecord = 0x32c310, kSector = 0x32c370, kTime = 0x32c260,
                    kPlace = 0x3329b8, kFirstPlace = 0x3329c0;
 constexpr uint32_t kRankings[3] = {0x32c320, 0x32c338, 0x32c350};  // of the race, of a lap, of the fastest lap
-constexpr int kPictureW = 640, kPictureH = 160;
+constexpr int kPictureW = 640, kPictureH = 160, kPictureMelt = 48;
 // SELECT GRAND PRIX: the GPs' names (the career's five at a time, BASIS first), rules, courses,
 // qualifying places and laps, each GP's class; the classes' names (9 letters each); the steps
 // between the letters of "Round "; its words; the ring and the dot of its rounds (file 764).
@@ -198,6 +198,10 @@ bool Menus::load(Disc& disc) {
             }
             loadingReady_ = true;
         }
+    }
+    if (figure_.load(disc)) {
+        r_.setFigure(figure_.page, figure_.index);
+        figure_.page = {};
     }
     slot_[0] = slot_[1] = -1;
     resetPanel();
@@ -358,8 +362,45 @@ void Menus::quiet(const std::string& s, float x, float y8, int alpha) {
 }
 
 void Menus::backdrop() {
-    // The original's moving picture behind the menus is not drawn here.
-    r_.rect(0, 0, float(r_.width()), float(r_.height()), 0x808080ff);
+    side(Centre);
+    const float left = screenLeft(), across = screenRight() - left;
+    // F_276268: rows of two, a lighter and a darker.
+    rect(left, 0, across, 448, colour(126));
+    for (int y = 0; y < 448; y += 4) rect(left, float(y), across, 2, colour(127));
+    // F_2755d8: a board of dots seen aslant, fading to its far side. The original's starts four
+    // squares left of its middle; here two more fill a wider screen. Halves of a square, as
+    // these corners have no depth to draw the picture by.
+    newCall();
+    constexpr float pw = MenuArt::kW, ph = MenuArt::kH;
+    const uint32_t ink = colour(125) & 0xffffff00;
+    std::vector<Renderer::HudCorner> c;
+    for (int j = -4; j < 4; ++j)
+        for (int i = -12; i < 8; ++i) {
+            const float u = float(art_.dotU + (i & 1 ? 64 : 0)), v = float(art_.dotV);
+            auto corner = [&](bool right, bool low) {
+                const float x = float(i + right) * 64, y = float(j + low) * 102;
+                const float w = x * 0.0005623728f + 1.128418f, z = (x * -0.0008773015f + 281.1607f) / w;
+                const float sx = (x * 2.094494f + 2518.531f) / w - 1728, sy = ((x * 1.151739f + y * 0.46f + 2263.16f) / w - 1936) * 2;
+                const uint32_t alpha = uint32_t(std::clamp(int(z) - 220, 0, 128));
+                return Renderer::HudCorner{x_ + sx * scaleX_, sy * scaleY_, (u + (right ? 64.f : 0.f)) / pw, (v + (low ? MenuArt::kDotH : 0.f)) / ph, ink | alpha,
+                                           {(u + 0.5f) / pw, (v + 0.5f) / ph, (u + 64.5f) / pw, (v + MenuArt::kDotH) / ph}};
+            };
+            const Renderer::HudCorner a = corner(false, false), b = corner(true, false), d = corner(false, true), e = corner(true, true);
+            c.insert(c.end(), {a, b, d, d, b, e});
+        }
+    put(Renderer::kMenu, c.data(), int(c.size()));
+}
+
+void Menus::figure(int motion, int frame) {
+    if (!figure_.ready()) return;
+    const int fade = Figure::fade(frame, figure_.frames(motion));
+    if (fade <= 0) return;
+    side(Centre);
+    figure_.pose(motion, frame, figurePoints_);
+    std::vector<float> corners;
+    corners.reserve(figurePoints_.size() * 4);
+    for (const Figure::Point& p : figurePoints_) corners.insert(corners.end(), {x_ + p.x * scaleX_, p.y * scaleY_, p.u, p.v});
+    r_.hudFigure(std::move(corners), Figure::colour(motion), float(fade) / 128);
 }
 
 void Menus::header(const std::string& label) {
@@ -374,9 +415,10 @@ void Menus::header(const std::string& label) {
 
 // ---- The main menu, in the original's order of drawing ----
 
-void Menus::top(int frame, int chosen) {
+void Menus::top(int frame, int chosen, int motion, int pose) {
     if (!ready()) return;
     backdrop();
+    figure(motion, pose);
     side(Right);
     const float chosenY = float(128 + 60 * chosen);
     sprite(164, 528, chosenY, kBlack);
@@ -449,6 +491,23 @@ void Menus::picture(int clip, int frame, bool swap) {
             const uint32_t a = palette[size_t(c + 3)] >= 0x80 ? 255 : palette[size_t(c + 3)] * 2u;
             auto part = [&](int j) { return (palette[size_t(c + j)] * a + 127) / 255; };
             picture_.px[i] = part(0) | part(1) << 8 | part(2) << 16 | a << 24;
+        }
+        // A wider screen than the original's goes on with the picture's first and last columns,
+        // which drew out whatever ran off its sides: that melts into the pictures' white
+        // ground before it gets there.
+        if (screenLeft() < -1) {
+            constexpr uint32_t ground = 0xffe5e5e5;
+            for (int y = 0; y < kPictureH; ++y)
+                for (int x = 0; x < kPictureMelt; ++x)
+                    for (int at : {x, kPictureW - 1 - x}) {
+                        uint32_t& p = picture_.px[size_t(y) * kPictureW + size_t(at)];
+                        uint32_t to = 0;
+                        for (int s = 0; s < 32; s += 8) {
+                            const int g = int(ground >> s & 255), c = int(p >> s & 255);
+                            to |= uint32_t(g + (c - g) * x / kPictureMelt) << s;
+                        }
+                        p = to;
+                    }
         }
         r_.updateHudPage(Renderer::kMenuPicture, picture_);
     }
@@ -825,7 +884,6 @@ std::string Menus::courseName(int course) const {
 // F_277cd8: the arrows of the information's pages, then the four pages, each fading in or
 // out with its own count while it is the page or was.
 void Menus::courseInfo(const Courses& c, int course) {
-    static const int kRivals[2][4] = {{3, 0, 2, 1}, {4, 1, 5, 0}};
     const uint8_t* table = courseTable_ + 36 * (course % 7);
     const int length = int(int16_t(u16(table + 22)));
     const uint32_t white = colour(251), rule = colour(243);
@@ -836,8 +894,6 @@ void Menus::courseInfo(const Courses& c, int course) {
     }
     Rank lap[5], total[5];
     for (int i = 0; i < 5; ++i) lap[i] = c.laps[i], total[i] = c.totals[i];
-    bool rival = false;
-    for (int j = 0; c.recordClass < 2 && j < 4; ++j) rival |= kRivals[c.recordClass][j] == course;
     for (int i = 0; i < 2; ++i) {
         sprite(58 + i, float(268 + 261 * i), 294, white);
         sprite(57, float(262 + 261 * i), 288, white);
@@ -854,7 +910,7 @@ void Menus::courseInfo(const Courses& c, int course) {
         if (p == 0) {
             text(6, 297, 152, fill(word(kLapLength), {double(length / 1000), double(length % 1000)}), green);
             text(6, 361, 170, word(kLaps), green);
-            if (rival) sprite(70, 600, 216, red);
+            if (c.rival) sprite(70, 600, 216, red);
             text(5, 209, 198, word(kTotalRecord), orange);
             text(6, 222, 216, total[0].name, w);
             text(6, 367, 216, time(total[0].ms), w);
@@ -866,7 +922,7 @@ void Menus::courseInfo(const Courses& c, int course) {
         } else if (p < 3) {
             const Rank* r = p == 1 ? total : lap;
             text(6, 204, 164, word(kRankings[p - 1]), orange);
-            if (p == 1 && rival) sprite(70, 612, 196, red);
+            if (p == 1 && c.rival) sprite(70, 612, 196, red);
             for (int i = 0; i < 5; ++i) {
                 const float y = float(196 + 16 * i);
                 text(6, 225, y, fill(word(kPlace), {double(i + 1)}), w);
@@ -1556,36 +1612,39 @@ void Menus::duel(const DuelSelect& d, const Team& t) {
     side(Centre);
     const float left = screenLeft(), right = screenRight();
     auto name = [&](int k) { return word(kDuelNames + uint32_t(16 * k)); };
-    slotted(d.course[d.was]);
-    slotted(d.course[d.at]);
+    if (d.list.empty()) return;
+    const int chosen = d.list[size_t(d.at)], before = d.list[size_t(d.was)];
+    slotted(d.course[before]);
+    slotted(d.course[chosen]);
     hold();
     if (d.fade > 0) rect(left, 0, right - left, 448, uint32_t(d.fade));
     const uint32_t rule = colour(243);
     line(200, 98, 600, 98, rule, rule);
     line(200, 136, 600, 136, rule, rule);
     // "VS" and the duel's name in large letters, the one before fading out under it.
-    if (d.at != 4) vectorText(word(kVsWord), 242, 131, 0.5098f, colour(243));
+    if (chosen != 4) vectorText(word(kVsWord), 242, 131, 0.5098f, colour(243));
     auto big = [&](int k, int by) {
         if (k == 4) vectorText(name(k), 217, 129, 0.7f, less(colour(243), by));
         else vectorText(name(k), 314, 131, 0.85f, less(colour(243), by));
     };
-    big(d.at, f2i(127.f - ease(d.count, 18, 127)));
-    big(d.was, f2i(ease(d.count, 18, 127)));
+    big(chosen, f2i(127.f - ease(d.count, 18, 127)));
+    big(before, f2i(ease(d.count, 18, 127)));
     text(0, 14, 70, word(kSelectDuel), colour(251));
-    for (int k = 0; k < 5; ++k) text(6, 43, float(138 + 28 * k), name(k), colour(k == d.at ? 248 : 251));
+    for (int k = 0; k < int(d.list.size()); ++k) text(6, 43, float(138 + 28 * k), name(d.list[size_t(k)]), colour(k == d.at ? 248 : 251));
+    if (d.won) sprite(69, float(width(6, name(chosen)) + 57), float(134 + 28 * d.at), colour(251));
     const float y = float(134 + 28 * d.at);
     sprite(95, 12, y + 2, colour(251));
     const uint32_t pillCol = less(colour(251), f2i(127.f - ease(d.count, 18, 127)));
-    const int half = 2 * f2i(ease(d.count, 18, float(width(6, name(d.at)) / 2)));
+    const int half = 2 * f2i(ease(d.count, 18, float(width(6, name(chosen)) / 2)));
     sprite(82, 32, y, pillCol, float(half + 12));
     sprite(86, float(half + 44), y, pillCol);
     text(6, 202, 164, word(kDuelInfoWord), colour(248));
     std::string course = word(kDuelCourseWord);  // "COURSE : %s"
-    if (const size_t at = course.find("%s"); at != std::string::npos) course.replace(at, 2, courseName(d.course[d.at]));
+    if (const size_t at = course.find("%s"); at != std::string::npos) course.replace(at, 2, courseName(d.course[chosen]));
     text(6, 298, 190, course, colour(251));
     text(6, 324, 208, word(kDuelLapsWord), colour(251));
     Courses c;
-    c.list = {d.course[d.at], d.course[d.was]};
+    c.list = {d.course[chosen], d.course[before]};
     c.at = 0;
     c.was = 1;
     c.count = d.count;
@@ -2272,7 +2331,6 @@ void Menus::saveFiles(const SaveFiles& s) {
     if (!ready()) return;
     side(Centre);
     const float left = screenLeft(), right = screenRight();
-    const int dim = s.busy ? 80 : 0;
     hold();
     if (s.fade > 0) rect(left, 0, right - left, 448, uint32_t(s.fade));
     if (!s.prompt.empty()) {
@@ -2286,23 +2344,24 @@ void Menus::saveFiles(const SaveFiles& s) {
         vectorText(y, 125, 188, 1.3f, colour(243), s.ask == 0 ? 0xb0 : 0xb5);
         vectorText(n, 420, 188, 1.3f, colour(243), s.ask == 1 ? 0xb0 : 0xb5);
     }
-    if (s.prompt.empty()) {
+    if (s.shown) {
     // F_2ad418: the title and its line, fading out to the right.
     text(0, 14, 39, word(s.load ? kSelectLoadFile : kSelectSaveFile), colour(251));
     line(8, 55, 210, 55, colour(243), colour(243));
     line(210, 55, 310, 55, colour(243), colour(243) & 0xffffff00u);
+    if (s.dim) rect(left, 0, right - left, 448, 0x01010160);
     // F_2a9510: the three files, the one chosen orange on a pill that widens as it is chosen.
     char b[64];
     for (int i = 0; i < 3; ++i) {
         std::string f = word(kFileWord);
         std::snprintf(b, sizeof b, f.c_str(), i + 1);
-        text(0, 40, float(90 + 20 * i), b, less(colour(i == s.at ? 248 : 251), dim));
+        text(0, 40, float(90 + 20 * i), b, colour(i == s.at ? 248 : 251));
     }
-    sprite(95, 10, float(90 + 20 * s.at), less(colour(251), dim));
+    sprite(95, 10, float(90 + 20 * s.at), colour(251));
     {
         std::snprintf(b, sizeof b, word(kFileWord).c_str(), s.at + 1);
         const int half = f2i(ease(s.count, 18, float(width(0, b) / 2)));
-        const uint32_t pill = less(colour(251), std::min(127, f2i(127.f - ease(s.count, 18, 127)) + dim));
+        const uint32_t pill = less(colour(251), f2i(127.f - ease(s.count, 18, 127)));
         const float y = float(86 + 20 * s.at);
         sprite(84, 28, y, pill, float(2 * half + 14));
         sprite(88, float(2 * half + 42), y, pill);
